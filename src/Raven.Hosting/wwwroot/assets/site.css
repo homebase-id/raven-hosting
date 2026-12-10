@@ -817,6 +817,14 @@ main.frame {
   font-variant-numeric: tabular-nums;
 }
 
+.billed {
+  margin-left: 0.45rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .save {
   margin-left: 0.45rem;
   padding: 0.1rem 0.55rem;

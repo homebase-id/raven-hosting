@@ -1,5 +1,9 @@
-@* "$50 / year", and what it saves on paying monthly *@
-@Price.Text@if (Plan.Saving(Price) is { } saving)
+@* A term as a monthly price, so terms compare at a glance: "$4.17 / month", then for a longer term what is billed,
+   "billed $50 / year", and what it saves on paying monthly *@
+@Price.MonthlyText@if (Price.Months > 1 && Price.AmountCents > 0)
+{
+    <span class="billed">billed @Price.Text</span>
+}@if (Plan.Saving(Price) is { } saving)
 {
     <span class="save">save @(saving)%</span>
 }
