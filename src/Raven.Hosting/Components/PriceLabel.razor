@@ -2,7 +2,8 @@
    "billed $50 / year", and what it saves on paying monthly *@
 @Price.MonthlyText@if (Price.Months > 1 && Price.AmountCents > 0)
 {
-    <span class="billed">billed @Price.Text</span>
+    @* The space inside, so it does not read "monthbilled" when copied or spoken *@
+    <span class="billed"> billed @Price.Text</span>
 }@if (Plan.Saving(Price) is { } saving)
 {
     <span class="save">save @(saving)%</span>
