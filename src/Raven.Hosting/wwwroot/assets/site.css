@@ -981,6 +981,43 @@ main.frame {
   gap: 0.75rem;
 }
 
+/* Mollie's card fields: frames in a box made to look like the inputs above (Mollie adds the is- classes) */
+
+.card-field {
+  margin-bottom: 0.9rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.card-field .mollie-component {
+  margin-top: 0.35rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  transition: border-color var(--ease);
+}
+
+.card-field .mollie-component:hover {
+  border-color: var(--muted);
+}
+
+.card-field .mollie-component.has-focus {
+  border-color: var(--ember);
+}
+
+.card-field .mollie-component.is-invalid.is-touched {
+  border-color: var(--error);
+}
+
+.field-error {
+  min-height: 1.2em;
+  margin: 0.25rem 0 0;
+  color: var(--error);
+  font-size: 0.8125rem;
+}
+
 /* Buttons: 10px corners. Ember Deep under white for the main thing, Wine on hover and press; white with a hairline
    for the rest */
 

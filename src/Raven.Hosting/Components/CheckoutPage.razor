@@ -1,6 +1,19 @@
-@* Step 3: a test checkout. The card fields have no names, so the browser never sends them anywhere *@
+@* Step 3: checkout. With Mollie on, the card fields are Mollie's own, in frames from js.mollie.com: the card never
+   reaches this service, only a single-use token (checkout.js). Without it, a test checkout whose card fields have no
+   names, so the browser never sends them anywhere *@
 <SitePage Title="Checkout" Step="2">
-    <p class="banner" role="note"><strong>This is a test checkout.</strong> No payment is taken.</p>
+    @if (MollieProfileId == null)
+    {
+        <p class="banner" role="note"><strong>This is a test checkout.</strong> No payment is taken.</p>
+    }
+    else if (MollieTestMode)
+    {
+        <p class="banner" role="note"><strong>Test mode.</strong> Only Mollie's test cards work, and no money moves.</p>
+    }
+    @if (Problem != null)
+    {
+        <p class="problem" role="alert">@Problem</p>
+    }
 
     <div class="card">
         <h2>@Plan.Name</h2>
@@ -14,21 +27,49 @@
         <p class="muted">Runs until @DateTimeOffset.FromUnixTimeMilliseconds(Until).ToString("d MMMM yyyy"), then renews every @BillingTerm.Name(Price.Months) until you turn it off.</p>
     </div>
 
-    <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card checkout">
-        <AntiforgeryField Token="Antiforgery" />
-        <input type="hidden" name="planId" value="@Plan.Id">
-        <input type="hidden" name="months" value="@Price.Months">
-        <label>Name on card <input autocomplete="off" placeholder="Frodo Baggins"></label>
-        <label>Card number <input autocomplete="off" inputmode="numeric" placeholder="4242 4242 4242 4242"></label>
-        <div class="row">
-            <label>Expiry <input autocomplete="off" placeholder="MM / YY"></label>
-            <label>CVC <input autocomplete="off" inputmode="numeric" placeholder="123"></label>
-        </div>
-        <div class="actions">
-            <button type="submit">Complete purchase</button>
-            <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
-        </div>
-    </form>
+    @if (MollieProfileId == null)
+    {
+        <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card checkout">
+            <AntiforgeryField Token="Antiforgery" />
+            <input type="hidden" name="planId" value="@Plan.Id">
+            <input type="hidden" name="months" value="@Price.Months">
+            <label>Name on card <input autocomplete="off" placeholder="Frodo Baggins"></label>
+            <label>Card number <input autocomplete="off" inputmode="numeric" placeholder="4242 4242 4242 4242"></label>
+            <div class="row">
+                <label>Expiry <input autocomplete="off" placeholder="MM / YY"></label>
+                <label>CVC <input autocomplete="off" inputmode="numeric" placeholder="123"></label>
+            </div>
+            <div class="actions">
+                <button type="submit">Complete purchase</button>
+                <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
+            </div>
+        </form>
+    }
+    else
+    {
+        @* Only planId, months and cardToken are sent; the fields below are frames the page cannot read *@
+        <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card checkout" id="card-form"
+              data-profile="@MollieProfileId" data-testmode="@(MollieTestMode ? "true" : "false")">
+            <AntiforgeryField Token="Antiforgery" />
+            <input type="hidden" name="planId" value="@Plan.Id">
+            <input type="hidden" name="months" value="@Price.Months">
+            <input type="hidden" name="cardToken">
+            <div class="card-field"><span>Name on card</span><div id="card-holder"></div><p class="field-error" id="card-holder-error"></p></div>
+            <div class="card-field"><span>Card number</span><div id="card-number"></div><p class="field-error" id="card-number-error"></p></div>
+            <div class="row">
+                <div class="card-field"><span>Expiry</span><div id="expiry-date"></div><p class="field-error" id="expiry-date-error"></p></div>
+                <div class="card-field"><span>CVC</span><div id="verification-code"></div><p class="field-error" id="verification-code-error"></p></div>
+            </div>
+            <p class="problem" role="alert" id="card-problem" hidden></p>
+            <p class="hint">Your card details go straight to our payment provider, Mollie; we never see them. Your bank may ask you to confirm the payment.</p>
+            <div class="actions">
+                <button type="submit">Pay @Price.Amount</button>
+                <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
+            </div>
+        </form>
+        <script src="https://js.mollie.com/v1/mollie.js"></script>
+        <script src="/assets/checkout.js"></script>
+    }
 </SitePage>
 
 @code {
@@ -43,4 +84,11 @@
     /// <summary>When the new term runs out, with any time carried over (unix ms)</summary>
     [Parameter] public long Until { get; set; }
     [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
+
+    /// <summary>Mollie's website profile Id, for its card fields; null for the test checkout</summary>
+    [Parameter] public string? MollieProfileId { get; set; }
+    [Parameter] public bool MollieTestMode { get; set; }
+
+    /// <summary>Why the last try did not go through: declined, not confirmed with the bank</summary>
+    [Parameter] public string? Problem { get; set; }
 }

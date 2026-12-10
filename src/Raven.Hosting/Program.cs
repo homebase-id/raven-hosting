@@ -36,6 +36,7 @@ var adminStore = new AdminStore(databasePath);
 builder.Services.AddSingleton(adminStore);
 builder.Services.AddSingleton(new AddOnStore(databasePath));
 builder.Services.AddSingleton(new SubscriptionStore(databasePath));
+builder.Services.AddSingleton(new PaymentStore(databasePath));
 builder.Services.AddSingleton(store);
 
 var planHosts = PlanHosts.FromConfiguration(builder.Configuration);
@@ -70,6 +71,12 @@ var reportMailOptions = ReportMailOptions.FromConfiguration(builder.Configuratio
 builder.Services.AddSingleton(reportMailOptions);
 builder.Services.AddSingleton<ReportMailer>();
 builder.Services.AddHttpClient(ReportMailer.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
+// Card payments by Mollie; off without RavenHosting:Mollie, and the checkout is the test one (README, "Payments")
+var mollieOptions = MollieOptions.FromConfiguration(builder.Configuration);
+builder.Services.AddSingleton(mollieOptions);
+builder.Services.AddSingleton<MollieClient>();
+builder.Services.AddSingleton<PaymentService>();
+builder.Services.AddHttpClient(MollieClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30));
 // The upgrade page is Razor components (Components/), rendered on the server from its endpoints
 builder.Services.AddRazorComponents();
 builder.Services.AddAntiforgery(options =>
@@ -111,6 +118,15 @@ if (reportMailOptions.Enabled)
 else
 {
     app.Logger.LogInformation("Report mail is off: RavenHosting:ReportMail is not configured");
+}
+
+if (mollieOptions.Enabled)
+{
+    app.Logger.LogInformation("Card payments are on, through Mollie ({mode})", mollieOptions.TestMode ? "test mode" : "live");
+}
+else
+{
+    app.Logger.LogInformation("Card payments are off: RavenHosting:Mollie is not configured, the checkout is a test one");
 }
 
 app.UseForwardedHeaders();

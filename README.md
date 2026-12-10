@@ -328,6 +328,33 @@ evidence stay in the database. The report is stored first, so a mail that fails 
 mailed`) and the form still says it was sent; it is not retried. Off without `RavenHosting__ReportMail__ApiKey`
 and a recipient (see [Configuration](#configuration)); the startup log says which.
 
+## Payments
+
+Cards are taken through Mollie, and the card never reaches this service. The checkout's card fields are Mollie
+Components: frames from `js.mollie.com` (`wwwroot/assets/checkout.js`) that hand the page a single-use card token
+(`tkn_…`), which is all the form posts. With it the service (`PaymentService`, `MollieClient`):
+
+1. makes the buyer a Mollie customer, once per identity (`mollie_customers`);
+2. makes a **first** payment by card on that customer, which saves the card for renewals, and sends the buyer to
+   Mollie's page to confirm it with their bank (3-D Secure);
+3. hears it is paid, from whichever comes first: the buyer's return to `/upgrade/paid`, Mollie's webhook
+   (`POST /payments/mollie-webhook`, which carries only the payment's Id, so its status is asked of Mollie), or the
+   worker, which asks after open payments every round. Paid, it buys the plan, `PaidBy` `mollie` and the `tr_` Id as
+   the reference, once. Declined, the buyer is back at the checkout to try again.
+
+Renewals: once an invoice is due, the worker charges it to the saved card (a **recurring** payment), up to 3 times,
+a day apart; owners can also pay an open invoice on `/account`, which charges the saved card the same way. Never paid,
+the subscription runs out through its grace as before.
+
+Each payment is kept in `card_payments`. One paid but not applied (the plan changed meanwhile, so its members no
+longer fit) is logged as an error and keeps its `problem`: refund it in Mollie's dashboard.
+
+Off without `RavenHosting__Mollie__ApiKey` and `__ProfileId`, and the checkout is the test one; the startup log says
+which. A `test_` key puts the card fields in test mode, where only the test cards in Mollie's docs work
+(any future expiry and CVC). Mollie can only reach the webhook on the public domain; elsewhere (development) the
+worker and the return page settle payments without it. Prices are charged in USD, so the Mollie profile must have
+cards enabled for USD. Who may buy (`/api/v1/purchases`) still applies.
+
 ## Upgrade page
 
 Where an owner gets a bigger plan. Their owner console sends them to
@@ -471,6 +498,8 @@ more than 10,000 waiting, new ones are dropped and logged; a failed write is log
 | `RavenHosting__ReportMail__ApiKey` | optional; an SMTP2GO API key allowed `/email/send`. None of the three: [report mail](#report-mail) is off; only some, or all without `PublicDomain`: startup fails |
 | `RavenHosting__ReportMail__From` | required with the key; the sender, on a domain SMTP2GO has verified, e.g. `no-reply@ravenhosting.cloud` |
 | `RavenHosting__ReportMail__To__0`, `__1`, ... | required with the key; who gets the notices, e.g. `info@homebase.id` |
+| `RavenHosting__Mollie__ApiKey` | optional, secret; a Mollie `test_` or `live_` API key. Neither Mollie setting: [payments](#payments) are off and the checkout is a test one; only one: startup fails |
+| `RavenHosting__Mollie__ProfileId` | required with the key; the website profile's `pfl_` Id, public (the card fields use it) |
 
 SQLite means **one instance**, and the database file should be backed up (the analytics file need not be).
 
@@ -487,9 +516,10 @@ never to self-hosted servers.
 
 - Grants are kept in this service: it now holds which identities were given which plans, and why.
 - The plan key lets its holder set any identity's plan on every host; it cannot do anything else there.
-- The upgrade page takes no payment: completing the test checkout, or paying an invoice on `/account`, marks it paid.
-  It must not be turned on for real owners until payment replaces the stand-in. A provider would only mark invoices
-  paid (`SubscriptionService.PayAsync`); nobody is told an invoice is open, other than on `/account` and Renewals.
+- Without Mollie configured the upgrade page takes no payment: completing the test checkout, or paying an invoice on
+  `/account`, marks it paid. Nobody is told an invoice is open or a renewal charge failed, other than on `/account`
+  and Renewals. Refunds are made by hand in Mollie's dashboard; a refund does not change the subscription.
+- There is no page yet for an owner to replace their saved card.
 - A change of plan takes effect at once; there is no downgrade at renewal, and no proration.
 
 - Requests are limited per client IP. Only odin-core can limit the people behind its public signup page, so
