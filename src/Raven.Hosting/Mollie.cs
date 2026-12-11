@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -52,13 +53,21 @@ public class MollieOptions
 /// <summary>A payment as Mollie has it</summary>
 /// <param name="Status">open, pending, authorized, paid, canceled, expired or failed</param>
 /// <param name="CheckoutUrl">Where the payer goes to finish it (3-D Secure); null when there is nothing to do there</param>
-public record MolliePayment(string Id, string Status, string? CheckoutUrl, string? FailureReason)
+/// <param name="OurId">The payment's Id here, from the metadata we gave it; null when it has none</param>
+/// <param name="AmountCents">What it is for, in US cents; null when it is not in dollars</param>
+public record MolliePayment(string Id, string Status, string? CheckoutUrl, string? FailureReason, long? OurId = null,
+    string? CustomerId = null, long? AmountCents = null)
 {
     public bool IsPaid => Status == "paid";
 
     /// <summary>It will never be paid</summary>
     public bool IsFinal => Status is "paid" or "canceled" or "expired" or "failed";
 }
+
+/// <summary>One try at a checkout with Mollie's new card form (beta)</summary>
+/// <param name="ClientAccessToken">What the buyer's browser opens the card form with; only for the buyer</param>
+/// <param name="Status">open, completed or expired</param>
+public record MollieSession(string Id, string ClientAccessToken, string Status);
 
 /// <summary>
 /// The few calls to Mollie's API this service makes: customers, so renewals can charge the card saved with the first
@@ -115,6 +124,43 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
             metadata,
         });
 
+    /// <summary>
+    /// A checkout session for a first payment, which saves the card on the customer like
+    /// <see cref="CreateFirstPaymentAsync"/>. Mollie makes the payment itself once the buyer submits the card form, with
+    /// this description, webhook and metadata; the session does not say which payment that is.
+    /// </summary>
+    public Task<MollieSession> CreateSessionAsync(string customerId, long amountCents, string description,
+        string redirectUrl, string? webhookUrl, object metadata) =>
+        SendAsync<MollieSession>(HttpMethod.Post, "/sessions", new
+        {
+            amount = Amount(amountCents),
+            description,
+            lines = new[]
+            {
+                new
+                {
+                    type = "digital",
+                    description,
+                    quantity = 1,
+                    unitPrice = Amount(amountCents),
+                    totalAmount = Amount(amountCents),
+                },
+            },
+            customerId,
+            sequenceType = "first",
+            redirectUrl,
+            payment = webhookUrl == null ? null : new { webhookUrl },
+            metadata,
+        });
+
+    public Task<MollieSession> GetSessionAsync(string id) =>
+        SendAsync<MollieSession>(HttpMethod.Get, $"/sessions/{Uri.EscapeDataString(id)}", null);
+
+    /// <summary>The customer's latest payments, newest first</summary>
+    public async Task<List<MolliePayment>> PaymentsOfAsync(string customerId) =>
+        (await SendAsync<PaymentList>(HttpMethod.Get, $"/customers/{Uri.EscapeDataString(customerId)}/payments?limit=50",
+            null)).Embedded.Payments.Select(p => p.ToPayment()).ToList();
+
     public async Task<MolliePayment> GetPaymentAsync(string id) =>
         (await SendAsync<PaymentResponse>(HttpMethod.Get, $"/payments/{Uri.EscapeDataString(id)}", null)).ToPayment();
 
@@ -141,7 +187,8 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
             // Their errors are problem+json: detail says what was wrong, never the card
             var detail = Read<Problem>(content)?.Detail;
             throw new MollieException(
-                $"Mollie {method} {path.Split('/')[1]} returned {detail ?? UpstreamError.Describe(response.StatusCode, content)}");
+                $"Mollie {method} {path.Split('/')[1]} returned {detail ?? UpstreamError.Describe(response.StatusCode, content)}",
+                response.StatusCode == HttpStatusCode.NotFound);
         }
         return Read<T>(content) ?? throw new MollieException($"Mollie {method} {path.Split('/')[1]} answered unreadably");
     }
@@ -166,15 +213,38 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
 
     private record Links(Link? Checkout);
 
-    private record PaymentResponse(string Id, string Status, string? FailureReason, Details? Details,
-        [property: JsonPropertyName("_links")] Links? Links)
+    private record Money(string Currency, string Value);
+
+    private record PaymentList([property: JsonPropertyName("_embedded")] EmbeddedPayments Embedded);
+
+    private record EmbeddedPayments(List<PaymentResponse> Payments);
+
+    private record PaymentResponse(string Id, string Status, string? FailureReason, Details? Details, string? CustomerId,
+        Money? Amount, JsonElement? Metadata, [property: JsonPropertyName("_links")] Links? Links)
     {
         public MolliePayment ToPayment() =>
-            new(Id, Status, Links?.Checkout?.Href, Details?.FailureMessage ?? Details?.FailureReason ?? FailureReason);
+            new(Id, Status, Links?.Checkout?.Href, Details?.FailureMessage ?? Details?.FailureReason ?? FailureReason,
+                OurId, CustomerId, AmountCents);
+
+        private long? OurId =>
+            Metadata is { ValueKind: JsonValueKind.Object } data && data.TryGetProperty("payment", out var id) &&
+            id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var value)
+                ? value
+                : null;
+
+        private long? AmountCents =>
+            Amount is { Currency: "USD" } &&
+            decimal.TryParse(Amount.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
+                ? (long)(value * 100)
+                : null;
     }
 
     private record Details(string? FailureReason, string? FailureMessage);
 }
 
 /// <summary>Mollie refused a call, or could not be reached; the message is for the log</summary>
-public class MollieException(string message) : Exception(message);
+public class MollieException(string message, bool notFound = false) : Exception(message)
+{
+    /// <summary>Mollie has no such thing</summary>
+    public bool NotFound { get; } = notFound;
+}

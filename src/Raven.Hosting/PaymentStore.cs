@@ -12,6 +12,8 @@ namespace Raven.Hosting;
 /// <param name="Status">Mollie's status as last heard, or <c>error</c> when Mollie refused to make the payment</param>
 /// <param name="AppliedAt">When the purchase was made or the invoice paid with it</param>
 /// <param name="SubscriptionId">For a purchase, the subscription it made or changed, once applied</param>
+/// <param name="SessionId">For a purchase with Mollie's new card form, its <c>sess_</c> checkout session; Mollie makes the
+/// payment, and a new one for each try, so MollieId is the latest heard of</param>
 /// <param name="Problem">Why it failed, or why a paid one could not be applied (it needs refunding)</param>
 public record CardPayment(
     long Id,
@@ -27,7 +29,8 @@ public record CardPayment(
     long CreatedAt,
     long? AppliedAt,
     long? SubscriptionId,
-    string? Problem)
+    string? Problem,
+    string? SessionId)
 {
     public PlanPrice Price => new(TermMonths, AmountCents);
 
@@ -122,13 +125,28 @@ public class PaymentStore
     public async Task<CardPayment?> ByMollieIdAsync(string mollieId) =>
         (await SelectAsync(" WHERE mollie_id = @mollie", ("@mollie", mollieId))).FirstOrDefault();
 
+    /// <summary>The identity's latest purchase of this at this price that is on a checkout session, not yet paid for</summary>
+    public async Task<CardPayment?> UnusedSessionAsync(string identity, string planId, PlanPrice price) =>
+        (await SelectAsync(" WHERE kind = 'purchase' AND session_id IS NOT NULL AND status = 'new' AND identity = @identity " +
+                           "AND plan_id = @planId AND term_months = @months AND amount_cents = @cents ORDER BY id DESC LIMIT 1",
+            ("@identity", identity), ("@planId", planId), ("@months", price.Months), ("@cents", price.AmountCents)))
+        .FirstOrDefault();
+
+    /// <summary>
+    /// Purchases on a checkout session that may yet be paid, made between the times given: the worker asks after them. A
+    /// failed one counts until its session expires, as the buyer can try another card on it.
+    /// </summary>
+    public Task<List<CardPayment>> OpenSessionsAsync(long after, long before) =>
+        SelectAsync(" WHERE session_id IS NOT NULL AND applied_at IS NULL AND status NOT IN ('paid', 'expired', 'error') " +
+                    "AND created_at > @after AND created_at < @before ORDER BY id", ("@after", after), ("@before", before));
+
     /// <summary>The payments made for an invoice, oldest first</summary>
     public Task<List<CardPayment>> ForInvoiceAsync(long invoiceId) =>
         SelectAsync(" WHERE invoice_id = @invoice ORDER BY id", ("@invoice", invoiceId));
 
     /// <summary>Payments Mollie has not settled yet, made before the time given: the worker asks after them</summary>
     public Task<List<CardPayment>> InFlightAsync(long before) =>
-        SelectAsync(" WHERE mollie_id IS NOT NULL AND status IN ('open', 'pending', 'authorized') AND created_at < @before " +
+        SelectAsync(" WHERE mollie_id IS NOT NULL AND session_id IS NULL AND status IN ('open', 'pending', 'authorized') AND created_at < @before " +
                     "ORDER BY id", ("@before", before));
 
     /// <summary>Payments that were paid but could not be applied: someone must refund or apply them by hand</summary>
@@ -137,6 +155,9 @@ public class PaymentStore
 
     public Task SetMollieIdAsync(long id, string mollieId, string status) =>
         UpdateAsync(id, "mollie_id = @mollie, status = @status", ("@mollie", mollieId), ("@status", status));
+
+    public Task SetSessionIdAsync(long id, string sessionId) =>
+        UpdateAsync(id, "session_id = @session", ("@session", sessionId));
 
     public Task SetStatusAsync(long id, string status, string? problem) =>
         UpdateAsync(id, "status = @status, problem = COALESCE(@problem, problem)", ("@status", status),
@@ -151,7 +172,7 @@ public class PaymentStore
     private const string Select =
         """
         SELECT id, mollie_id, kind, identity, plan_id, term_months, amount_cents, invoice_id, host, status, created_at,
-               applied_at, subscription_id, problem
+               applied_at, subscription_id, problem, session_id
         FROM card_payments
         """;
 
@@ -173,7 +194,8 @@ public class PaymentStore
             long? Number(int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
             list.Add(new CardPayment(reader.GetInt64(0), Text(1), reader.GetString(2), reader.GetString(3),
                 reader.GetString(4), reader.GetInt32(5), reader.GetInt64(6), Number(7), Text(8), reader.GetString(9),
-                reader.GetInt64(10), Number(11), Number(12), Text(13)));
+                reader.GetInt64(10), Number(11), Number(12), Text(13),
+                Text(14)));
         }
         return list;
     }
@@ -230,12 +252,21 @@ public class PaymentStore
                             created_at INTEGER NOT NULL,
                             applied_at INTEGER NULL,
                             subscription_id INTEGER NULL,
-                            problem TEXT NULL
+                            problem TEXT NULL,
+                            session_id TEXT NULL
                         );
                         CREATE INDEX IF NOT EXISTS ix_card_payments_invoice ON card_payments(invoice_id);
                         CREATE INDEX IF NOT EXISTS ix_card_payments_status ON card_payments(status);
                         """;
                     await command.ExecuteNonQueryAsync();
+
+                    // Databases from before checkout sessions
+                    command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('card_payments') WHERE name = 'session_id';";
+                    if ((long)(await command.ExecuteScalarAsync())! == 0)
+                    {
+                        command.CommandText = "ALTER TABLE card_payments ADD COLUMN session_id TEXT NULL;";
+                        await command.ExecuteNonQueryAsync();
+                    }
                     _initialized = true;
                 }
             }

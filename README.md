@@ -346,6 +346,20 @@ Renewals: once an invoice is due, the worker charges it to the saved card (a **r
 a day apart; owners can also pay an open invoice on `/account`, which charges the saved card the same way. Never paid,
 the subscription runs out through its grace as before.
 
+### Embedded checkout (trial)
+
+The checkout offers two ways to pay: the card fields above ("Confirm on Mollie's page", `&form=fields`), and, shown
+first, Mollie's new card form ("Pay on this page": `card-component`, Mollie.js v2, **beta**: [guide](https://docs.mollie.com/docs/custom-checkout-components)), which
+also shows the bank's confirmation on our page (`wwwroot/assets/checkout-embedded.js`). The page asks
+`POST /upgrade/checkout/session` for a Mollie checkout session, for a first payment on the buyer's customer, and opens
+the form with its token. Mollie makes the payment itself, and the session does not say which: the service finds it by
+the Id here in the payment's `metadata`, from the webhook or among the customer's payments, and checks its buyer and
+amount. Paid, the rest is as above. If Mollie refuses the session or the form cannot load, the buyer gets the card
+fields (`&form=fields`). Not yet known: whether accounts may use it live, whether cards ever leave the page, and
+whether its first payments save the card in USD. Mollie says its test mode is limited.
+
+### Kept payments
+
 Each payment is kept in `card_payments`. One paid but not applied (the plan changed meanwhile, so its members no
 longer fit) is logged as an error and keeps its `problem`: refund it in Mollie's dashboard.
 

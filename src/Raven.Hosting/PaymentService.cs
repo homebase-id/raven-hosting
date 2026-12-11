@@ -6,6 +6,9 @@ namespace Raven.Hosting;
 /// <item>Buying: the checkout's card fields are Mollie's and give a card token; with it a first payment is made, which
 /// saves the card on the buyer's Mollie customer. The buyer confirms it with their bank on Mollie's page and comes back
 /// to <c>/upgrade/paid</c>. Paid, it buys the plan (<see cref="SubscriptionService.BuyAsync"/>).</item>
+/// <item>Or, if the buyer chooses to pay on our page (a trial), Mollie's new card form on a checkout session: the bank's
+/// confirmation is on our page too. Mollie makes the payments, so they are found by the Id here in their metadata
+/// (<see cref="StartSessionAsync"/>).</item>
 /// <item>Renewing: once an invoice is due, the saved card is charged, up to <see cref="MostTries"/> times a day apart.
 /// Paid, it pays the invoice (<see cref="SubscriptionService.PayAsync"/>). Never paid, the subscription runs out
 /// through its grace as before.</item>
@@ -72,6 +75,42 @@ public class PaymentService(
     }
 
     /// <summary>
+    /// Starts paying for a plan with Mollie's new card form: a checkout session, whose token opens the form in the
+    /// buyer's browser. Loading the checkout again goes on with the session there is, so two tabs do not pay twice.
+    /// </summary>
+    /// <param name="returnUrl">Where Mollie sends them once paid, given the payment's Id here</param>
+    public async Task<string> StartSessionAsync(string identity, Plan plan, PlanPrice price, string? host,
+        Func<long, string> returnUrl)
+    {
+        if (await store.UnusedSessionAsync(identity, plan.Id, price) is { } unused)
+        {
+            var existing = await mollie.GetSessionAsync(unused.SessionId!);
+            if (existing.Status == "open")
+            {
+                return existing.ClientAccessToken;
+            }
+        }
+
+        var customerId = await CustomerAsync(identity);
+        var payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now);
+        try
+        {
+            var session = await mollie.CreateSessionAsync(customerId, price.AmountCents,
+                $"Raven Hosting {plan.Name}, {price.Text}", returnUrl(payment.Id), WebhookUrl,
+                new { payment = payment.Id, identity });
+            await store.SetSessionIdAsync(payment.Id, session.Id);
+            logger.LogInformation("Payment {id} (checkout session {session}) started: {identity} buying {planId} for {price}",
+                payment.Id, session.Id, identity, plan.Id, price.Text);
+            return session.ClientAccessToken;
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            await store.SetStatusAsync(payment.Id, "error", e.Message);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Charges an open invoice to the card saved with the owner's first payment. Null when they have no saved card,
     /// or a charge for it is already under way or paid.
     /// </summary>
@@ -113,6 +152,10 @@ public class PaymentService(
     /// <summary>Asks Mollie how a payment stands and applies it if paid. Returns it as it is now.</summary>
     public async Task<CardPayment> SettleAsync(CardPayment payment)
     {
+        if (payment.SessionId != null)
+        {
+            return await SettleSessionAsync(payment);
+        }
         if (payment.MollieId == null || payment.AppliedAt != null || !payment.IsInFlight && payment.Status != "paid")
         {
             return payment;
@@ -123,9 +166,27 @@ public class PaymentService(
     /// <summary>Mollie's webhook: it says only which payment changed; what it is now is asked of Mollie</summary>
     public async Task SettleByMollieIdAsync(string mollieId)
     {
-        if (await store.ByMollieIdAsync(mollieId) is { } payment)
+        if (await store.ByMollieIdAsync(mollieId) is { SessionId: null } payment)
         {
             await SettleAsync(payment);
+            return;
+        }
+
+        // Otherwise it may be one Mollie made for a checkout session. Anyone can post an Id here: one Mollie does not
+        // know is none of ours
+        MolliePayment remote;
+        try
+        {
+            remote = await mollie.GetPaymentAsync(mollieId);
+        }
+        catch (MollieException e) when (e.NotFound)
+        {
+            return;
+        }
+        if (remote.OurId is { } id && await store.GetAsync(id) is { SessionId: not null } purchase &&
+            await IsForAsync(remote, purchase))
+        {
+            await SettleAsync(remote, purchase);
         }
     }
 
@@ -137,7 +198,10 @@ public class PaymentService(
             return;
         }
 
-        foreach (var payment in await store.InFlightAsync(Now - (long)TimeSpan.FromMinutes(2).TotalMilliseconds))
+        var before = Now - (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
+        // Most checkout sessions are only looked at: after a day, only the webhook could say otherwise
+        var sessionsAfter = Now - (long)TimeSpan.FromDays(1).TotalMilliseconds;
+        foreach (var payment in (await store.InFlightAsync(before)).Concat(await store.OpenSessionsAsync(sessionsAfter, before)))
         {
             try
             {
@@ -177,12 +241,70 @@ public class PaymentService(
 
     //
 
+    // A purchase on a checkout session: the paid one of the payments Mollie made for it, or the latest
+    private async Task<CardPayment> SettleSessionAsync(CardPayment payment)
+    {
+        if (payment.AppliedAt != null || payment.Status == "error" ||
+            await store.CustomerOfAsync(payment.Identity) is not { } customerId)
+        {
+            return payment;
+        }
+
+        // The session first: one that has expired makes no more payments, so the list after it is complete
+        var session = await mollie.GetSessionAsync(payment.SessionId!);
+        var made = new List<MolliePayment>();
+        foreach (var remote in await mollie.PaymentsOfAsync(customerId))
+        {
+            if (remote.OurId == payment.Id && await IsForAsync(remote, payment))
+            {
+                made.Add(remote);
+            }
+        }
+
+        if ((made.FirstOrDefault(p => p.IsPaid) ?? made.FirstOrDefault(p => !p.IsFinal) ?? made.FirstOrDefault()) is { } current)
+        {
+            payment = await SettleAsync(current, payment);
+        }
+        if (session.Status == "expired" && payment.AppliedAt == null && made.All(p => p.IsFinal && !p.IsPaid))
+        {
+            await store.SetStatusAsync(payment.Id, "expired", null);
+            payment = (await store.GetAsync(payment.Id))!;
+        }
+        return payment;
+    }
+
+    // Whether Mollie's payment is for this purchase: by its buyer, for its price
+    private async Task<bool> IsForAsync(MolliePayment remote, CardPayment purchase)
+    {
+        if (remote.CustomerId == await store.CustomerOfAsync(purchase.Identity) && remote.AmountCents == purchase.AmountCents)
+        {
+            return true;
+        }
+        logger.LogError("Mollie payment {mollieId} says it is for payment {id}, but its buyer or amount is not that one's",
+            remote.Id, purchase.Id);
+        return false;
+    }
+
     private async Task<CardPayment> SettleAsync(MolliePayment remote, CardPayment payment)
     {
         await _lock.WaitAsync();
         try
         {
             payment = (await store.GetAsync(payment.Id))!;
+            if (payment.SessionId != null && payment.MollieId != remote.Id)
+            {
+                // Another try on the same session; one that did not work never replaces the one that did
+                if (payment.AppliedAt != null || payment.Status == "paid")
+                {
+                    if (remote.IsPaid)
+                    {
+                        logger.LogError("Payment {id} of {price} by {identity} was paid twice: refund {mollieId} in Mollie",
+                            payment.Id, Money.Format(payment.AmountCents), payment.Identity, remote.Id);
+                    }
+                    return payment;
+                }
+                await store.SetMollieIdAsync(payment.Id, remote.Id, payment.Status);
+            }
             if (payment.AppliedAt != null)
             {
                 return payment;

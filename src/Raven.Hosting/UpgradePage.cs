@@ -298,7 +298,8 @@ public static class UpgradePage
 
         // Step 3, the checkout of the term chosen: Mollie's card fields, or a test checkout while Mollie is off.
         // problem says why the last try did not go through, as one of a few fixed words
-        page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem,
+        // form is which of Mollie's card forms the buyer chose on the page: its new one, unless it is fields
+        page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem, string? form,
             UpgradeOptions options, UpgradeSession session, PlanStore planStore, IAntiforgery antiforgery,
             PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions, MollieOptions mollie,
             TimeProvider time) =>
@@ -344,6 +345,7 @@ public static class UpgradePage
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
                 MollieProfileId = mollie.Enabled && price.AmountCents > 0 ? mollie.ProfileId : null,
                 MollieTestMode = mollie.TestMode,
+                Embedded = form != FormFields,
                 Problem = problem switch
                 {
                     ProblemDeclined => "Your card was not charged: the payment was declined, or not confirmed with your " +
@@ -405,7 +407,7 @@ public static class UpgradePage
             {
                 if (string.IsNullOrWhiteSpace(cardToken) || !cardToken.StartsWith("tkn_", StringComparison.Ordinal))
                 {
-                    return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemDeclined));
+                    return Results.Redirect(FieldsUrl(plan.Id, price.Months, ProblemDeclined));
                 }
                 try
                 {
@@ -418,7 +420,7 @@ public static class UpgradePage
                 {
                     logger.LogWarning("{identity} could not start paying for {planId}: {error}", signedIn.Identity,
                         plan.Id, e.Message);
-                    return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemUnreachable));
+                    return Results.Redirect(FieldsUrl(plan.Id, price.Months, ProblemUnreachable));
                 }
             }
 
@@ -433,6 +435,59 @@ public static class UpgradePage
                 return Message(StatusCodes.Status400BadRequest, "Not changed", e.Message, "Manage your plan",
                     AccountPages.Root);
             }
+        });
+
+        // The embedded checkout (checkout-embedded.js): a checkout session to open Mollie's card form with, as JSON. The
+        // same checks as buying; refused, the page says so, or goes back to the card fields if Mollie refused
+        page.MapPost("/checkout/session", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
+            UpgradeOptions options, UpgradeSession session, PlanService plans, PlanStore planStore,
+            PurchaseAccessStore purchaseAccess, PaymentService payments, ILogger<PaymentService> logger) =>
+        {
+            if (!options.Enabled || !payments.Enabled)
+            {
+                return Results.NotFound();
+            }
+
+            var signedIn = session.Read(context);
+            if (signedIn == null)
+            {
+                return Refused(StatusCodes.Status401Unauthorized, "Your session has ended. Sign in again to choose a plan.");
+            }
+            if (!await purchaseAccess.CanBuyAsync(signedIn.Identity))
+            {
+                return Refused(StatusCodes.Status403Forbidden, "Buying a plan here opens soon.");
+            }
+
+            var plan = await ForSaleAsync(planStore, planId);
+            var price = plan == null ? null : TermOf(plan, months);
+            if (plan == null || price is not { AmountCents: > 0 })
+            {
+                return Refused(StatusCodes.Status400BadRequest, "That plan is not for sale.");
+            }
+
+            var located = await LocateAsync(context, signedIn, session, plans);
+            if (!plan.IsGroup && located.Error == null && PlanFit.Of(plan, located.Now) is { CanChoose: false } fit)
+            {
+                return Refused(StatusCodes.Status400BadRequest, $"{plan.Name} has {plan.Storage}. {fit.Note}: choose a plan with more room.");
+            }
+            signedIn = located.SignedIn ?? signedIn;
+
+            try
+            {
+                var request = context.Request;
+                var token = await payments.StartSessionAsync(signedIn.Identity, plan, price, signedIn.Host,
+                    id => $"{request.Scheme}://{request.Host}{Root}/paid?payment={id}");
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Json(new { clientAccessToken = token });
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                logger.LogWarning("{identity} could not start a checkout session for {planId}: {error}", signedIn.Identity,
+                    plan.Id, e.Message);
+                return Refused(StatusCodes.Status503ServiceUnavailable, "We could not reach our payment provider just now.");
+            }
+
+            static IResult Refused(int status, string error) => Results.Json(new { error }, statusCode: status);
         });
 
         // Back from confirming a card payment with the bank (Mollie's page): bought once it is paid; a payment declined
@@ -483,7 +538,9 @@ public static class UpgradePage
                     "Your payment is still being processed. Your plan changes as soon as it goes through, usually " +
                     "within a few minutes.", "Manage your plan", AccountPages.Root);
             }
-            return Results.Redirect(CheckoutUrl(found.PlanId, found.TermMonths, ProblemDeclined));
+            return Results.Redirect(found.SessionId != null
+                ? CheckoutUrl(found.PlanId, found.TermMonths, ProblemDeclined)
+                : FieldsUrl(found.PlanId, found.TermMonths, ProblemDeclined));
         });
 
         // Mollie's webhook: id names a payment that changed, and nothing else is believed (it is asked of Mollie).
@@ -596,10 +653,16 @@ public static class UpgradePage
         return new Located(signedIn, located.Identity is { } now ? now with { ExtraBytes = extra } : null, null);
     }
 
+    /// <summary>The value of form, on the checkout, for Mollie's card fields rather than its new card form</summary>
+    internal const string FormFields = "fields";
+
     private const string ProblemDeclined = "declined";
     private const string ProblemUnreachable = "unreachable";
 
-    private static string CheckoutUrl(string planId, int months, string? problem = null) =>
+    internal static string FieldsUrl(string planId, int months, string? problem = null) =>
+        $"{CheckoutUrl(planId, months, problem)}&form={FormFields}";
+
+    internal static string CheckoutUrl(string planId, int months, string? problem = null) =>
         $"{Root}/checkout?plan={Uri.EscapeDataString(planId)}&months={months}" +
         (problem == null ? "" : $"&problem={problem}");
 
