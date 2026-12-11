@@ -350,8 +350,8 @@ the subscription runs out through its grace as before.
 
 ### Embedded checkout (trial)
 
-The checkout offers two ways to pay: the card fields above ("Confirm on Mollie's page", `&form=fields`), and, shown
-first, Mollie's new card form ("Pay on this page": `card-component`, Mollie.js v2, **beta**: [guide](https://docs.mollie.com/docs/custom-checkout-components)), which
+The checkout shows Mollie's new card form (`card-component`, Mollie.js v2, **beta**:
+[guide](https://docs.mollie.com/docs/custom-checkout-components)), which takes the card and
 also shows the bank's confirmation on our page (`wwwroot/assets/checkout-embedded.js`). The page asks
 `POST /upgrade/checkout/session` for a Mollie checkout session, for a first payment on the buyer's customer, and opens
 the form with its token. Mollie makes the payment itself, and the session does not say which: the service finds it by

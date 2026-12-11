@@ -12,8 +12,8 @@
         <p class="price">$0.00</p>
         <p class="muted">We only check that the card works. Nothing is charged, and the card is not kept.</p>
     </div>
-    <CardForm Action="@VerifyPages.Card" SessionUrl="@VerifyPages.Session" EmbeddedUrl="@VerifyPages.Card"
-              FieldsUrl="@VerifyPages.CardFields" BackUrl="@VerifyPages.Root" Verb="Verify" Submit="Verify" Embedded="Embedded"
+    <CardForm Action="@VerifyPages.Card" SessionUrl="@VerifyPages.Session"
+              FieldsUrl="@VerifyPages.CardFields" BackUrl="@VerifyPages.Root" Submit="Verify" Embedded="Embedded"
               MollieProfileId="@Mollie.ProfileId" MollieTestMode="Mollie.TestMode" Antiforgery="Antiforgery" />
 </SitePage>
 
