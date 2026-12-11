@@ -604,6 +604,26 @@ main.frame {
   box-shadow: var(--shadow);
 }
 
+/* The offer of a public page: its words, and the button beside them where there is room */
+
+.offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  border-color: var(--ember);
+  background: var(--ember-tint);
+}
+
+.offer > div {
+  flex: 1 1 20rem;
+}
+
+.offer p {
+  margin-bottom: 0;
+}
+
 .who {
   margin-bottom: 1.5rem;
   color: var(--muted);

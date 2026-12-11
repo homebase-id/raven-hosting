@@ -6,6 +6,7 @@
             <input type="hidden" name="next" value="@Next">
             <p>@(Next == UpgradePage.NextAdmin ? "Sign in to the admin pages."
                  : Next == UpgradePage.NextAccount ? "Sign in to manage your plan."
+                 : Next == UpgradePage.NextVerify ? "Sign in to get your public page."
                  : "Sign in as the identity you were invited as, to join the plan.")</p>
         }
         @if (Plan != null)
@@ -25,7 +26,7 @@
         <p class="muted">Your Homebase asks you to confirm, then sends you back here.</p>
         <div class="actions">
             <button type="submit">Sign in</button>
-            <a class="button secondary" href="/">Back to plans</a>
+            <a class="button secondary" href="@SitePages.Pricing">Back to plans</a>
         </div>
     </form>
     <p class="muted">No identity yet? <a href="@SitePages.DefaultSignupUrl" data-signup>Create a free one</a>.</p>
@@ -37,6 +38,6 @@
     [Parameter] public string? Identity { get; set; }
     [Parameter] public string? Problem { get; set; }
 
-    /// <summary>Where to go after signing in, as /sign-in?next= takes it: admin, account or join/&lt;token&gt;</summary>
+    /// <summary>Where to go after signing in, as /sign-in?next= takes it: admin, account, verify or join/&lt;token&gt;</summary>
     [Parameter] public string? Next { get; set; }
 }

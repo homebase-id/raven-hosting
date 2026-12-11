@@ -22,6 +22,10 @@
     }
 
     <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
+        @if (OfferVerify)
+        {
+            <VerifyOffer />
+        }
         @if (Now != null)
         {
             <YourPlanNow Now="Now" PlanName="@(CurrentPlanName ?? "")" />
@@ -267,6 +271,9 @@
 
     /// <summary>What they have now, as their host says; null when it cannot say just now</summary>
     [Parameter] public IdentityOnHost? Now { get; set; }
+
+    /// <summary>Whether they can get a public page by verifying with a card</summary>
+    [Parameter] public bool OfferVerify { get; set; }
 
     /// <summary>Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</summary>
     [Parameter] public bool PlanNowPending { get; set; }

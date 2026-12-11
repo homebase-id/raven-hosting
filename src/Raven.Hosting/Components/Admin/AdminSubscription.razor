@@ -96,6 +96,34 @@
             </section>
         </div>
 
+        <section class="panel mt-6">
+            <h2 class="panel-title">Verified</h2>
+            @if (Verification is not { } v)
+            {
+                <p class="text-sm text-muted">Not verified with a card.</p>
+            }
+            else
+            {
+                <p class="mb-4 flex flex-wrap items-center gap-2 text-sm">
+                    @(v.RevokedAt is { } revoked ? $"Revoked {AdminForm.Day(revoked)} by {v.RevokedBy}" : "Yes")
+                    <span class="text-muted">· by @(v.Method == VerificationMethod.Purchase ? "buying a plan" : "a $0 card check"), @AdminForm.Day(v.VerifiedAt), @v.MollieId</span>
+                    @if (v.TestMode)
+                    {
+                        <StatusTag Text="test mode" Tone="plain" />
+                    }
+                    @if (v.DisputedAt is { } disputed)
+                    {
+                        <StatusTag Text="@($"payment charged back {AdminForm.Day(disputed)}")" Tone="bad" />
+                    }
+                </p>
+                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")">
+                    <Csrf Admin="Admin" />
+                    <input type="hidden" name="action" value="@(v.RevokedAt == null ? "revoke" : "restore")">
+                    <button type="submit" class="btn btn-small btn-secondary">@(v.RevokedAt == null ? "Revoke, and take its public page away" : "Restore")</button>
+                </form>
+            }
+        </section>
+
         @if (Owned != null)
         {
             var s = Owned.Subscription;
@@ -367,6 +395,9 @@
 
     /// <summary>The paid subscription it owns, with its members and invoices; null when it pays for none</summary>
     [Parameter] public SubscriptionView? Owned { get; set; }
+
+    /// <summary>Its verification, revoked or not; null when it never had one</summary>
+    [Parameter] public Verification? Verification { get; set; }
 
     private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 

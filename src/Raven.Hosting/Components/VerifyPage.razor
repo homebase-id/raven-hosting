@@ -1,0 +1,16 @@
+@* The offer as a page of its own: shown after signing in to someone who is not verified, until they say "Not now" *@
+<SitePage Title="Get your own public page, free">
+    <div class="card">
+        <p>Share your profile and posts with anyone on the web, at your own address. No sign-in needed to see them.</p>
+        <p>To keep spammers out, we ask you to verify with a card first. <strong>You won't be charged</strong>, and we don't keep your card.</p>
+        <form method="post" action="@VerifyPages.Later" class="actions">
+            <AntiforgeryField Token="Antiforgery" />
+            <a class="button" href="@VerifyPages.Card">Verify with a card</a>
+            <button type="submit" class="button secondary">Not now</button>
+        </form>
+    </div>
+</SitePage>
+
+@code {
+    [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
+}

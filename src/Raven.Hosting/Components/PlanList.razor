@@ -1,0 +1,128 @@
+@* The plans and their prices, as cards and side by side. Anyone can see them; choosing one needs signing in, and
+   someone signed in sees their own plan marked *@
+<section id="plans" aria-labelledby="plans-heading">
+    <h2 id="plans-heading" class="@(ShowHeading ? "section-heading" : "visually-hidden")">Plans and prices</h2>
+    @if (Identity == null)
+    {
+        <p class="who">Prices are in US dollars. <a href="@SitePages.SignIn">Sign in</a> with your Homebase identity to choose a plan.</p>
+    }
+    else
+    {
+        <p class="who">Prices are in US dollars.</p>
+    }
+
+    <div data-plan-now="@(View.PlanNowPending ? "pending" : "ready")">
+    @if (View.OfferVerify)
+    {
+        <VerifyOffer />
+    }
+    @if (Now != null)
+    {
+        <YourPlanNow Now="Now" PlanName="@(View.CurrentPlanName ?? "")" />
+    }
+
+    <ul class="plans">
+        @if (Free != null)
+        {
+            <PlanCard Plan="Free" IsFree="true" IsCurrent="UpgradePage.SamePlan(Free.Id, Now?.PlanId)" Action="@(Identity == null ? FreeAction : null)" />
+        }
+        @foreach (var plan in Plans)
+        {
+            <PlanCard Plan="plan" IsCurrent="UpgradePage.SamePlan(plan.Id, Now?.PlanId)" Fit="@(Now == null ? null : PlanFit.Of(plan, Now))"
+                      IsRecommended="UpgradePage.SamePlan(plan.Id, Recommended?.Id)">
+                <Action>
+                    @if (Identity == null)
+                    {
+                        <a class="button" href="@SitePages.SignInFor(plan.Id)">Sign in to choose</a>
+                    }
+                    else
+                    {
+                        <a class="button" href="@UpgradePage.ConfirmUrl(plan.Id)">Choose @plan.Name</a>
+                    }
+                </Action>
+            </PlanCard>
+        }
+    </ul>
+    </div>
+    @if (Plans.Count == 0)
+    {
+        <p class="muted">There are no paid plans for sale right now.</p>
+    }
+</section>
+
+@* What each plan includes, explained once rather than on every card *@
+@if (Compared.Count > 1)
+{
+    <section class="compare" aria-labelledby="compare-heading">
+        <h2 id="compare-heading" class="section-heading">What each plan includes</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <td></td>
+                        @foreach (var plan in Compared)
+                        {
+                            <th scope="col">@plan.Name</th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <th scope="row">Storage<span class="explain">For your photos, videos, chat and files</span></th>
+                        @foreach (var plan in Compared)
+                        {
+                            <td>@plan.Storage</td>
+                        }
+                    </tr>
+                    <tr>
+                        <th scope="row">A public home page<span class="explain">A page at your domain that anyone can visit, without signing in</span></th>
+                        @foreach (var plan in Compared)
+                        {
+                            <td><Mark Has="plan.PublicWebPresence" /></td>
+                        }
+                    </tr>
+                    <tr>
+                        <th scope="row">A public email address<span class="explain">An address at your own domain that anyone can write to</span></th>
+                        @foreach (var plan in Compared)
+                        {
+                            <td><Mark Has="plan.PublicEmail" /></td>
+                        }
+                    </tr>
+                    <tr>
+                        <th scope="row">Email aliases<span class="explain">More addresses at your domain, all arriving in the same inbox</span></th>
+                        @foreach (var plan in Compared)
+                        {
+                            <td>@if (plan.EmailAliases > 0)
+                                {
+                                    @plan.EmailAliases
+                                }
+                                else
+                                {
+                                    <Mark Has="false" />
+                                }</td>
+                        }
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public PlansView View { get; set; } = null!;
+
+    /// <summary>Whether to show "Plans and prices"; not on a page with that title</summary>
+    [Parameter] public bool ShowHeading { get; set; } = true;
+
+    private string? Identity => View.Identity;
+    private IdentityOnHost? Now => View.Now;
+    private Plan? Free => View.Free;
+    private List<Plan> Plans => View.Plans;
+
+    private Plan? Recommended => PlanRecommendation.For(Plans, Now);
+
+    // Every plan shown, the free one first, side by side in the table
+    private List<Plan> Compared => (Free == null ? Plans : Plans.Prepend(Free)).ToList();
+
+    private readonly RenderFragment FreeAction = @<a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>;
+}

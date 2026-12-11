@@ -7,9 +7,9 @@
         <img class="hero-mark" src="/assets/brand/icon.svg" alt="" width="192" height="192">
         <p class="intro">
             Your photos, chat and feed on your own Homebase identity, encrypted so only you can read them.
-            @if (Free != null)
+            @if (View.Free != null)
             {
-                <text>Start free with @Free.Storage, and move to a bigger plan when you need the room.</text>
+                <text>Start free with @View.Free.Storage, and move to a bigger plan when you need the room.</text>
             }
             else
             {
@@ -22,109 +22,7 @@
         </div>
     </Lead>
     <ChildContent>
-        <section id="plans" aria-labelledby="plans-heading">
-            <h2 id="plans-heading" class="section-heading">Plans and prices</h2>
-            @if (Identity == null)
-            {
-                <p class="who">Prices are in US dollars. <a href="@SitePages.SignIn">Sign in</a> with your Homebase identity to choose a plan.</p>
-            }
-            else
-            {
-                <p class="who">Prices are in US dollars.</p>
-            }
-
-            <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
-            @if (Now != null)
-            {
-                <YourPlanNow Now="Now" PlanName="@(CurrentPlanName ?? "")" />
-            }
-
-            <ul class="plans">
-                @if (Free != null)
-                {
-                    <PlanCard Plan="Free" IsFree="true" IsCurrent="UpgradePage.SamePlan(Free.Id, Now?.PlanId)" Action="@(Identity == null ? FreeAction : null)" />
-                }
-                @foreach (var plan in Plans)
-                {
-                    <PlanCard Plan="plan" IsCurrent="UpgradePage.SamePlan(plan.Id, Now?.PlanId)" Fit="@(Now == null ? null : PlanFit.Of(plan, Now))"
-                              IsRecommended="UpgradePage.SamePlan(plan.Id, Recommended?.Id)">
-                        <Action>
-                            @if (Identity == null)
-                            {
-                                <a class="button" href="@SitePages.SignInFor(plan.Id)">Sign in to choose</a>
-                            }
-                            else
-                            {
-                                <a class="button" href="@UpgradePage.ConfirmUrl(plan.Id)">Choose @plan.Name</a>
-                            }
-                        </Action>
-                    </PlanCard>
-                }
-            </ul>
-            </div>
-            @if (Plans.Count == 0)
-            {
-                <p class="muted">There are no paid plans for sale right now.</p>
-            }
-        </section>
-
-        @* What each plan includes, explained once rather than on every card *@
-        @if (Compared.Count > 1)
-        {
-            <section class="compare" aria-labelledby="compare-heading">
-                <h2 id="compare-heading" class="section-heading">What each plan includes</h2>
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <td></td>
-                                @foreach (var plan in Compared)
-                                {
-                                    <th scope="col">@plan.Name</th>
-                                }
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <th scope="row">Storage<span class="explain">For your photos, videos, chat and files</span></th>
-                                @foreach (var plan in Compared)
-                                {
-                                    <td>@plan.Storage</td>
-                                }
-                            </tr>
-                            <tr>
-                                <th scope="row">A public home page<span class="explain">A page at your domain that anyone can visit, without signing in</span></th>
-                                @foreach (var plan in Compared)
-                                {
-                                    <td><Mark Has="plan.PublicWebPresence" /></td>
-                                }
-                            </tr>
-                            <tr>
-                                <th scope="row">A public email address<span class="explain">An address at your own domain that anyone can write to</span></th>
-                                @foreach (var plan in Compared)
-                                {
-                                    <td><Mark Has="plan.PublicEmail" /></td>
-                                }
-                            </tr>
-                            <tr>
-                                <th scope="row">Email aliases<span class="explain">More addresses at your domain, all arriving in the same inbox</span></th>
-                                @foreach (var plan in Compared)
-                                {
-                                    <td>@if (plan.EmailAliases > 0)
-                                        {
-                                            @plan.EmailAliases
-                                        }
-                                        else
-                                        {
-                                            <Mark Has="false" />
-                                        }</td>
-                                }
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-        }
+        <PlanList View="View" />
 
         <section class="faq" aria-labelledby="faq-heading">
             <h2 id="faq-heading" class="section-heading">Questions</h2>
@@ -146,9 +44,9 @@
 
         @* The close: the one thing to do, again *@
         <section class="closing" aria-labelledby="closing-heading">
-            <h2 id="closing-heading">@(Identity == null ? $"Start free with {Free?.Storage ?? "5 GB"}" : "Need more room?")</h2>
-            <p>@(Identity == null ? "Create your Homebase identity in a minute, and move to a bigger plan when you need the room." : "Choose a bigger plan above whenever you need it.")</p>
-            @if (Identity == null)
+            <h2 id="closing-heading">@(View.Identity == null ? $"Start free with {View.Free?.Storage ?? "5 GB"}" : "Need more room?")</h2>
+            <p>@(View.Identity == null ? "Create your Homebase identity in a minute, and move to a bigger plan when you need the room." : "Choose a bigger plan above whenever you need it.")</p>
+            @if (View.Identity == null)
             {
                 <a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>
             }
@@ -157,28 +55,5 @@
 </SitePage>
 
 @code {
-    /// <summary>Who is signed in; null for a visitor</summary>
-    [Parameter] public string? Identity { get; set; }
-
-    /// <summary>What the owner has now, as their host says; null for a visitor, or when the host cannot say</summary>
-    [Parameter] public IdentityOnHost? Now { get; set; }
-
-    /// <summary>Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</summary>
-    [Parameter] public bool PlanNowPending { get; set; }
-
-    /// <summary>The name of the owner's plan; null when it is not known</summary>
-    [Parameter] public string? CurrentPlanName { get; set; }
-
-    /// <summary>The plan a new identity starts on, shown first as "free"; null when there is none here</summary>
-    [Parameter] public Plan? Free { get; set; }
-
-    /// <summary>The plans for sale</summary>
-    [Parameter] public List<Plan> Plans { get; set; } = [];
-
-    private Plan? Recommended => PlanRecommendation.For(Plans, Now);
-
-    // Every plan shown above, the free one first, side by side in the table
-    private List<Plan> Compared => (Free == null ? Plans : Plans.Prepend(Free)).ToList();
-
-    private readonly RenderFragment FreeAction = @<a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>;
+    [Parameter] public PlansView View { get; set; } = null!;
 }

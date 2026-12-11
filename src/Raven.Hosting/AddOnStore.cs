@@ -68,12 +68,16 @@ public record Entitlement(long? QuotaBytes, bool? PublicWebPresence, long ExtraB
     {
         var active = addOns.Where(a => a.IsActive).ToList();
         var extra = active.Where(a => a.Kind == AddOnKind.Storage).Sum(a => a.Amount);
-        var page = active.Where(a => a.Kind == AddOnKind.PublicWebPresence).MaxBy(a => a.Id);
+        var page = PublicPage(active);
         return new Entitlement(
             grant.QuotaBytes is { } quota ? quota + extra : null,
             page != null ? page.Amount == 1 : grant.PublicWebPresence,
             extra);
     }
+
+    /// <summary>The public home page add-on in effect, on or off: the latest; null when there is none</summary>
+    public static AddOn? PublicPage(IEnumerable<AddOn> addOns) =>
+        addOns.Where(a => a.IsActive && a.Kind == AddOnKind.PublicWebPresence).MaxBy(a => a.Id);
 }
 
 /// <summary>

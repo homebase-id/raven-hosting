@@ -1,0 +1,15 @@
+@* Verified: the public page is on, once they pick its theme *@
+<SitePage Title="You're verified">
+    <div class="card">
+        <h2>You can have a public page</h2>
+        <p>One thing left: pick a theme in your Homebase, and your page shows at <a href="@($"https://{Identity}")">@Identity</a>. It may take a few minutes to turn on.</p>
+        <div class="actions">
+            <a class="button" href="@VerifyPages.ThemeUrl(Identity)">Pick a theme</a>
+            <a class="button secondary" href="@AccountPages.Root">Your plan</a>
+        </div>
+    </div>
+</SitePage>
+
+@code {
+    [Parameter] public string Identity { get; set; } = "";
+}
