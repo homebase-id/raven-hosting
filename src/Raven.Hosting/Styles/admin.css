@@ -40,6 +40,17 @@
   --color-page: #faf7f3;
 }
 
+/* A long identity or address breaks rather than running past its panel. Not in tables, which scroll on their own */
+@layer base {
+  main {
+    overflow-wrap: anywhere;
+  }
+
+  main :is(table, button) {
+    overflow-wrap: normal;
+  }
+}
+
 /* Shared pieces, so every page's forms, buttons and tables look the same */
 @layer components {
   .btn {
