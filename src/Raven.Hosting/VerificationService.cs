@@ -43,6 +43,7 @@ public class VerificationService(
     VerificationStore store,
     AddOnStore addOns,
     PlanService plans,
+    PlanGrantStore grants,
     PurchaseAccessStore access,
     UpgradeOptions site,
     TimeProvider time,
@@ -91,19 +92,22 @@ public class VerificationService(
         {
             return VerifyState.Closed;
         }
-        if (await store.ForAsync(identity, options.TestMode) is { } verification)
-        {
-            return verification.RevokedAt == null ? VerifyState.Verified : VerifyState.Blocked;
-        }
-        if (await PageAddOnAsync(identity) is { Amount: 0 })
+        var verification = await ForAsync(identity);
+        var addOn = await PageAddOnAsync(identity);
+        if (verification is { RevokedAt: not null } || addOn is { Amount: 0 })
         {
             return VerifyState.Blocked;
+        }
+        if (verification != null && addOn != null)
+        {
+            return VerifyState.Verified;
         }
         return now?.PublicWebPresence switch
         {
             null => VerifyState.Unknown,
             true => VerifyState.HasPage,
-            false => VerifyState.Offered,
+            // Verified, but an admin took the page away
+            false => verification != null ? VerifyState.Blocked : VerifyState.Offered,
         };
     }
 
@@ -122,7 +126,7 @@ public class VerificationService(
         try
         {
             var located = await plans.LookUpAsync(identity, null).WaitAsync(PromptPatience);
-            return located.Identity?.PublicWebPresence == false;
+            return await IsOfferedAsync(identity, located.Identity);
         }
         catch (TimeoutException)
         {
@@ -134,7 +138,7 @@ public class VerificationService(
 
     /// <summary>Whether buying a plan would also verify them</summary>
     public async Task<bool> BuyingVerifiesAsync(string identity) =>
-        options.Enabled && await store.ForAsync(identity, options.TestMode) == null;
+        options.Enabled && await ForAsync(identity) == null && await PageAddOnAsync(identity) is not { Amount: 0 };
 
     public Task<Verification?> ForAsync(string identity) => store.ForAsync(identity, options.TestMode);
 
@@ -147,9 +151,8 @@ public class VerificationService(
     public async Task<(CardCheck Check, string? ConfirmUrl)> StartAsync(string identity, string cardToken,
         Func<long, string> returnUrl)
     {
-        var check = await CheckAsync(identity);
         // Counted first: one Mollie refuses is a try too
-        await store.AddTryAsync(check.Id);
+        var check = await CheckAsync(identity, countTry: true);
         var payment = await mollie.CreateFirstPaymentAsync(check.CustomerId, 0, Description, cardToken,
             returnUrl(check.Id), WebhookUrl(check), Metadata(check));
         return (check, payment.CheckoutUrl);
@@ -158,7 +161,7 @@ public class VerificationService(
     /// <summary>Starts a check with Mollie's new card form, or goes on with the one under way: what opens the form</summary>
     public async Task<string> StartSessionAsync(string identity, Func<long, string> returnUrl)
     {
-        var check = await CheckAsync(identity);
+        var check = await CheckAsync(identity, countTry: false);
         if (check.SessionId != null && await mollie.GetSessionAsync(check.SessionId) is { Status: "open" } existing)
         {
             return existing.ClientAccessToken;
@@ -193,11 +196,21 @@ public class VerificationService(
             return before;
         }
 
-        // Every payment on the check's customer is the check's
+        // Every payment on the check's customer is the check's, newest first
         var payments = await mollie.PaymentsOfAsync(check.CustomerId);
         if (payments.FirstOrDefault(p => p.IsPaid || p.Status == "authorized") is not { } good)
         {
-            return payments.Any(p => !p.IsFinal) ? CardCheckOutcome.Waiting : CardCheckOutcome.Declined;
+            // The card form takes card after card on one session, which only Mollie sees
+            await store.SetTriesAtLeastAsync(check.Id, payments.Count);
+            if (payments.Count >= TriesPerDay)
+            {
+                logger.LogWarning("Card check {id}: {identity} tried {count} cards, so it is over", check.Id, check.Identity,
+                    payments.Count);
+                await store.SetStatusAsync(check.Id, CardCheckStatus.Expired);
+                await ForgetCardAsync(check);
+                return CardCheckOutcome.Declined;
+            }
+            return payments is [{ IsFinal: false }, ..] ? CardCheckOutcome.Waiting : CardCheckOutcome.Declined;
         }
         var fingerprint = await FingerprintAsync(good);
 
@@ -273,6 +286,30 @@ public class VerificationService(
         }
     }
 
+    /// <summary>
+    /// The worker, hourly: verified identities yet to get their page, because an admin's temporary "off" was in the way,
+    /// or yet to have it set on their host, because it could not be reached and they have no grant, which would retry
+    /// </summary>
+    public async Task GivePagesAsync()
+    {
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        foreach (var verification in await store.ActiveAsync(options.TestMode))
+        {
+            var identity = verification.Identity;
+            var given = (await addOns.ListAsync(identity)).Where(IsOurs).ToList();
+            // Given once, then taken away by an admin: left so
+            var isDue = given.Count == 0 && await GivePageAsync(identity, verification.Method);
+            if (isDue || given.Any(a => a.IsActive) && await grants.CurrentForAsync(identity) == null)
+            {
+                await SetOnHostAsync(identity);
+            }
+        }
+    }
+
     /// <summary>The worker, hourly: cards of checks that are over, yet to be forgotten</summary>
     public async Task ForgetCardsAsync()
     {
@@ -296,11 +333,20 @@ public class VerificationService(
     {
         try
         {
-            if (await ForAsync(identity) != null)
+            if (payment.IsChargedBack || await ForAsync(identity) != null)
             {
                 return;
             }
-            var fingerprint = await FingerprintAsync(payment);
+            string? fingerprint = null;
+            try
+            {
+                fingerprint = await FingerprintAsync(payment);
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                // They paid, so it does not matter which card it was
+                logger.LogWarning("Could not ask Mollie which card {mollieId} was: {error}", payment.Id, e.Message);
+            }
             await _lock.WaitAsync();
             try
             {
@@ -378,7 +424,7 @@ public class VerificationService(
     private static object Metadata(CardCheck check) => new { check = check.Id, identity = check.Identity };
 
     // The check under way, or a new one on a Mollie customer of its own
-    private async Task<CardCheck> CheckAsync(string identity)
+    private async Task<CardCheck> CheckAsync(string identity, bool countTry)
     {
         await _startLock.WaitAsync();
         try
@@ -387,8 +433,13 @@ public class VerificationService(
             {
                 throw new TooManyTriesException();
             }
-            return await store.OpenCheckAsync(identity, options.TestMode, Ago(CheckReusedFor)) ??
-                   await store.AddCheckAsync(identity, await mollie.CreateCustomerAsync(identity), options.TestMode, Now);
+            var check = await store.OpenCheckAsync(identity, options.TestMode, Ago(CheckReusedFor)) ??
+                        await store.AddCheckAsync(identity, await mollie.CreateCustomerAsync(identity), options.TestMode, Now);
+            if (countTry)
+            {
+                await store.AddTryAsync(check.Id);
+            }
+            return check;
         }
         finally
         {
@@ -455,14 +506,15 @@ public class VerificationService(
         return true;
     }
 
-    // Unless they have it for good already, or an admin turned it off
-    private async Task GivePageAsync(string identity, string method)
+    // Unless they have it for good already, or an admin turned it off; whether it was given
+    private async Task<bool> GivePageAsync(string identity, string method)
     {
         if (await PageAddOnAsync(identity) is { } addOn && (addOn.Amount == 0 || addOn.EndsAt == null))
         {
-            return;
+            return false;
         }
         await addOns.AddAsync(identity, AddOnKind.PublicWebPresence, 1, $"Verified by {method}", null, AddedBy, Now);
+        return true;
     }
 
     private static bool IsOurs(AddOn addOn) => addOn is { Kind: AddOnKind.PublicWebPresence, AddedBy: AddedBy };
@@ -470,7 +522,8 @@ public class VerificationService(
     private async Task<AddOn?> PageAddOnAsync(string identity) =>
         Entitlement.PublicPage(await addOns.ListAsync(identity));
 
-    // Tells the host. One that cannot be reached is set right by the grant's own retries, or the daily reconcile
+    // Tells the host. One that cannot be reached is set right by the grant's own retries, or the daily reconcile;
+    // an identity with no grant, by GivePagesAsync
     private async Task SetOnHostAsync(string identity)
     {
         if (await plans.ReapplyAsync(identity) == null)

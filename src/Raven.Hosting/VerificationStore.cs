@@ -78,6 +78,10 @@ public class VerificationStore
         (await VerificationsAsync("identity = @identity AND test_mode = @test", ("@identity", identity), ("@test", testMode)))
         .FirstOrDefault();
 
+    /// <summary>Every verification not revoked</summary>
+    public Task<List<Verification>> ActiveAsync(bool testMode) =>
+        VerificationsAsync("test_mode = @test AND revoked_at IS NULL", ("@test", testMode));
+
     public async Task<Verification?> ByMollieIdAsync(string mollieId) =>
         (await VerificationsAsync("mollie_id = @mollie", ("@mollie", mollieId))).FirstOrDefault();
 
@@ -142,6 +146,9 @@ public class VerificationStore
 
     public Task AddTryAsync(long id) =>
         ScalarAsync("UPDATE card_checks SET tries = tries + 1 WHERE id = @id;", ("@id", id));
+
+    public Task SetTriesAtLeastAsync(long id, int tries) =>
+        ScalarAsync("UPDATE card_checks SET tries = MAX(tries, @tries) WHERE id = @id;", ("@id", id), ("@tries", tries));
 
     public Task SetSessionAsync(long id, string sessionId) =>
         ScalarAsync("UPDATE card_checks SET session_id = @session WHERE id = @id;", ("@id", id), ("@session", sessionId));
