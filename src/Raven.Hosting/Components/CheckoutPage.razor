@@ -1,5 +1,6 @@
 @* Step 3: checkout. With Mollie on, the card fields are Mollie's own, in frames from js.mollie.com: the card never
-   reaches this service, only a single-use token (checkout.js). Without it, a test checkout whose card fields have no
+   reaches this service, only a single-use token (checkout.js). The buyer can choose Mollie's new card form instead, which
+   pays and confirms with the bank without leaving the page (checkout-embedded.js). Without Mollie, a test checkout whose card fields have no
    names, so the browser never sends them anywhere *@
 <SitePage Title="Checkout" Step="2">
     @if (MollieProfileId == null)
@@ -27,6 +28,14 @@
         <p class="muted">Runs until @DateTimeOffset.FromUnixTimeMilliseconds(Until).ToString("d MMMM yyyy"), then renews every @BillingTerm.Name(Price.Months) until you turn it off.</p>
     </div>
 
+    @if (MollieProfileId != null)
+    {
+        <nav class="pay-choice" aria-label="How to pay">
+            <a href="@UpgradePage.CheckoutUrl(Plan.Id, Price.Months)" aria-current="@(Embedded ? "true" : null)">Pay on this page</a>
+            <a href="@FieldsUrl" aria-current="@(Embedded ? null : "true")">Confirm on Mollie's page</a>
+        </nav>
+    }
+
     @if (MollieProfileId == null)
     {
         <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card checkout">
@@ -44,6 +53,29 @@
                 <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
             </div>
         </form>
+    }
+    else if (Embedded)
+    {
+        @* Mollie's form has its own button to pay. This one only asks for the checkout session, and is never submitted *@
+        <div class="card checkout">
+            <form id="embedded-checkout" data-session="@($"{UpgradePage.Root}/checkout/session")"
+                  data-fallback="@FieldsUrl">
+                <AntiforgeryField Token="Antiforgery" />
+                <input type="hidden" name="planId" value="@Plan.Id">
+                <input type="hidden" name="months" value="@Price.Months">
+            </form>
+            <p class="muted" id="card-loading" role="status">Loading the card form…</p>
+            <div id="mollie-card"></div>
+            <p class="problem" role="alert" id="card-problem" hidden></p>
+            <p class="hint">Your card details go straight to our payment provider, Mollie; we never see them. Your bank may ask you to confirm the payment.</p>
+            <p class="hint" id="card-fallback" hidden>Is the card form not working? <a href="@FieldsUrl">Use our other card form</a>.</p>
+            <noscript><p class="problem">Paying needs JavaScript. Turn it on and load this page again.</p></noscript>
+            <div class="actions">
+                <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
+            </div>
+        </div>
+        <script src="https://js.mollie.com/v2/mollie.js"></script>
+        <script src="/assets/checkout-embedded.js"></script>
     }
     else
     {
@@ -88,6 +120,11 @@
     /// <summary>Mollie's website profile Id, for its card fields; null for the test checkout</summary>
     [Parameter] public string? MollieProfileId { get; set; }
     [Parameter] public bool MollieTestMode { get; set; }
+
+    /// <summary>Mollie's new card form rather than its card fields</summary>
+    [Parameter] public bool Embedded { get; set; }
+
+    private string FieldsUrl => UpgradePage.FieldsUrl(Plan.Id, Price.Months);
 
     /// <summary>Why the last try did not go through: declined, not confirmed with the bank</summary>
     [Parameter] public string? Problem { get; set; }
