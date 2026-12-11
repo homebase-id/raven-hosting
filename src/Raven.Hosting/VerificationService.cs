@@ -18,6 +18,11 @@ public enum VerifyState
     Offered,
 }
 
+/// <summary>What someone verified is shown: that they are, and how the public page it gave them stands</summary>
+/// <param name="PageOn">Whether they have a public page, as their host says; null when it does not say</param>
+/// <param name="CanTurnOn">Whether the page is off though it should be on: changed on the host, or not yet set there</param>
+public record VerifiedStatus(string Identity, bool? PageOn, bool CanTurnOn);
+
 /// <summary>What the owner's latest card check came to</summary>
 public enum CardCheckOutcome
 {
@@ -114,6 +119,36 @@ public class VerificationService(
     /// <summary>Whether they can get a public page by verifying</summary>
     public async Task<bool> IsOfferedAsync(string identity, IdentityOnHost? now) =>
         await StateAsync(identity, now) == VerifyState.Offered;
+
+    /// <summary>
+    /// How someone verified stands; null when they are not. Buying being closed to them does not hide it: they were
+    /// verified all the same.
+    /// </summary>
+    /// <param name="now">What their host says they have; null when it was not asked or could not say</param>
+    public async Task<VerifiedStatus?> VerifiedAsync(string identity, IdentityOnHost? now)
+    {
+        if (!options.Enabled || await ForAsync(identity) is not { RevokedAt: null })
+        {
+            return null;
+        }
+        var pageOn = now?.PublicWebPresence;
+        return new VerifiedStatus(identity, pageOn, pageOn == false && await PageAddOnAsync(identity) is { Amount: 1 });
+    }
+
+    /// <summary>
+    /// Sets the public page of someone verified on their host again, where it is off though it should be on. Whether
+    /// it is on now; false too when they are not verified, or an admin turned it off.
+    /// </summary>
+    public async Task<bool> TurnPageOnAsync(string identity)
+    {
+        if (!options.Enabled || await ForAsync(identity) is not { RevokedAt: null } ||
+            await PageAddOnAsync(identity) is not { Amount: 1 })
+        {
+            return false;
+        }
+        await SetOnHostAsync(identity);
+        return (await plans.LookUpAsync(identity, null)).Identity?.PublicWebPresence == true;
+    }
 
     /// <summary>Whether to show the offer as a page of its own, just after they signed in</summary>
     public async Task<bool> ShouldPromptAsync(string identity)
@@ -392,10 +427,7 @@ public class VerificationService(
             return false;
         }
         await store.SetRevokedAsync(verification.Id, Now, by);
-        foreach (var addOn in (await addOns.ListAsync(identity)).Where(a => a.IsActive && IsOurs(a)))
-        {
-            await addOns.RemoveAsync(identity, addOn.Id, by, Now);
-        }
+        await RemovePagesAsync(identity, by);
         await SetOnHostAsync(identity);
         return true;
     }
@@ -409,6 +441,31 @@ public class VerificationService(
         }
         await store.SetRevokedAsync(verification.Id, null, null);
         await GivePageAsync(identity, verification.Method);
+        await SetOnHostAsync(identity);
+        return true;
+    }
+
+    /// <summary>
+    /// Forgets that the identity was verified, and takes away the public page it gave (the plan may still give one), so
+    /// its owner is offered it again. False when there is nothing to forget, or its payment was charged back: that is
+    /// kept, to be seen.
+    /// </summary>
+    public async Task<bool> ResetAsync(string identity, string by)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (await ForAsync(identity) is not { DisputedAt: null } verification)
+            {
+                return false;
+            }
+            await RemovePagesAsync(identity, by);
+            await store.DeleteAsync(verification.Id, identity);
+        }
+        finally
+        {
+            _lock.Release();
+        }
         await SetOnHostAsync(identity);
         return true;
     }
@@ -515,6 +572,14 @@ public class VerificationService(
         }
         await addOns.AddAsync(identity, AddOnKind.PublicWebPresence, 1, $"Verified by {method}", null, AddedBy, Now);
         return true;
+    }
+
+    private async Task RemovePagesAsync(string identity, string by)
+    {
+        foreach (var addOn in (await addOns.ListAsync(identity)).Where(a => a.IsActive && IsOurs(a)))
+        {
+            await addOns.RemoveAsync(identity, addOn.Id, by, Now);
+        }
     }
 
     private static bool IsOurs(AddOn addOn) => addOn is { Kind: AddOnKind.PublicWebPresence, AddedBy: AddedBy };

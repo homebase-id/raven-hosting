@@ -18,7 +18,7 @@
     }
     @if (Now != null)
     {
-        <YourPlanNow Now="Now" PlanName="@(View.CurrentPlanName ?? "")" />
+        <YourPlanNow Now="Now" PlanName="@(View.CurrentPlanName ?? "")" Verified="View.Verified" />
     }
 
     <ul class="plans">

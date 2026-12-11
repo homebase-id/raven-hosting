@@ -455,7 +455,7 @@ public class PlanService(
 /// <summary>
 /// Tries pending grants as they fall due; every hour bills subscriptions due to renew, moves members of subscriptions
 /// past their grace (and members whose own grace after leaving is over) to the free plan, and takes away add-ons that
-/// ran out; and once a day sets back any applied plan a host no longer has as granted
+/// ran out; and soon after starting, then once a day, sets back any applied plan a host no longer has as granted
 /// </summary>
 public class PlanGrantWorker(PlanService plans, SubscriptionService subscriptions, PaymentService payments,
     VerificationService verifications,
@@ -463,11 +463,14 @@ public class PlanGrantWorker(PlanService plans, SubscriptionService subscription
     ILogger<PlanGrantWorker> logger)
     : BackgroundService
 {
+    private static readonly TimeSpan FirstReconcile = TimeSpan.FromMinutes(10);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var interval = TimeSpan.FromSeconds(configuration.GetValue("RavenHosting:GrantRetryIntervalSeconds", 60));
         var reconcileEvery = TimeSpan.FromHours(configuration.GetValue("RavenHosting:ReconcileIntervalHours", 24));
-        var nextReconcile = DateTimeOffset.UtcNow + reconcileEvery;
+        // The first soon after starting: a day is never reached when this is deployed every day
+        var nextReconcile = DateTimeOffset.UtcNow + (reconcileEvery < FirstReconcile ? reconcileEvery : FirstReconcile);
         // Paid terms and add-ons that ran out: hourly, so nobody keeps a plan much past their grace
         var expireEvery = TimeSpan.FromMinutes(configuration.GetValue("RavenHosting:ExpiryIntervalMinutes", 60));
         var nextExpiry = DateTimeOffset.UtcNow;

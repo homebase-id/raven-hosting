@@ -15,6 +15,7 @@ public static class VerifyPages
     public const string CardFields = $"{Card}?form={UpgradePage.FormFields}";
     public const string Session = Root + "/session";
     public const string Later = Root + "/later";
+    public const string On = Root + "/on";
 
     private const string ProblemDeclined = "declined";
     private const string ProblemUnreachable = "unreachable";
@@ -52,6 +53,27 @@ public static class VerifyPages
                 await verifications.DismissAsync(signedIn.Identity);
             }
             return Results.Redirect(AccountPages.Root);
+        });
+
+        // Verified, but their host has their page off: on again. The form is read so the antiforgery token is checked
+        app.MapPost(On, async (HttpContext context, IFormCollection form, UpgradeOptions options,
+            UpgradeSession session, VerificationService verifications) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+            if (session.Read(context) is not { } signedIn)
+            {
+                return SignIn();
+            }
+            var isOn = await verifications.TurnPageOnAsync(signedIn.Identity);
+            Logger(context).LogInformation("{identity} turned their public page on: {result}", signedIn.Identity,
+                isOn ? "on" : "still off");
+            return Results.Redirect(AccountPages.Root + (isOn
+                ? "?done=" + Uri.EscapeDataString("Your public profile and blog are on.")
+                : "?error=" + Uri.EscapeDataString("We could not turn on your public profile and blog just now. " +
+                                                   "Please try again in a few minutes.")));
         });
 
         // Mollie's card forms, as on the checkout: form is which. problem says why the last try did not go through

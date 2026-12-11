@@ -108,6 +108,15 @@ public class VerificationStore
         ScalarAsync("UPDATE identity_verifications SET revoked_at = @at, revoked_by = @by WHERE id = @id;",
             ("@id", id), ("@at", at), ("@by", by));
 
+    /// <summary>Forgets it, and that its owner said "Not now"</summary>
+    public Task DeleteAsync(long id, string identity) =>
+        ScalarAsync(
+            """
+            DELETE FROM identity_verifications WHERE id = @id;
+            DELETE FROM verification_dismissals WHERE identity = @identity;
+            """,
+            ("@id", id), ("@identity", identity));
+
     //
     // Card checks
     //

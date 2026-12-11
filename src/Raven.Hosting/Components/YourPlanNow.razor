@@ -1,7 +1,13 @@
 @* What the signed-in owner has now, as their host says: it may differ from the plan here of the same name, if it
    was changed on the host *@
 <section class="card now" aria-labelledby="now-heading">
-    <p class="muted">Your plan now</p>
+    <p class="muted">
+        Your plan now
+        @if (Verified != null)
+        {
+            <span class="tag verified"><span aria-hidden="true">✓</span> Verified</span>
+        }
+    </p>
     <h2 id="now-heading">@PlanName</h2>
     @if (Now.Storage is { } storage)
     {
@@ -16,7 +22,11 @@
     {
         <p class="usage">@StorageSize.Format(quota) of storage</p>
     }
-    @if (Now.PublicWebPresence is { } page)
+    @if (Verified is { PageOn: not null } verified)
+    {
+        <VerifiedPageLine Status="verified" />
+    }
+    else if (Now.PublicWebPresence is { } page)
     {
         <ul class="gives">
             <li>@(page ? "A public profile and blog" : "No public profile or blog")</li>
@@ -31,6 +41,9 @@
 @code {
     [Parameter, EditorRequired] public IdentityOnHost Now { get; set; } = null!;
     [Parameter] public string PlanName { get; set; } = "";
+
+    /// <summary>How they stand when they are verified; null when they are not</summary>
+    [Parameter] public VerifiedStatus? Verified { get; set; }
 
     // The bar: exact, not the rounded percentage
     private string Width => Now is { QuotaBytes: > 0, UsedBytes: { } used }

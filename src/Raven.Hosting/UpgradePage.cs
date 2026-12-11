@@ -211,6 +211,7 @@ public static class UpgradePage
                     CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                     Plans = forSale,
                     OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
+                    Verified = await verifications.VerifiedAsync(signedIn.Identity, located.Now),
                 });
             }
 
