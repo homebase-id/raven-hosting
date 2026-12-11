@@ -6,7 +6,7 @@
             <input type="hidden" name="next" value="@Next">
             <p>@(Next == UpgradePage.NextAdmin ? "Sign in to the admin pages."
                  : Next == UpgradePage.NextAccount ? "Sign in to manage your plan."
-                 : Next == UpgradePage.NextVerify ? "Sign in to get your public page."
+                 : Next == UpgradePage.NextVerify ? "Sign in to get your public profile and blog."
                  : "Sign in as the identity you were invited as, to join the plan.")</p>
         }
         @if (Plan != null)

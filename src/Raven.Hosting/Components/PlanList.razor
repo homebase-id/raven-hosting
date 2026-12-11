@@ -12,9 +12,9 @@
     }
 
     <div data-plan-now="@(View.PlanNowPending ? "pending" : "ready")">
-    @if (View.OfferVerify)
+    @if (View.OfferVerify && Identity != null)
     {
-        <VerifyOffer />
+        <VerifyOffer Identity="@Identity" />
     }
     @if (Now != null)
     {
@@ -75,7 +75,7 @@
                         }
                     </tr>
                     <tr>
-                        <th scope="row">A public home page<span class="explain">A page at your domain that anyone can visit, without signing in</span></th>
+                        <th scope="row">A public profile and blog<span class="explain">At your own domain, for anyone to read without signing in</span></th>
                         @foreach (var plan in Compared)
                         {
                             <td><Mark Has="plan.PublicWebPresence" /></td>

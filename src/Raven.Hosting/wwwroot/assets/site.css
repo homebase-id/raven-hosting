@@ -609,24 +609,154 @@ main.frame {
   box-shadow: var(--shadow);
 }
 
-/* The offer of a public page: its words, and the button beside them where there is room */
+/*
+ * The offer of a public profile and blog: the one loud thing on its page. The app icon's gradient under Cream text
+ * (ending in Ember Deep, which Cream is readable on), and their address in a little browser window. On the home page,
+ * whose one gradient is the app icon's, plain Wine instead.
+ */
 
 .offer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem 1.5rem;
-  border-color: var(--ember);
-  background: var(--ember-tint);
+  gap: 1.5rem 2.5rem;
+  margin-bottom: 1.5rem;
+  padding: 2rem;
+  border: 0;
+  background: linear-gradient(120deg, var(--night), var(--wine) 50%, var(--ember-deep));
+  color: var(--cream);
+  overflow-wrap: anywhere;
 }
 
-.offer > div {
-  flex: 1 1 20rem;
+.site-header.lead ~ main .offer {
+  background: var(--wine);
+}
+
+.offer h2,
+.offer strong,
+.offer .blog-link,
+.offer .blog-link:hover {
+  color: var(--cream);
+}
+
+.offer h2 {
+  font-size: 2rem;
 }
 
 .offer p {
+  max-width: 34rem;
   margin-bottom: 0;
+}
+
+.offer .offer-kicker {
+  margin-bottom: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.offer .offer-note {
+  margin-top: 1rem;
+  font-size: 0.875rem;
+}
+
+.offer .button {
+  border-color: var(--cream);
+  background: var(--cream);
+  color: var(--wine);
+}
+
+.offer .button:hover,
+.offer .button:active {
+  border-color: var(--paper);
+  background: var(--paper);
+  color: var(--wine);
+}
+
+.offer .blog-link {
+  font-weight: 600;
+}
+
+.offer :focus-visible {
+  outline-color: var(--cream);
+}
+
+.offer-words {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+
+/* The little browser window; on a phone, where there is no room beside the words, it is left out */
+.offer-window {
+  flex: 0 1 17rem;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: 0 12px 32px rgb(42 15 31 / 0.35);
+  transform: rotate(2deg);
+}
+
+.offer .offer-address {
+  padding: 0.6rem 0.9rem;
+  overflow: hidden;
+  background: var(--ember-tint);
+  color: var(--night);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.offer-page {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1.1rem 0.9rem 1.4rem;
+}
+
+.offer-initial {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  background: var(--ember-deep);
+  color: #fff;
+  font: 600 1.375rem / 1 var(--heading);
+}
+
+.offer-page i {
+  height: 0.6rem;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.offer-page i:last-child {
+  width: 60%;
+}
+
+@media (max-width: 40rem) {
+  .offer {
+    padding: 1.5rem;
+  }
+
+  .offer-window {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .offer {
+    animation: offer-in 600ms ease-out;
+  }
+}
+
+@keyframes offer-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
 }
 
 .who {

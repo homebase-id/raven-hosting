@@ -19,7 +19,7 @@
     @if (Now.PublicWebPresence is { } page)
     {
         <ul class="gives">
-            <li>@(page ? "A public home page" : "No public home page")</li>
+            <li>@(page ? "A public profile and blog" : "No public profile or blog")</li>
         </ul>
     }
     @if (Now.IsOverQuota == true)

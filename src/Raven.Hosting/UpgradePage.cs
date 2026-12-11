@@ -206,6 +206,7 @@ public static class UpgradePage
                 }
                 return Show<ChoosePage>(new
                 {
+                    signedIn.Identity,
                     Now = located.Now,
                     CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                     Plans = forSale,

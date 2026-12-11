@@ -98,7 +98,7 @@ public class UpgradePageTests
         var cards = page.Split("<li class=\"card")[1..];
         Assert.That(cards, Has.Length.EqualTo(2));
         Assert.That(cards[0], Does.Contain("<h2>Registered</h2>").And.Contain("<p class=\"storage\">10 GB</p>")
-            .And.Contain("A public home page").And.Contain("<li><span class=\"term\">$0.83 / month<span class=\"billed\"> billed $10 / year</span></span></li>")
+            .And.Contain("A public profile and blog").And.Contain("<li><span class=\"term\">$0.83 / month<span class=\"billed\"> billed $10 / year</span></span></li>")
             .And.Not.Contain("save"), "no monthly price to save on");
         Assert.That(cards[1], Does.Contain("<h2>Veterans</h2>").And.Contain("For those who served")
             .And.Contain("<p class=\"storage\">1 TB</p>")
