@@ -88,6 +88,11 @@ public record PlanPrice(int Months, long AmountCents)
 
     /// <summary>"$50 / year", or "Free"</summary>
     public string Text => AmountCents == 0 ? Amount : $"{Amount} / {Per}";
+
+    /// <summary>What the term comes to a month, to the cent: "$4.17 / month" for $50 a year, or "Free"</summary>
+    public string MonthlyText => AmountCents == 0
+        ? Amount
+        : $"{Money.Format((long)Math.Round((decimal)AmountCents / Months, MidpointRounding.AwayFromZero))} / month";
 }
 
 /// <summary>

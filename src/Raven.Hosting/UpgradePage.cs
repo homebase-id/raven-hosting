@@ -87,9 +87,9 @@ public static class SiteAssets
 /// <summary>
 /// The page where an owner gets a bigger plan (README, "Upgrade page"). The owner console sends them to
 /// <c>/upgrade?id=&lt;identity&gt;&amp;host=&lt;provisioning domain&gt;</c>; they sign in with YouAuth, then go
-/// through four steps: choose a plan (from the plans marked for sale), confirm it, a test checkout, and done. The
-/// checkout is a stand-in for payment: completing it makes a purchase grant, which sets the plan, and what it gives,
-/// on the identity's host. The pages are Razor components (Components/), rendered on the server.
+/// through four steps: choose a plan (from the plans marked for sale), confirm it, checkout, and done. The checkout takes
+/// a card through Mollie (<see cref="PaymentService"/>), or is a test one while Mollie is off; paid, it makes a purchase
+/// grant, which sets the plan, and what it gives, on the identity's host. The pages are Razor components (Components/), rendered on the server.
 /// </summary>
 public static class UpgradePage
 {
@@ -296,10 +296,12 @@ public static class UpgradePage
             });
         });
 
-        // Step 3, a test checkout of the term chosen
-        page.MapGet("/checkout", async (HttpContext context, string? plan, int? months,
+        // Step 3, the checkout of the term chosen: Mollie's card fields, or a test checkout while Mollie is off.
+        // problem says why the last try did not go through, as one of a few fixed words
+        page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem,
             UpgradeOptions options, UpgradeSession session, PlanStore planStore, IAntiforgery antiforgery,
-            PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions, TimeProvider time) =>
+            PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions, MollieOptions mollie,
+            TimeProvider time) =>
         {
             if (!options.Enabled)
             {
@@ -340,15 +342,27 @@ public static class UpgradePage
                 Carried = carry.ExtraMs > 0 ? SubscriptionService.Describe(carry.ExtraMs) : null,
                 Until = PlanGrantStore.TermEnd(now, price.Months) + carry.ExtraMs,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
+                MollieProfileId = mollie.Enabled && price.AmountCents > 0 ? mollie.ProfileId : null,
+                MollieTestMode = mollie.TestMode,
+                Problem = problem switch
+                {
+                    ProblemDeclined => "Your card was not charged: the payment was declined, or not confirmed with your " +
+                                       "bank. Try again, or use another card.",
+                    ProblemUnreachable => "We could not reach our payment provider just now. Nothing was charged; " +
+                                          "please try again.",
+                    _ => null,
+                },
             });
         });
 
-        // Completing the test checkout buys the plan for the term: a subscription the owner pays for and is on, its first
-        // invoice paid, which sets the plan on their host. Only planId and months are read; anything else in the form is
-        // ignored
+        // Completing the checkout buys the plan for the term: a subscription the owner pays for and is on, its first
+        // invoice paid, which sets the plan on their host. With Mollie on, the card token from its card fields starts a
+        // payment, and the plan is bought once it is paid (/paid, the webhook); otherwise it is the test checkout, and
+        // bought at once. Only planId, months and cardToken are read; anything else in the form is ignored
         page.MapPost("/checkout", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
-            UpgradeOptions options, UpgradeSession session, PlanService plans,
-            PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions) =>
+            [FromForm] string? cardToken, UpgradeOptions options, UpgradeSession session, PlanService plans,
+            PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions,
+            PaymentService payments, ILogger<PaymentService> logger) =>
         {
             if (!options.Enabled)
             {
@@ -387,10 +401,31 @@ public static class UpgradePage
             }
             signedIn = located.SignedIn ?? signedIn;
 
+            if (payments.Enabled && price.AmountCents > 0)
+            {
+                if (string.IsNullOrWhiteSpace(cardToken) || !cardToken.StartsWith("tkn_", StringComparison.Ordinal))
+                {
+                    return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemDeclined));
+                }
+                try
+                {
+                    var request = context.Request;
+                    var (payment, checkoutUrl) = await payments.StartPurchaseAsync(signedIn.Identity, plan, price,
+                        signedIn.Host, cardToken, id => $"{request.Scheme}://{request.Host}{Root}/paid?payment={id}");
+                    return Results.Redirect(checkoutUrl ?? $"{Root}/paid?payment={payment.Id}");
+                }
+                catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+                {
+                    logger.LogWarning("{identity} could not start paying for {planId}: {error}", signedIn.Identity,
+                        plan.Id, e.Message);
+                    return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemUnreachable));
+                }
+            }
+
             try
             {
                 var bought = await subscriptions.BuyAsync(signedIn.Identity, plan, price, signedIn.Host,
-                    "test-checkout", $"test-{Guid.NewGuid():N}");
+                    price.AmountCents == 0 ? "free" : "test-checkout", $"test-{Guid.NewGuid():N}");
                 return Results.Redirect($"{Root}/done?subscription={bought.Id}");
             }
             catch (SubscriptionRefusedException e)
@@ -399,6 +434,82 @@ public static class UpgradePage
                     AccountPages.Root);
             }
         });
+
+        // Back from confirming a card payment with the bank (Mollie's page): bought once it is paid; a payment declined
+        // goes back to the checkout to try again. Only the signed-in identity's own payment
+        page.MapGet("/paid", async (HttpContext context, long? payment, UpgradeOptions options,
+            UpgradeSession session, PaymentStore paymentStore, PaymentService payments, ILogger<PaymentService> logger) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+
+            var signedIn = session.Read(context);
+            if (signedIn == null)
+            {
+                return SessionEnded();
+            }
+
+            var found = payment == null ? null : await paymentStore.GetAsync(payment.Value);
+            if (found == null || found.Identity != signedIn.Identity || found.Kind != PaymentKind.Purchase)
+            {
+                return Message(StatusCodes.Status404NotFound, "Not found", "We could not find that payment.");
+            }
+
+            try
+            {
+                found = await payments.SettleAsync(found);
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                // The worker asks again shortly; the page says it is being processed
+                logger.LogWarning("Payment {id}: could not ask Mollie how it stands: {error}", found.Id, e.Message);
+            }
+
+            if (found.AppliedAt != null)
+            {
+                return Results.Redirect($"{Root}/done?subscription={found.SubscriptionId}");
+            }
+            if (found.Status == "paid")
+            {
+                return Message(StatusCodes.Status409Conflict, "Paid, but not changed",
+                    $"We took your payment but could not change your plan: {found.Problem}. We will refund it; " +
+                    "contact us if you have questions.", "Manage your plan", AccountPages.Root);
+            }
+            if (found.IsInFlight)
+            {
+                return Message(StatusCodes.Status202Accepted, "Payment processing",
+                    "Your payment is still being processed. Your plan changes as soon as it goes through, usually " +
+                    "within a few minutes.", "Manage your plan", AccountPages.Root);
+            }
+            return Results.Redirect(CheckoutUrl(found.PlanId, found.TermMonths, ProblemDeclined));
+        });
+
+        // Mollie's webhook: id names a payment that changed, and nothing else is believed (it is asked of Mollie).
+        // Answered 200 for Ids not ours, so nobody learns which are; an error makes Mollie try again later
+        app.MapPost(PaymentService.WebhookPath, async ([FromForm] string? id, PaymentService payments,
+            ILogger<PaymentService> logger) =>
+        {
+            if (!payments.Enabled)
+            {
+                return Results.NotFound();
+            }
+            if (string.IsNullOrEmpty(id) || !id.StartsWith("tr_", StringComparison.Ordinal) || id.Length > 64)
+            {
+                return Results.Ok();
+            }
+            try
+            {
+                await payments.SettleByMollieIdAsync(id);
+                return Results.Ok();
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                logger.LogWarning("Mollie webhook for {id}: {error}", id, e.Message);
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+        }).DisableAntiforgery();
 
         // Step 4, done: only the signed-in identity's own subscription. The plan is named even if it is no longer for sale
         page.MapGet("/done", async (HttpContext context, long? subscription, UpgradeOptions options,
@@ -484,6 +595,13 @@ public static class UpgradePage
             .Where(a => a.IsActive && a.Kind == AddOnKind.Storage).Sum(a => a.Amount);
         return new Located(signedIn, located.Identity is { } now ? now with { ExtraBytes = extra } : null, null);
     }
+
+    private const string ProblemDeclined = "declined";
+    private const string ProblemUnreachable = "unreachable";
+
+    private static string CheckoutUrl(string planId, int months, string? problem = null) =>
+        $"{Root}/checkout?plan={Uri.EscapeDataString(planId)}&months={months}" +
+        (problem == null ? "" : $"&problem={problem}");
 
     // The plan, if it is one for sale; null otherwise
     private static async Task<Plan?> ForSaleAsync(PlanStore planStore, string? planId) =>

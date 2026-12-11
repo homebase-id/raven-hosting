@@ -125,10 +125,16 @@ public static class AccountPages
                     : $"Auto-renew is off: your plan runs until {Day(changed.PeriodEnd)}, then ends.";
             }));
 
-        // Paying an invoice is the test checkout too, so only for those who may buy
+        // Paying an invoice: charged to the card saved with the first payment when Mollie is on; otherwise it is the
+        // test checkout too, so only for those who may buy
         app.MapPost($"{Root}/invoices/{{id:long}}/pay", (HttpContext context, long id, IFormCollection form) =>
             ActAsync(context, async (identity, subscriptions) =>
             {
+                var payments = context.RequestServices.GetRequiredService<PaymentService>();
+                if (payments.Enabled)
+                {
+                    return await PayByCardAsync(context.RequestServices, payments, id, identity);
+                }
                 if (!await context.RequestServices.GetRequiredService<PurchaseAccessStore>().CanBuyAsync(identity))
                 {
                     throw new SubscriptionRefusedException("Paying here opens soon. Until then, contact us to pay.");
@@ -236,6 +242,39 @@ public static class AccountPages
         {
             return Back(error: e.Message);
         }
+    }
+
+    // An open invoice of the owner's, charged to their saved card; refused when they have none, or one is under way
+    private static async Task<string> PayByCardAsync(IServiceProvider services, PaymentService payments, long invoiceId,
+        string owner)
+    {
+        var store = services.GetRequiredService<SubscriptionStore>();
+        var invoice = await store.GetInvoiceAsync(invoiceId);
+        var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
+        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
+            subscription.Owner != owner)
+        {
+            throw new SubscriptionRefusedException("That invoice is not open.");
+        }
+
+        CardPayment? payment;
+        try
+        {
+            payment = await payments.ChargeInvoiceAsync(invoice, subscription);
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            throw new SubscriptionRefusedException("We could not reach our payment provider just now. Please try again.");
+        }
+        return payment switch
+        {
+            null => throw new SubscriptionRefusedException(
+                "There is no saved card to charge, or a payment for this invoice is already under way. Contact us to pay."),
+            { AppliedAt: not null } => "Paid: your plan is renewed.",
+            { Status: "paid" } => $"We took your payment but could not apply it: {payment.Problem}. Contact us.",
+            { IsInFlight: true } => "Your payment is being processed; the invoice is marked paid once it goes through.",
+            _ => "Your card was not charged: the payment was declined. Contact us to pay another way.",
+        };
     }
 
     private static UpgradeSession.Data? Session(HttpContext context) =>

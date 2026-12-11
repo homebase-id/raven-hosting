@@ -435,7 +435,8 @@ public class PlanService(
 /// past their grace (and members whose own grace after leaving is over) to the free plan, and takes away add-ons that
 /// ran out; and once a day sets back any applied plan a host no longer has as granted
 /// </summary>
-public class PlanGrantWorker(PlanService plans, SubscriptionService subscriptions, IConfiguration configuration,
+public class PlanGrantWorker(PlanService plans, SubscriptionService subscriptions, PaymentService payments,
+    IConfiguration configuration,
     ILogger<PlanGrantWorker> logger)
     : BackgroundService
 {
@@ -454,11 +455,15 @@ public class PlanGrantWorker(PlanService plans, SubscriptionService subscription
             try
             {
                 await plans.ApplyDueAsync();
+                // Card payments whose webhook has not come (or cannot, as in development)
+                await payments.SettleOpenAsync();
                 if (DateTimeOffset.UtcNow >= nextExpiry)
                 {
                     nextExpiry = DateTimeOffset.UtcNow + expireEvery;
                     await plans.ExpireAddOnsAsync();
                     var moved = await subscriptions.RunAsync();
+                    // Invoices due are charged to saved cards
+                    await payments.ChargeDueAsync();
                     if (moved.Count > 0)
                     {
                         logger.LogInformation("Moved {count} identities to the free plan", moved.Count);
