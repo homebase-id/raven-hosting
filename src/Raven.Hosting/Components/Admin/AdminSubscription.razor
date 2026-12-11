@@ -116,11 +116,22 @@
                         <StatusTag Text="@($"payment charged back {AdminForm.Day(disputed)}")" Tone="bad" />
                     }
                 </p>
-                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")">
-                    <Csrf Admin="Admin" />
-                    <input type="hidden" name="action" value="@(v.RevokedAt == null ? "revoke" : "restore")">
-                    <button type="submit" class="btn btn-small btn-secondary">@(v.RevokedAt == null ? "Revoke, and take its public page away" : "Restore")</button>
-                </form>
+                <div class="flex flex-wrap items-center gap-2">
+                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")">
+                        <Csrf Admin="Admin" />
+                        <input type="hidden" name="action" value="@(v.RevokedAt == null ? "revoke" : "restore")">
+                        <button type="submit" class="btn btn-small btn-secondary">@(v.RevokedAt == null ? "Revoke, and take its public page away" : "Restore")</button>
+                    </form>
+                    @if (v.DisputedAt == null)
+                    {
+                        <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")"
+                              onsubmit="return confirm('Reset it? This forgets they were verified and takes the public page it gave away. They can verify again.')">
+                            <Csrf Admin="Admin" />
+                            <input type="hidden" name="action" value="reset">
+                            <button type="submit" class="btn btn-small btn-secondary">Reset verification</button>
+                        </form>
+                    }
+                </div>
             }
         </section>
 

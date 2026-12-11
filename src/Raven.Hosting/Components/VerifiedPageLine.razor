@@ -1,0 +1,35 @@
+@* The public profile and blog of someone verified: where it is; or that it is off, and turning it on again, with no
+   card this time *@
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@if (Status.PageOn == true)
+{
+    <p>Your public profile and blog: <a href="@($"https://{Status.Identity}")" target="_blank" rel="noopener">@Status.Identity&nbsp;<span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a></p>
+}
+else if (Status.CanTurnOn && _antiforgery != null)
+{
+    <form method="post" action="@VerifyPages.On" class="page-off">
+        <AntiforgeryField Token="_antiforgery" />
+        <span>Your public profile and blog are off.</span>
+        <button type="submit" class="button small">Turn them on</button>
+    </form>
+}
+else
+{
+    <p>Your public profile and blog are off.</p>
+}
+
+@code {
+    [CascadingParameter] public HttpContext? HttpContext { get; set; }
+
+    [Parameter, EditorRequired] public VerifiedStatus Status { get; set; } = null!;
+
+    private Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet? _antiforgery;
+
+    protected override void OnInitialized()
+    {
+        if (HttpContext != null && Status.CanTurnOn)
+        {
+            _antiforgery = Antiforgery.GetAndStoreTokens(HttpContext);
+        }
+    }
+}

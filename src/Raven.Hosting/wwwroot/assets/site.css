@@ -1586,6 +1586,25 @@ button.button.secondary {
   font-weight: 600;
 }
 
+.tag.verified {
+  margin-left: 0.35rem;
+  background: #e4f2ec;
+  color: var(--success);
+}
+
+/* Someone verified whose page is off: the words, and the button beside them where there is room */
+.page-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.page-off .button.small {
+  margin-left: 0;
+}
+
 .tag.warn {
   background: #fbf0dc;
   color: var(--warning);

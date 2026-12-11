@@ -266,12 +266,12 @@ alone: the host keeps the identity's own.
 | `failed` | the host refused the plan (`400`: an empty plan Id or a quota that is not more than 0, which this service never sends). Not retried by itself; once the cause is fixed, `retry` |
 | `superseded` | a newer grant for the same identity was made before the host had this one: never set, so it cannot land over the newer plan or share |
 
-A background task tries due grants every minute (`RavenHosting__GrantRetryIntervalSeconds`) and, once a day
-(`RavenHosting__ReconcileIntervalHours`), reconciles: for each identity it asks the host for the plan Id, quota and
+A background task tries due grants every minute (`RavenHosting__GrantRetryIntervalSeconds`) and, ten
+minutes after starting and then once a day (`RavenHosting__ReconcileIntervalHours`), reconciles: for each identity it asks the host for the plan Id, quota and
 public web presence it has, and if any differs from its latest applied grant, sets the grant again. Only what both
 sides have is compared: a grant from before plans were kept here by its plan Id alone, and a host from before
 odin-core #1994, which does not say its quota or public web presence, not on those. So a plan changed by hand on
-a host with `odin-admin tenant set-plan` is undone the next day for an identity that has a grant; give such an
+a host with `odin-admin tenant set-plan` is undone within a day for an identity that has a grant; give such an
 identity a new grant instead.
 
 ### API (`/api/v1/plans/grants`, create key)
@@ -386,7 +386,12 @@ An owner whose plan gives no public home page can have one by verifying with a c
   its plan. It does not override an admin's "off". The page shows once the owner picks a theme in their Homebase.
 - **The offer** is a banner on `/`, `/pricing`, `/upgrade` and `/account`, and a page of its own after signing in, unless
   they came to buy, join or administer, or said **Not now** in the last 30 days.
-- **Admins** see it on the identity's page, with **Revoke** and **Restore**. A purchase charged back later is marked
+- **Someone verified** sees a "Verified" badge on their plan there instead, with a link to their page. If their host says
+  the page is off when it should be on (changed by hand with `odin-admin`, say), a button sets it again
+  (`/account/verify/on`), with no card; the reconcile does too. To keep a page off, revoke, or turn it off on the admin
+  page.
+- **Admins** see it on the identity's page, with **Revoke** (they cannot verify again), **Restore**, and **Reset** (as if
+  they had never verified: they are offered it again; not for one charged back). A purchase charged back later is marked
   there and logged as an error; nothing is revoked by itself.
 
 Kept in `identity_verifications` and `card_checks`. Those made with a `test_` key do not count once the key is `live_`,

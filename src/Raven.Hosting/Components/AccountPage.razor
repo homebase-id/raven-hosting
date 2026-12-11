@@ -28,7 +28,7 @@
         }
         @if (Now != null)
         {
-            <YourPlanNow Now="Now" PlanName="@(CurrentPlanName ?? "")" />
+            <YourPlanNow Now="Now" PlanName="@(CurrentPlanName ?? "")" Verified="Verified" />
         }
     </div>
 
@@ -274,6 +274,9 @@
 
     /// <summary>Whether they can get a public page by verifying with a card</summary>
     [Parameter] public bool OfferVerify { get; set; }
+
+    /// <summary>How they stand when they are verified; null when they are not</summary>
+    [Parameter] public VerifiedStatus? Verified { get; set; }
 
     /// <summary>Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</summary>
     [Parameter] public bool PlanNowPending { get; set; }

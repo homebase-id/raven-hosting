@@ -443,18 +443,25 @@ public static class AdminPages
             return Back(SubscriptionUrl(found), done: $"{removed.Description} taken away.");
         });
 
-        // Take an identity's verification back, or give it again
+        // Take an identity's verification back, give it again, or forget it so its owner can verify again
         admin.MapPost("/subscriptions/{identity}/verification", async (HttpContext context, string identity,
             IFormCollection form, VerificationService verifications) =>
         {
             var found = DomainNames.Normalize(identity) ?? "";
-            var restore = form["action"] == "restore";
-            if (!(restore ? await verifications.RestoreAsync(found) : await verifications.RevokeAsync(found, Who(context))))
+            var (changed, did, done) = (string?)form["action"] switch
+            {
+                "revoke" => (await verifications.RevokeAsync(found, Who(context)), "revoked", "Verification revoked."),
+                "restore" => (await verifications.RestoreAsync(found), "restored", "Verified again."),
+                "reset" => (await verifications.ResetAsync(found, Who(context)), "reset",
+                    "Verification reset: they can verify again."),
+                _ => (false, "", ""),
+            };
+            if (!changed)
             {
                 return Back(SubscriptionUrl(found), error: "Its verification has changed meanwhile.");
             }
-            Log(context, "{Action} {Identity}'s verification", restore ? "restored" : "revoked", found);
-            return Back(SubscriptionUrl(found), done: restore ? "Verified again." : "Verification revoked.");
+            Log(context, "{Action} {Identity}'s verification", did, found);
+            return Back(SubscriptionUrl(found), done: done);
         });
 
         // Try the subscription on its host again now: a pending or failed one, or an applied one set again

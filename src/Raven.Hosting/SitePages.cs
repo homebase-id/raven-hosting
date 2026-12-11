@@ -146,6 +146,7 @@ public static class SitePages
                     CurrentPlanName = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId))?.Name
                                       ?? located.PlanId ?? "none",
                     OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
+                    Verified = await verifications.VerifiedAsync(signedIn.Identity, located.Now),
                 };
             }
         }
@@ -161,5 +162,7 @@ public static class SitePages
 /// <param name="Now">What the owner has now, as their host says; null for a visitor, or when the host cannot say</param>
 /// <param name="CurrentPlanName">The name of the owner's plan; null when it is not known</param>
 /// <param name="OfferVerify">Whether they can get a public page by verifying with a card</param>
+/// <param name="Verified">How they stand when they are verified; null when they are not</param>
 public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
-    IdentityOnHost? Now = null, string? CurrentPlanName = null, bool OfferVerify = false);
+    IdentityOnHost? Now = null, string? CurrentPlanName = null, bool OfferVerify = false,
+    VerifiedStatus? Verified = null);

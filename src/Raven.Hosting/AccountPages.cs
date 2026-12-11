@@ -53,6 +53,9 @@ public static class AccountPages
                 ["CanPay"] = await purchaseAccess.CanBuyAsync(signedIn.Identity),
                 ["OfferVerify"] = located != null &&
                                   await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
+                ["Verified"] = located == null
+                    ? null
+                    : await verifications.VerifiedAsync(signedIn.Identity, located.Now),
                 ["Options"] = options,
                 ["Antiforgery"] = antiforgery.GetAndStoreTokens(context),
                 ["Done"] = Text(done),
