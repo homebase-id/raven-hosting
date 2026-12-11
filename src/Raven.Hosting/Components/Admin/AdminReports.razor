@@ -26,12 +26,12 @@
                     <span class="text-xs text-muted">@AdminForm.When(report.CreatedAt)</span>
                 </header>
                 <dl class="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[9rem_1fr]">
-                    <dt class="font-semibold text-muted">From</dt><dd class="break-words">@report.ContactInfo</dd>
-                    <dt class="font-semibold text-muted">About</dt><dd class="break-words">@report.ContentType, by @report.ContentAuthor</dd>
-                    <dt class="font-semibold text-muted">Where</dt><dd class="break-words whitespace-pre-line">@report.Evidence</dd>
+                    <dt class="font-semibold text-muted">From</dt><dd>@report.ContactInfo</dd>
+                    <dt class="font-semibold text-muted">About</dt><dd>@report.ContentType, by @report.ContentAuthor</dd>
+                    <dt class="font-semibold text-muted">Where</dt><dd class="whitespace-pre-line">@report.Evidence</dd>
                     @if (report.Additional != "")
                     {
-                        <dt class="font-semibold text-muted">Also</dt><dd class="break-words whitespace-pre-line">@report.Additional</dd>
+                        <dt class="font-semibold text-muted">Also</dt><dd class="whitespace-pre-line">@report.Additional</dd>
                     }
                 </dl>
             </article>
