@@ -474,7 +474,8 @@ Security:
 three groups:
 
 - **Subscriptions:** every identity's [subscription](#subscriptions), filterable (paid, free, expiring, in grace,
-  host not in sync, with add-ons); each one's page with its plan, until when, what it gets with its add-ons, its host,
+  host not in sync, with add-ons); each one's page with its plan, until when, what it gets with its add-ons, its host (asked as the page opens, so
+  "in sync" means the host agrees, and "out of step" says what it has instead; the lists say only "set"),
   whose paid plan it is on, the subscription it pays for (term, auto-renew on or off, members and shares, invoices
   with **Mark paid** and a reference, **Extend**), add-ons, changing its plan, and its history. **Plans**, their seats
   and their prices.

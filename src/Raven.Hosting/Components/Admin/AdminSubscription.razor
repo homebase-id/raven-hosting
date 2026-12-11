@@ -55,7 +55,15 @@
                         </dd>
                         <dt class="font-semibold text-muted">Host</dt>
                         <dd class="flex flex-wrap items-center gap-2">
-                            <SyncTag Grant="g" />
+                            <SyncTag Grant="g" Checked="true" Drift="@HostDrift" Unanswered="@(HostNow == null)" />
+                            @if (g.Status == PlanGrantStatus.Applied && HostDrift != null)
+                            {
+                                <span class="text-xs font-semibold text-amber-800">host has @HostDrift</span>
+                            }
+                            else if (g.Status == PlanGrantStatus.Applied && HostNow == null)
+                            {
+                                <span class="text-xs text-muted">host didn't answer just now</span>
+                            }
                             <span class="text-xs text-muted">@(g.Host ?? g.HostHint ?? "not found yet")</span>
                             @if (g.LastAppliedAt is { } at)
                             {
@@ -70,7 +78,7 @@
                     </dl>
                     <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/apply")" class="mt-5">
                         <Csrf Admin="Admin" />
-                        <button type="submit" class="btn btn-secondary">@(g.Status == PlanGrantStatus.Applied ? "Set on its host again" : "Try its host now")</button>
+                        <button type="submit" class="btn btn-secondary">@(g.Status != PlanGrantStatus.Applied ? "Try its host now" : HostDrift != null ? "Set it again" : "Set on its host again")</button>
                     </form>
                 }
             </section>
@@ -391,6 +399,12 @@
 @code {
     [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
     [Parameter, EditorRequired] public string Identity { get; set; } = "";
+
+    /// <summary>What its host says it has, asked as the page was made; null when it did not answer</summary>
+    [Parameter] public IdentityOnHost? HostNow { get; set; }
+
+    /// <summary>What its host has that differs from the subscription with its add-ons; null when nothing does</summary>
+    [Parameter] public string? HostDrift { get; set; }
 
     /// <summary>Its subscription; null when it has none here</summary>
     [Parameter] public SubscriptionRow? Row { get; set; }

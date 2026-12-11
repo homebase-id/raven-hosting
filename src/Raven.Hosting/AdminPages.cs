@@ -326,14 +326,15 @@ public static class AdminPages
 
         admin.MapGet("/subscriptions/{identity}", async (HttpContext context, string identity, PlanGrantStore grants,
             AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, VerificationService verifications,
-            PlanHosts hosts, TimeProvider time) =>
+            PlanHosts hosts, TimeProvider time, PlanService planService) =>
         {
             if (DomainNames.Normalize(identity) is not { } found)
             {
                 return await NotFound(context, "That is not an identity.");
             }
             return await Show<AdminSubscription>(context,
-                await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time));
+                await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time,
+                    planService));
         });
 
         // Add months to the paid subscription the identity owns, free of charge
@@ -809,9 +810,12 @@ public static class AdminPages
         }).ToList();
     }
 
+    // How long an identity's page waits for its host to say what it has
+    private static readonly TimeSpan HostPatience = TimeSpan.FromSeconds(5);
+
     private static async Task<object> SubscriptionPageAsync(string identity, PlanGrantStore grants, AddOnStore addOns,
         PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
-        TimeProvider time)
+        TimeProvider time, PlanService planService)
     {
         var history = await grants.ListAsync(identity, null);
         var all = await addOns.ListAsync(identity);
@@ -820,9 +824,26 @@ public static class AdminPages
         var current = history.FirstOrDefault();
         var covering = await subscriptions.CoveringAsync(identity);
         var paid = current?.SubscriptionId != null && covering?.View.Subscription.Id == current.SubscriptionId ? covering : null;
+
+        // What its host has now, so "in sync" means it: a change made on the host by hand shows here
+        IdentityOnHost? hostNow = null;
+        if (current != null)
+        {
+            try
+            {
+                hostNow = (await planService.LookUpAsync(identity, current.Host).WaitAsync(HostPatience)).Identity;
+            }
+            catch (TimeoutException)
+            {
+            }
+        }
         return new
         {
             Identity = identity,
+            HostNow = hostNow,
+            HostDrift = current != null && hostNow != null
+                ? PlanService.Drift(current, Entitlement.Of(current, active), hostNow)
+                : null,
             Row = current == null
                 ? null
                 : new SubscriptionRow(current, planList.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, current.PlanId))?.Name

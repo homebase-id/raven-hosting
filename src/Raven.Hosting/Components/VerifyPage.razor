@@ -1,14 +1,55 @@
-@* The offer as a page of its own: shown after signing in to someone who is not verified, until they say "Not now" *@
-<SitePage Title="Your profile and blog are waiting">
-    <div class="card">
-        <p>Get a public profile page and a blog at <strong>@Identity</strong>, free. Anyone on the web can read it, no sign-in needed. <BlogLink /></p>
-        <p>To keep spammers out, we ask you to verify with a card first. <strong>You won't be charged</strong>, and we don't keep your card.</p>
+@* The offer as a page of its own: shown after signing in to someone who is not verified, until they say "Not now".
+   What they get (a public profile and a blog, said as homebase.id/blog says it), then how: a $0 card check *@
+<SitePage Title="Your profile and blog are waiting" Wide="true">
+    <section class="card offer" aria-labelledby="claim-heading">
+        <div class="offer-words">
+            <p class="offer-kicker">Free with your Homebase</p>
+            <h2 id="claim-heading">Your words, out in the world.</h2>
+            <p>A public profile page and your own blog, at <strong>@Identity</strong>. Anyone on the web can read it, no sign-in needed. No ads, and no algorithm deciding who sees it.</p>
+            <div class="actions">
+                <a class="button" href="@VerifyPages.Card">Verify and claim mine</a>
+                <BlogLink />
+            </div>
+            <p class="offer-note">Takes a minute. You won't be charged.</p>
+        </div>
+        <OfferWindow Identity="@Identity" />
+    </section>
+
+    <section class="perks" aria-labelledby="perks-heading">
+        <h2 id="perks-heading">What you get</h2>
+        <ul>
+            <li class="card">
+                <h3>Post in seconds</h3>
+                <p>A quick thought, a photo or a video from your phone, like on any social network. Or a full article when you have more to say.</p>
+            </li>
+            <li class="card">
+                <h3>Build your following</h3>
+                <p>People follow you from their own Homebase, and what you post lands in their feed. Readers without one can follow your articles by RSS.</p>
+            </li>
+            <li class="card">
+                <h3>Talk with your readers</h3>
+                <p>Reactions and comments under your posts, with a real name behind every comment.</p>
+            </li>
+            <li class="card">
+                <h3>Yours, at your address</h3>
+                <p>It lives on your own identity, at @Identity. Your followers are your audience, not a platform's.</p>
+            </li>
+        </ul>
+    </section>
+
+    <section class="how" aria-labelledby="how-heading">
+        <h2 id="how-heading">How it works</h2>
+        <ol>
+            <li><strong>Verify with a card.</strong> A $0 check: nothing is charged, and we don't keep your card. It keeps spammers out.</li>
+            <li><strong>Pick a theme</strong> in your Homebase.</li>
+            <li><strong>Start posting.</strong> Your page is live at @Identity.</li>
+        </ol>
         <form method="post" action="@VerifyPages.Later" class="actions">
             <AntiforgeryField Token="Antiforgery" />
             <a class="button" href="@VerifyPages.Card">Verify and claim mine</a>
             <button type="submit" class="button secondary">Not now</button>
         </form>
-    </div>
+    </section>
 </SitePage>
 
 @code {

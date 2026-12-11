@@ -752,6 +752,66 @@ main.frame {
   }
 }
 
+/* The offer's page: what they get, four cards side by side where there is room, then how, as numbered steps */
+
+.perks,
+.how {
+  margin-top: 3rem;
+}
+
+.perks ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.perks .card {
+  margin: 0;
+  border-top: 3px solid var(--ember);
+}
+
+.perks .card p {
+  margin: 0;
+  color: var(--ink);
+}
+
+.how ol {
+  display: grid;
+  gap: 0.9rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: how;
+}
+
+.how li {
+  position: relative;
+  padding-left: 3rem;
+  counter-increment: how;
+}
+
+.how li::before {
+  content: counter(how);
+  position: absolute;
+  top: -0.15rem;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--ember-deep);
+  color: #fff;
+  font: 600 0.9375rem / 1 var(--heading);
+}
+
+.how .actions {
+  margin-top: 1.75rem;
+}
+
 @keyframes offer-in {
   from {
     opacity: 0;
