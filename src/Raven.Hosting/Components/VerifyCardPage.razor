@@ -1,0 +1,25 @@
+@* The card form for verifying: a $0 check of the card *@
+<SitePage Title="Verify with a card">
+    @if (Mollie.TestMode)
+    {
+        <TestModeNote />
+    }
+    @if (Problem != null)
+    {
+        <p class="problem" role="alert">@Problem</p>
+    }
+    <div class="card">
+        <p class="price">$0.00</p>
+        <p class="muted">We only check that the card works. Nothing is charged, and the card is not kept.</p>
+    </div>
+    <CardForm Action="@VerifyPages.Card" SessionUrl="@VerifyPages.Session" EmbeddedUrl="@VerifyPages.Card"
+              FieldsUrl="@VerifyPages.CardFields" BackUrl="@VerifyPages.Root" Verb="Verify" Submit="Verify" Embedded="Embedded"
+              MollieProfileId="@Mollie.ProfileId" MollieTestMode="Mollie.TestMode" Antiforgery="Antiforgery" />
+</SitePage>
+
+@code {
+    [Parameter] public MollieOptions Mollie { get; set; } = null!;
+    [Parameter] public bool Embedded { get; set; }
+    [Parameter] public string? Problem { get; set; }
+    [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
+}

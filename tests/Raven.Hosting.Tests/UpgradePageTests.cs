@@ -59,12 +59,12 @@ public class UpgradePageTests
     }
 
     [Test]
-    public async Task WithoutAnIdentityItAsksForOne()
+    public async Task WithoutAnIdentityItShowsThePrices()
     {
         var response = await _browser.GetAsync("/upgrade");
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
-        Assert.That(response.Headers.Location!.ToString(), Is.EqualTo("/sign-in"));
+        Assert.That(response.Headers.Location!.ToString(), Is.EqualTo("/pricing"));
     }
 
     [Test]

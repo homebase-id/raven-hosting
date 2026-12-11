@@ -107,6 +107,9 @@ public static class UpgradePage
     /// <summary>The value of next that goes on to the owner's own page, /account</summary>
     public const string NextAccount = "account";
 
+    /// <summary>The value of next that goes on to verifying with a card</summary>
+    public const string NextVerify = "verify";
+
     /// <summary>The value of next that goes back to a join link: join/&lt;token&gt;</summary>
     public static string NextJoin(string token) => $"join/{token}";
 
@@ -118,6 +121,7 @@ public static class UpgradePage
     {
         NextAdmin => AdminPages.Root,
         NextAccount => AccountPages.Root,
+        NextVerify => VerifyPages.Root,
         _ when next != null && next.StartsWith("join/", StringComparison.Ordinal) &&
                System.Text.RegularExpressions.Regex.IsMatch(next[5..], "^[A-Za-z0-9_-]{20,64}$") => "/" + next,
         _ => null,
@@ -149,7 +153,8 @@ public static class UpgradePage
         // Step 1, choose. id and host are hints anyone can write into a link: id only says whom to sign in, host is
         // used only if it is a host this service knows. plan, from the landing page, goes straight to confirming it
         page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, string? next, UpgradeOptions options,
-            UpgradeSession session, YouAuthLogin login, PlanService plans, PlanStore planStore, PlanHosts hosts) =>
+            UpgradeSession session, YouAuthLogin login, PlanService plans, PlanStore planStore, PlanHosts hosts,
+            VerificationService verifications) =>
         {
             if (!options.Enabled)
             {
@@ -204,12 +209,16 @@ public static class UpgradePage
                     Now = located.Now,
                     CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                     Plans = forSale,
+                    OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
                 });
             }
 
             if (requested == null)
             {
-                return Results.Redirect(chosen == null ? SitePages.SignIn : SitePages.SignInFor(chosen.Id));
+                // The plans and prices are for anyone; choosing one is not
+                return Results.Redirect(chosen != null ? SitePages.SignInFor(chosen.Id)
+                    : nextPath != null ? SitePages.SignInThen(next!)
+                    : SitePages.Pricing);
             }
 
             if (nextPath != null)
@@ -230,7 +239,8 @@ public static class UpgradePage
         page.MapGet("/youauth-callback", async (HttpContext context, [FromQuery] string? state,
             [FromQuery(Name = "public_key")] string? publicKey, [FromQuery] string? salt, [FromQuery] string? error,
             [FromQuery(Name = "error_description")] string? errorDescription, UpgradeOptions options,
-            UpgradeSession session, YouAuthLogin login, PublicProfiles profiles) =>
+            UpgradeSession session, YouAuthLogin login, PublicProfiles profiles,
+            VerificationService verifications) =>
         {
             if (!options.Enabled)
             {
@@ -247,7 +257,16 @@ public static class UpgradePage
                 await profiles.NameAsync(result.Identity)));
             var next = context.Request.Cookies[NextPlanCookie];
             context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
-            return Results.Redirect(NextPath(next) ?? (PlanIds.IsValid(next) ? ConfirmUrl(next!) : Root));
+            var target = NextPath(next) ?? (PlanIds.IsValid(next) ? ConfirmUrl(next!) : Root);
+
+            // Someone not verified, who could have a public page, is told so first; not on the way to something else: a
+            // plan, a join link, or the upgrade link on their Homebase (the only one with a host)
+            if (target is Root or AccountPages.Root && result.HostHint == null &&
+                await verifications.ShouldPromptAsync(result.Identity))
+            {
+                target = VerifyPages.Root;
+            }
+            return Results.Redirect(target);
         });
 
         // Step 2, confirm
@@ -302,7 +321,7 @@ public static class UpgradePage
         page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem, string? form,
             UpgradeOptions options, UpgradeSession session, PlanStore planStore, IAntiforgery antiforgery,
             PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions, MollieOptions mollie,
-            TimeProvider time) =>
+            VerificationService verifications, TimeProvider time) =>
         {
             if (!options.Enabled)
             {
@@ -346,6 +365,7 @@ public static class UpgradePage
                 MollieProfileId = mollie.Enabled && price.AmountCents > 0 ? mollie.ProfileId : null,
                 MollieTestMode = mollie.TestMode,
                 Embedded = form != FormFields,
+                AlsoVerifies = price.AmountCents > 0 && await verifications.BuyingVerifiesAsync(signedIn.Identity),
                 Problem = problem switch
                 {
                     ProblemDeclined => "Your card was not charged: the payment was declined, or not confirmed with your " +
@@ -405,7 +425,7 @@ public static class UpgradePage
 
             if (payments.Enabled && price.AmountCents > 0)
             {
-                if (string.IsNullOrWhiteSpace(cardToken) || !cardToken.StartsWith("tkn_", StringComparison.Ordinal))
+                if (!MollieClient.IsCardToken(cardToken))
                 {
                     return Results.Redirect(FieldsUrl(plan.Id, price.Months, ProblemDeclined));
                 }
@@ -413,7 +433,7 @@ public static class UpgradePage
                 {
                     var request = context.Request;
                     var (payment, checkoutUrl) = await payments.StartPurchaseAsync(signedIn.Identity, plan, price,
-                        signedIn.Host, cardToken, id => $"{request.Scheme}://{request.Host}{Root}/paid?payment={id}");
+                        signedIn.Host, cardToken!, id => $"{request.Scheme}://{request.Host}{Root}/paid?payment={id}");
                     return Results.Redirect(checkoutUrl ?? $"{Root}/paid?payment={payment.Id}");
                 }
                 catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
@@ -486,8 +506,6 @@ public static class UpgradePage
                     plan.Id, e.Message);
                 return Refused(StatusCodes.Status503ServiceUnavailable, "We could not reach our payment provider just now.");
             }
-
-            static IResult Refused(int status, string error) => Results.Json(new { error }, statusCode: status);
         });
 
         // Back from confirming a card payment with the bank (Mollie's page): bought once it is paid; a payment declined
@@ -545,8 +563,8 @@ public static class UpgradePage
 
         // Mollie's webhook: id names a payment that changed, and nothing else is believed (it is asked of Mollie).
         // Answered 200 for Ids not ours, so nobody learns which are; an error makes Mollie try again later
-        app.MapPost(PaymentService.WebhookPath, async ([FromForm] string? id, PaymentService payments,
-            ILogger<PaymentService> logger) =>
+        app.MapPost(PaymentService.WebhookPath, async ([FromForm] string? id, [FromQuery] long? check,
+            PaymentService payments, VerificationService verifications, ILogger<PaymentService> logger) =>
         {
             if (!payments.Enabled)
             {
@@ -558,7 +576,14 @@ public static class UpgradePage
             }
             try
             {
+                if (check != null)
+                {
+                    // In the address given to Mollie for a card check
+                    await verifications.SettleByIdAsync(check.Value);
+                    return Results.Ok();
+                }
                 await payments.SettleByMollieIdAsync(id);
+                await verifications.CheckDisputeAsync(id);
                 return Results.Ok();
             }
             catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
@@ -697,6 +722,9 @@ public static class UpgradePage
     internal static RazorComponentResult Message(int status, string title, string message, string? linkText = null,
         string? linkHref = null) =>
         Show<MessagePage>(new { Title = title, Message = message, LinkText = linkText, LinkHref = linkHref }, status);
+
+    // For checkout-embedded.js, which shows it
+    internal static IResult Refused(int status, string error) => Results.Json(new { error }, statusCode: status);
 
     private static IResult ChooseATerm(Plan plan) =>
         plan.Prices.Count == 0

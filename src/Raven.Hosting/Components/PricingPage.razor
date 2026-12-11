@@ -1,0 +1,9 @@
+@* The plans and prices on a page of their own, for anyone, signed in or not *@
+<SitePage Title="Plans and prices" Wide="true"
+          Description="What Raven Hosting costs: every plan and its prices, starting free.">
+    <PlanList View="View" ShowHeading="false" />
+</SitePage>
+
+@code {
+    [Parameter] public PlansView View { get; set; } = null!;
+}

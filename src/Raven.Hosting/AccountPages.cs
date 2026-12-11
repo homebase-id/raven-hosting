@@ -23,7 +23,7 @@ public static class AccountPages
     {
         app.MapGet(Root, async (HttpContext context, string? done, string? error, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, SubscriptionService subscriptions,
-            PurchaseAccessStore purchaseAccess, IAntiforgery antiforgery) =>
+            PurchaseAccessStore purchaseAccess, VerificationService verifications, IAntiforgery antiforgery) =>
         {
             if (!options.Enabled)
             {
@@ -51,6 +51,8 @@ public static class AccountPages
                 ["Membership"] = covering is { } m && m.View.Subscription.Owner != signedIn.Identity ? m.Member : null,
                 ["Invitations"] = await subscriptions.InvitationsForAsync(signedIn.Identity),
                 ["CanPay"] = await purchaseAccess.CanBuyAsync(signedIn.Identity),
+                ["OfferVerify"] = located != null &&
+                                  await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
                 ["Options"] = options,
                 ["Antiforgery"] = antiforgery.GetAndStoreTokens(context),
                 ["Done"] = Text(done),

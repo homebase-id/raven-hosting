@@ -1,17 +1,19 @@
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Mvc;
 using Raven.Hosting.Components;
 
 namespace Raven.Hosting;
 
 /// <summary>
-/// The site around the upgrade page, at ravenhosting.cloud: the landing page with the plans and their prices, sign-in,
-/// the terms, the privacy policy and the report form. Anyone can see the plans; choosing one needs signing in
+/// The site around the upgrade page, at ravenhosting.cloud: the landing page and /pricing with the plans and their
+/// prices, sign-in, the terms, the privacy policy and the report form. Anyone can see the plans; choosing one needs signing in
 /// (<see cref="UpgradePage"/>). Off, like the upgrade page, while <c>RavenHosting:PublicDomain</c> is empty.
 /// </summary>
 public static class SitePages
 {
     public const string SignIn = "/sign-in";
+    public const string Pricing = "/pricing";
 
     /// <summary>The plan a new identity starts on, shown first on the landing page as the free one</summary>
     public const string FreePlanId = "free";
@@ -30,47 +32,15 @@ public static class SitePages
     /// <summary>Signing in to the admin pages: back to them afterwards</summary>
     public const string SignInForAdmin = SignIn + "?next=admin";
 
-    /// <summary>Signing in to go on to a page after: /account, or a join link (<see cref="UpgradePage.NextPath"/>)</summary>
+    /// <summary>Signing in to go on to a page after: /account, verifying with a card, or a join link (<see cref="UpgradePage.NextPath"/>)</summary>
     public static string SignInThen(string next) => $"{SignIn}?next={Uri.EscapeDataString(next)}";
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/", async (HttpContext context, UpgradeOptions options, UpgradeSession session, PlanService plans,
-            PlanStore planStore) =>
-        {
-            if (!options.Enabled)
-            {
-                return Results.NotFound();
-            }
+        app.MapGet("/", ShowPlansAsync<LandingPage>);
 
-            var all = await planStore.ListAsync();
-            var parameters = new Dictionary<string, object?>
-            {
-                ["Free"] = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, FreePlanId)),
-                ["Plans"] = all.Where(UpgradePage.IsForSale).ToList(),
-            };
-
-            // Someone signed in sees their plan, after the page (plan-now.js); if their host cannot say just now, the
-            // page shows without it
-            var signedIn = session.Read(context);
-            if (signedIn != null)
-            {
-                parameters["Identity"] = signedIn.Identity;
-                parameters["PlanNowPending"] = !UpgradePage.WantsPlanNow(context);
-            }
-            if (signedIn != null && UpgradePage.WantsPlanNow(context))
-            {
-                var located = await UpgradePage.LocateAsync(context, signedIn, session, plans);
-                if (located.Error == null)
-                {
-                    parameters["Now"] = located.Now;
-                    parameters["CurrentPlanName"] = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId))?.Name
-                                                    ?? located.PlanId ?? "none";
-                }
-            }
-
-            return UpgradePage.Show<LandingPage>(parameters);
-        });
+        // The plans and prices alone: an address to link to
+        app.MapGet(Pricing, ShowPlansAsync<PricingPage>);
 
         // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on
         app.MapGet(SignIn, async (HttpContext context, string? plan, string? next, UpgradeOptions options,
@@ -148,4 +118,48 @@ public static class SitePages
             })
             .WithMetadata(new RequestSizeLimitAttribute(ReportBodyLimit));
     }
+
+    // A page with the plans, for anyone. Someone signed in sees their own plan, after the page (plan-now.js); if their
+    // host cannot say just now, the page shows without it
+    private static async Task<IResult> ShowPlansAsync<TPage>(HttpContext context, UpgradeOptions options,
+        UpgradeSession session, PlanService plans, PlanStore planStore, VerificationService verifications)
+        where TPage : IComponent
+    {
+        if (!options.Enabled)
+        {
+            return Results.NotFound();
+        }
+
+        var all = await planStore.ListAsync();
+        var view = new PlansView(all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, FreePlanId)),
+            all.Where(UpgradePage.IsForSale).ToList());
+
+        if (session.Read(context) is { } signedIn)
+        {
+            view = view with { Identity = signedIn.Identity, PlanNowPending = !UpgradePage.WantsPlanNow(context) };
+            if (!view.PlanNowPending &&
+                await UpgradePage.LocateAsync(context, signedIn, session, plans) is { Error: null } located)
+            {
+                view = view with
+                {
+                    Now = located.Now,
+                    CurrentPlanName = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId))?.Name
+                                      ?? located.PlanId ?? "none",
+                    OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
+                };
+            }
+        }
+        return UpgradePage.Show<TPage>(new { View = view });
+    }
 }
+
+/// <summary>The plans on the landing page and /pricing</summary>
+/// <param name="Free">The plan a new identity starts on, shown first as "free"; null when there is none here</param>
+/// <param name="Plans">The plans for sale</param>
+/// <param name="Identity">Who is signed in; null for a visitor</param>
+/// <param name="PlanNowPending">Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</param>
+/// <param name="Now">What the owner has now, as their host says; null for a visitor, or when the host cannot say</param>
+/// <param name="CurrentPlanName">The name of the owner's plan; null when it is not known</param>
+/// <param name="OfferVerify">Whether they can get a public page by verifying with a card</param>
+public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
+    IdentityOnHost? Now = null, string? CurrentPlanName = null, bool OfferVerify = false);

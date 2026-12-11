@@ -43,6 +43,9 @@ public class UpgradeOptions
 
     public string CallbackUrl => $"https://{PublicDomain}{CallbackPath}";
 
+    /// <summary>The public address of a path here; null when off, as in development, where nobody outside can reach it</summary>
+    public string? UrlOf(string path) => Enabled ? $"https://{PublicDomain}{path}" : null;
+
     public static UpgradeOptions FromConfiguration(IConfiguration configuration) =>
         new(configuration["RavenHosting:PublicDomain"], configuration["RavenHosting:DisplayName"]);
 }

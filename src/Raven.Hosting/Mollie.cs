@@ -55,8 +55,9 @@ public class MollieOptions
 /// <param name="CheckoutUrl">Where the payer goes to finish it (3-D Secure); null when there is nothing to do there</param>
 /// <param name="OurId">The payment's Id here, from the metadata we gave it; null when it has none</param>
 /// <param name="AmountCents">What it is for, in US cents; null when it is not in dollars</param>
+/// <param name="MandateId">The card saved with it, on the customer; null when none was</param>
 public record MolliePayment(string Id, string Status, string? CheckoutUrl, string? FailureReason, long? OurId = null,
-    string? CustomerId = null, long? AmountCents = null)
+    string? CustomerId = null, long? AmountCents = null, string? MandateId = null, bool IsChargedBack = false)
 {
     public bool IsPaid => Status == "paid";
 
@@ -91,6 +92,26 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
             new { name = identity, metadata = new { identity } });
         return customer.Id;
     }
+
+    /// <summary>Whether it looks like a token from the card fields</summary>
+    public static bool IsCardToken(string? token) => token?.StartsWith("tkn_", StringComparison.Ordinal) == true;
+
+    /// <summary>Deletes the customer, and any card saved on it; one already gone is fine</summary>
+    public async Task DeleteCustomerAsync(string id)
+    {
+        try
+        {
+            await SendAsync(HttpMethod.Delete, $"/customers/{Uri.EscapeDataString(id)}", null);
+        }
+        catch (MollieException e) when (e.NotFound)
+        {
+        }
+    }
+
+    /// <summary>What tells the saved card from others, the same each time it is used; null when Mollie does not say</summary>
+    public async Task<string?> CardFingerprintAsync(string customerId, string mandateId) =>
+        (await SendAsync<MandateResponse>(HttpMethod.Get,
+            $"/customers/{Uri.EscapeDataString(customerId)}/mandates/{Uri.EscapeDataString(mandateId)}", null)).Details?.CardFingerprint;
 
     /// <summary>
     /// The first payment by card, with the token from the card fields. It saves the card on the customer for renewals
@@ -171,7 +192,11 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
     private static object Amount(long cents) =>
         new { currency = "USD", value = (cents / 100m).ToString("0.00", CultureInfo.InvariantCulture) };
 
-    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body)
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body) =>
+        Read<T>(await SendAsync(method, path, body)) ??
+        throw new MollieException($"Mollie {method} {path.Split('/')[1]} answered unreadably");
+
+    private async Task<string> SendAsync(HttpMethod method, string path, object? body)
     {
         using var request = new HttpRequestMessage(method, Api + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
@@ -188,9 +213,9 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
             var detail = Read<Problem>(content)?.Detail;
             throw new MollieException(
                 $"Mollie {method} {path.Split('/')[1]} returned {detail ?? UpstreamError.Describe(response.StatusCode, content)}",
-                response.StatusCode == HttpStatusCode.NotFound);
+                response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone);
         }
-        return Read<T>(content) ?? throw new MollieException($"Mollie {method} {path.Split('/')[1]} answered unreadably");
+        return content;
     }
 
     private static T? Read<T>(string content)
@@ -220,11 +245,11 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
     private record EmbeddedPayments(List<PaymentResponse> Payments);
 
     private record PaymentResponse(string Id, string Status, string? FailureReason, Details? Details, string? CustomerId,
-        Money? Amount, JsonElement? Metadata, [property: JsonPropertyName("_links")] Links? Links)
+        Money? Amount, Money? AmountChargedBack, string? MandateId, JsonElement? Metadata, [property: JsonPropertyName("_links")] Links? Links)
     {
         public MolliePayment ToPayment() =>
             new(Id, Status, Links?.Checkout?.Href, Details?.FailureMessage ?? Details?.FailureReason ?? FailureReason,
-                OurId, CustomerId, AmountCents);
+                OurId, CustomerId, Cents(Amount), MandateId, Cents(AmountChargedBack) > 0);
 
         private long? OurId =>
             Metadata is { ValueKind: JsonValueKind.Object } data && data.TryGetProperty("payment", out var id) &&
@@ -232,12 +257,16 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
                 ? value
                 : null;
 
-        private long? AmountCents =>
-            Amount is { Currency: "USD" } &&
-            decimal.TryParse(Amount.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
+        private static long? Cents(Money? amount) =>
+            amount is { Currency: "USD" } &&
+            decimal.TryParse(amount.Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)
                 ? (long)(value * 100)
                 : null;
     }
+
+    private record MandateResponse(MandateDetails? Details);
+
+    private record MandateDetails(string? CardFingerprint);
 
     private record Details(string? FailureReason, string? FailureMessage);
 }

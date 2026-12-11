@@ -93,6 +93,28 @@ public class PlanService(
     }
 
     /// <summary>
+    /// Starts an identity with no grant here on one for the plan and quota its host says it has, so what it is given
+    /// on top is set there and kept. Null when its host cannot say, or that plan is not one here.
+    /// </summary>
+    public async Task<PlanGrant?> GrantPresentAsync(string identity, string note, string madeBy)
+    {
+        var located = await LookUpAsync(identity, null);
+        if (located.Identity == null)
+        {
+            logger.LogError("Could not set {identity}'s add-ons: {error}", identity, located.Error);
+            return null;
+        }
+        var planId = located.Identity.PlanId ?? SitePages.FreePlanId;
+        if (await planStore.GetAsync(planId) is not { } plan)
+        {
+            logger.LogError("Could not set {identity}'s add-ons: there is no plan '{planId}' here", identity, planId);
+            return null;
+        }
+        return await GrantAsync(identity, plan.Id, PlanGrantSource.Admin, null, located.Host, note, madeBy,
+            located.Identity.QuotaBytes);
+    }
+
+    /// <summary>
     /// Tries a pending or failed grant again now; null when there is no such grant or it is already applied
     /// </summary>
     public async Task<PlanGrant?> RetryAsync(long id)
@@ -436,6 +458,7 @@ public class PlanService(
 /// ran out; and once a day sets back any applied plan a host no longer has as granted
 /// </summary>
 public class PlanGrantWorker(PlanService plans, SubscriptionService subscriptions, PaymentService payments,
+    VerificationService verifications,
     IConfiguration configuration,
     ILogger<PlanGrantWorker> logger)
     : BackgroundService
@@ -457,6 +480,7 @@ public class PlanGrantWorker(PlanService plans, SubscriptionService subscription
                 await plans.ApplyDueAsync();
                 // Card payments whose webhook has not come (or cannot, as in development)
                 await payments.SettleOpenAsync();
+                await verifications.SettleOpenAsync();
                 if (DateTimeOffset.UtcNow >= nextExpiry)
                 {
                     nextExpiry = DateTimeOffset.UtcNow + expireEvery;
@@ -464,6 +488,7 @@ public class PlanGrantWorker(PlanService plans, SubscriptionService subscription
                     var moved = await subscriptions.RunAsync();
                     // Invoices due are charged to saved cards
                     await payments.ChargeDueAsync();
+                    await verifications.ForgetCardsAsync();
                     if (moved.Count > 0)
                     {
                         logger.LogInformation("Moved {count} identities to the free plan", moved.Count);

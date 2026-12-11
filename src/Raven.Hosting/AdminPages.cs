@@ -325,14 +325,15 @@ public static class AdminPages
         });
 
         admin.MapGet("/subscriptions/{identity}", async (HttpContext context, string identity, PlanGrantStore grants,
-            AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, PlanHosts hosts, TimeProvider time) =>
+            AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, VerificationService verifications,
+            PlanHosts hosts, TimeProvider time) =>
         {
             if (DomainNames.Normalize(identity) is not { } found)
             {
                 return await NotFound(context, "That is not an identity.");
             }
             return await Show<AdminSubscription>(context,
-                await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, hosts, time));
+                await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time));
         });
 
         // Add months to the paid subscription the identity owns, free of charge
@@ -440,6 +441,20 @@ public static class AdminPages
                 await service.ReapplyAsync(found);
             }
             return Back(SubscriptionUrl(found), done: $"{removed.Description} taken away.");
+        });
+
+        // Take an identity's verification back, or give it again
+        admin.MapPost("/subscriptions/{identity}/verification", async (HttpContext context, string identity,
+            IFormCollection form, VerificationService verifications) =>
+        {
+            var found = DomainNames.Normalize(identity) ?? "";
+            var restore = form["action"] == "restore";
+            if (!(restore ? await verifications.RestoreAsync(found) : await verifications.RevokeAsync(found, Who(context))))
+            {
+                return Back(SubscriptionUrl(found), error: "Its verification has changed meanwhile.");
+            }
+            Log(context, "{Action} {Identity}'s verification", restore ? "restored" : "revoked", found);
+            return Back(SubscriptionUrl(found), done: restore ? "Verified again." : "Verification revoked.");
         });
 
         // Try the subscription on its host again now: a pending or failed one, or an applied one set again
@@ -788,7 +803,8 @@ public static class AdminPages
     }
 
     private static async Task<object> SubscriptionPageAsync(string identity, PlanGrantStore grants, AddOnStore addOns,
-        PlanStore plans, SubscriptionService subscriptions, PlanHosts hosts, TimeProvider time)
+        PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
+        TimeProvider time)
     {
         var history = await grants.ListAsync(identity, null);
         var all = await addOns.ListAsync(identity);
@@ -806,6 +822,7 @@ public static class AdminPages
                                                ?? current.PlanId, Entitlement.Of(current, active), active,
                     time.GetUtcNow().ToUnixTimeMilliseconds(), paid?.View.Subscription, paid?.Member),
             Owned = await subscriptions.OwnedByAsync(identity),
+            Verification = await verifications.ForAsync(identity),
             History = history,
             AddOns = all,
             Plans = planList,

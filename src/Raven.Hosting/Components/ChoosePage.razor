@@ -1,6 +1,10 @@
 @* Step 1: what the owner has now, then the plans for sale, each against it *@
 <SitePage Title="Choose a plan" Step="0" Wide="true">
     <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
+        @if (OfferVerify)
+        {
+            <VerifyOffer />
+        }
         @if (Now != null)
         {
             <YourPlanNow Now="Now" PlanName="@CurrentPlanName" />
@@ -34,6 +38,9 @@
 
     /// <summary>Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</summary>
     [Parameter] public bool PlanNowPending { get; set; }
+
+    /// <summary>Whether they can get a public page by verifying with a card</summary>
+    [Parameter] public bool OfferVerify { get; set; }
 
     [Parameter] public string CurrentPlanName { get; set; } = "";
     [Parameter] public List<Plan> Plans { get; set; } = [];

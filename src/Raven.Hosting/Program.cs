@@ -37,6 +37,7 @@ builder.Services.AddSingleton(adminStore);
 builder.Services.AddSingleton(new AddOnStore(databasePath));
 builder.Services.AddSingleton(new SubscriptionStore(databasePath));
 builder.Services.AddSingleton(new PaymentStore(databasePath));
+builder.Services.AddSingleton(new VerificationStore(databasePath));
 builder.Services.AddSingleton(store);
 
 var planHosts = PlanHosts.FromConfiguration(builder.Configuration);
@@ -76,6 +77,7 @@ var mollieOptions = MollieOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(mollieOptions);
 builder.Services.AddSingleton<MollieClient>();
 builder.Services.AddSingleton<PaymentService>();
+builder.Services.AddSingleton<VerificationService>();
 builder.Services.AddHttpClient(MollieClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30));
 // The upgrade page is Razor components (Components/), rendered on the server from its endpoints
 builder.Services.AddRazorComponents();
@@ -152,6 +154,7 @@ app.MapGet("/ping", () => "pong");
 UpgradePage.Map(app);
 SitePages.Map(app);
 AccountPages.Map(app);
+VerifyPages.Map(app);
 AdminPages.Map(app);
 
 // The reports filed on the site's report page, newest first

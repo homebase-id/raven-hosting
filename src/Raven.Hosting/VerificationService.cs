@@ -1,0 +1,481 @@
+namespace Raven.Hosting;
+
+/// <summary>Whether an owner can get a public page by verifying with a card, or why not</summary>
+public enum VerifyState
+{
+    /// <summary>Not here: Mollie is off, or only testers may and they are not one</summary>
+    Closed,
+    Verified,
+
+    /// <summary>An admin revoked their verification, or turned their public page off</summary>
+    Blocked,
+
+    /// <summary>They have a public page already, from their plan</summary>
+    HasPage,
+
+    /// <summary>Their host has not said whether they have a public page</summary>
+    Unknown,
+    Offered,
+}
+
+/// <summary>What the owner's latest card check came to</summary>
+public enum CardCheckOutcome
+{
+    Verified,
+
+    /// <summary>The bank has yet to answer</summary>
+    Waiting,
+    Declined,
+    CardUsed,
+}
+
+/// <summary>A card check not begun: the identity has tried too often today</summary>
+public class TooManyTriesException : Exception;
+
+/// <summary>
+/// Verifying owners by a card (README, "Verified identities"): a working card is enough to trust an identity with a
+/// public page, as a way to keep spammers out. It is shown by a $0 card payment, which charges nothing, or by buying a
+/// plan. Verified, the identity gets a public home page as an add-on, which stays whatever plan it is on.
+/// </summary>
+public class VerificationService(
+    MollieOptions options,
+    MollieClient mollie,
+    VerificationStore store,
+    AddOnStore addOns,
+    PlanService plans,
+    PurchaseAccessStore access,
+    UpgradeOptions site,
+    TimeProvider time,
+    ILogger<VerificationService> logger)
+{
+    /// <summary>How many identities one card can verify with $0 checks</summary>
+    public const int IdentitiesPerCard = 3;
+
+    /// <summary>Who gave the public page add-on, on the identity's admin page</summary>
+    public const string AddedBy = "verification";
+
+    // Stops trying out stolen cards here
+    private const int TriesPerDay = 10;
+
+    private static readonly TimeSpan DismissedFor = TimeSpan.FromDays(30);
+
+    // A check is gone on with for an hour, and given up on after two
+    private static readonly TimeSpan CheckReusedFor = TimeSpan.FromHours(1);
+    private static readonly TimeSpan CheckLifetime = TimeSpan.FromHours(2);
+
+    // How long the worker asks after a new check each round
+    private static readonly TimeSpan CheckWatchedFor = TimeSpan.FromMinutes(15);
+
+    // After signing in, the host is not waited for longer than this to say whether to show the offer
+    private static readonly TimeSpan PromptPatience = TimeSpan.FromSeconds(4);
+
+    // One verification at a time, so the return and the webhook at once cannot both give the page, nor two identities
+    // slip past the limit on one card
+    private readonly SemaphoreSlim _lock = new(1, 1);
+
+    // Starting a check, so two tabs share one
+    private readonly SemaphoreSlim _startLock = new(1, 1);
+
+    private long Now => time.GetUtcNow().ToUnixTimeMilliseconds();
+
+    private long Ago(TimeSpan span) => Now - (long)span.TotalMilliseconds;
+
+    //
+    // Who
+    //
+
+    /// <param name="now">What their host says they have; null when it was not asked or could not say</param>
+    public async Task<VerifyState> StateAsync(string identity, IdentityOnHost? now)
+    {
+        if (!options.Enabled || !await access.CanBuyAsync(identity))
+        {
+            return VerifyState.Closed;
+        }
+        if (await store.ForAsync(identity, options.TestMode) is { } verification)
+        {
+            return verification.RevokedAt == null ? VerifyState.Verified : VerifyState.Blocked;
+        }
+        if (await PageAddOnAsync(identity) is { Amount: 0 })
+        {
+            return VerifyState.Blocked;
+        }
+        return now?.PublicWebPresence switch
+        {
+            null => VerifyState.Unknown,
+            true => VerifyState.HasPage,
+            false => VerifyState.Offered,
+        };
+    }
+
+    /// <summary>Whether they can get a public page by verifying</summary>
+    public async Task<bool> IsOfferedAsync(string identity, IdentityOnHost? now) =>
+        await StateAsync(identity, now) == VerifyState.Offered;
+
+    /// <summary>Whether to show the offer as a page of its own, just after they signed in</summary>
+    public async Task<bool> ShouldPromptAsync(string identity)
+    {
+        if (await StateAsync(identity, null) != VerifyState.Unknown ||
+            await store.DismissedSinceAsync(identity, Ago(DismissedFor)))
+        {
+            return false;
+        }
+        try
+        {
+            var located = await plans.LookUpAsync(identity, null).WaitAsync(PromptPatience);
+            return located.Identity?.PublicWebPresence == false;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    public Task DismissAsync(string identity) => store.SetDismissedAsync(identity, Now);
+
+    /// <summary>Whether buying a plan would also verify them</summary>
+    public async Task<bool> BuyingVerifiesAsync(string identity) =>
+        options.Enabled && await store.ForAsync(identity, options.TestMode) == null;
+
+    public Task<Verification?> ForAsync(string identity) => store.ForAsync(identity, options.TestMode);
+
+    //
+    // The $0 check
+    //
+
+    /// <summary>Starts a check with the token from the card fields; where they go to confirm it with their bank, if anywhere</summary>
+    /// <param name="returnUrl">Where they come back to, given the check's Id</param>
+    public async Task<(CardCheck Check, string? ConfirmUrl)> StartAsync(string identity, string cardToken,
+        Func<long, string> returnUrl)
+    {
+        var check = await CheckAsync(identity);
+        // Counted first: one Mollie refuses is a try too
+        await store.AddTryAsync(check.Id);
+        var payment = await mollie.CreateFirstPaymentAsync(check.CustomerId, 0, Description, cardToken,
+            returnUrl(check.Id), WebhookUrl(check), Metadata(check));
+        return (check, payment.CheckoutUrl);
+    }
+
+    /// <summary>Starts a check with Mollie's new card form, or goes on with the one under way: what opens the form</summary>
+    public async Task<string> StartSessionAsync(string identity, Func<long, string> returnUrl)
+    {
+        var check = await CheckAsync(identity);
+        if (check.SessionId != null && await mollie.GetSessionAsync(check.SessionId) is { Status: "open" } existing)
+        {
+            return existing.ClientAccessToken;
+        }
+
+        var session = await mollie.CreateSessionAsync(check.CustomerId, 0, Description, returnUrl(check.Id),
+            WebhookUrl(check), Metadata(check));
+        // Counted after: the page falls back to the card fields when Mollie refuses
+        await store.AddTryAsync(check.Id);
+        await store.SetSessionAsync(check.Id, session.Id);
+        return session.ClientAccessToken;
+    }
+
+    /// <summary>The owner's own check; null when there is no such one</summary>
+    public async Task<CardCheck?> CheckOfAsync(string identity, long id) =>
+        await store.GetCheckAsync(id) is { } check && check.Identity == identity ? check : null;
+
+    /// <summary>Mollie's webhook, whose address names the check. Anyone can call it: only what Mollie says counts</summary>
+    public async Task SettleByIdAsync(long id)
+    {
+        if (await store.GetCheckAsync(id) is { } check)
+        {
+            await SettleAsync(check);
+        }
+    }
+
+    /// <summary>Asks Mollie how the check stands, and verifies the identity if the card works</summary>
+    public async Task<CardCheckOutcome> SettleAsync(CardCheck check)
+    {
+        if (OutcomeOf(check) is { } before)
+        {
+            return before;
+        }
+
+        // Every payment on the check's customer is the check's
+        var payments = await mollie.PaymentsOfAsync(check.CustomerId);
+        if (payments.FirstOrDefault(p => p.IsPaid || p.Status == "authorized") is not { } good)
+        {
+            return payments.Any(p => !p.IsFinal) ? CardCheckOutcome.Waiting : CardCheckOutcome.Declined;
+        }
+        var fingerprint = await FingerprintAsync(good);
+
+        CardCheckOutcome outcome;
+        await _lock.WaitAsync();
+        try
+        {
+            // Settled meanwhile?
+            check = (await store.GetCheckAsync(check.Id))!;
+            if (OutcomeOf(check) is { } meanwhile)
+            {
+                return meanwhile;
+            }
+
+            if (fingerprint != null &&
+                await store.OthersWithCardAsync(fingerprint, check.Identity, options.TestMode) >= IdentitiesPerCard)
+            {
+                outcome = CardCheckOutcome.CardUsed;
+                await store.SetStatusAsync(check.Id, CardCheckStatus.CardUsed);
+            }
+            else
+            {
+                outcome = CardCheckOutcome.Verified;
+                await VerifyAsync(check.Identity, VerificationMethod.CardCheck, good.Id, fingerprint);
+                await store.SetStatusAsync(check.Id, CardCheckStatus.Verified);
+            }
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        await ForgetCardAsync(check);
+        if (outcome == CardCheckOutcome.Verified)
+        {
+            await SetOnHostAsync(check.Identity);
+        }
+        return outcome;
+    }
+
+    /// <summary>The worker, every round: checks whose owner and webhook did not come back</summary>
+    public async Task SettleOpenAsync()
+    {
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        foreach (var check in await store.OpenChecksAsync(options.TestMode, Ago(TimeSpan.FromMinutes(2))))
+        {
+            // Opening the card form is enough for a check, so most are never finished: asked after while they are new,
+            // and once more when they are over
+            var isOver = check.CreatedAt < Ago(CheckLifetime);
+            if (!isOver && check.CreatedAt < Ago(CheckWatchedFor))
+            {
+                continue;
+            }
+            try
+            {
+                if (await SettleAsync(check) is CardCheckOutcome.Waiting or CardCheckOutcome.Declined && isOver)
+                {
+                    await store.SetStatusAsync(check.Id, CardCheckStatus.Expired);
+                }
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                logger.LogWarning("Card check {id}: could not ask Mollie how it stands: {error}", check.Id, e.Message);
+                if (check.CreatedAt < Ago(TimeSpan.FromDays(1)))
+                {
+                    await store.SetStatusAsync(check.Id, CardCheckStatus.Expired);
+                }
+            }
+        }
+    }
+
+    /// <summary>The worker, hourly: cards of checks that are over, yet to be forgotten</summary>
+    public async Task ForgetCardsAsync()
+    {
+        if (!options.Enabled)
+        {
+            return;
+        }
+
+        foreach (var check in await store.UncleanedChecksAsync(options.TestMode))
+        {
+            await ForgetCardAsync(check);
+        }
+    }
+
+    //
+    // Buying
+    //
+
+    /// <summary>A plan was bought with a card: its buyer is verified too. Never in the way of the purchase.</summary>
+    public async Task BoughtAsync(string identity, MolliePayment payment)
+    {
+        try
+        {
+            if (await ForAsync(identity) != null)
+            {
+                return;
+            }
+            var fingerprint = await FingerprintAsync(payment);
+            await _lock.WaitAsync();
+            try
+            {
+                if (!await VerifyAsync(identity, VerificationMethod.Purchase, payment.Id, fingerprint))
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                _lock.Release();
+            }
+            await SetOnHostAsync(identity);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Could not verify {identity} by its purchase ({mollieId})", identity, payment.Id);
+        }
+    }
+
+    /// <summary>Mollie's webhook for a payment: one that verified someone and was charged back is marked for an admin</summary>
+    public async Task CheckDisputeAsync(string mollieId)
+    {
+        if (await store.ByMollieIdAsync(mollieId) is { DisputedAt: null } verification &&
+            verification.TestMode == options.TestMode &&
+            (await mollie.GetPaymentAsync(mollieId)).IsChargedBack)
+        {
+            await store.SetDisputedAsync(verification.Id, Now);
+            logger.LogError("{identity} was verified by {mollieId}, which was charged back: revoke it on its admin page?",
+                verification.Identity, mollieId);
+        }
+    }
+
+    //
+    // Admins
+    //
+
+    /// <summary>Takes the verification back, and the public page it gave (the plan may still give one); false when there is none</summary>
+    public async Task<bool> RevokeAsync(string identity, string by)
+    {
+        if (await ForAsync(identity) is not { RevokedAt: null } verification)
+        {
+            return false;
+        }
+        await store.SetRevokedAsync(verification.Id, Now, by);
+        foreach (var addOn in (await addOns.ListAsync(identity)).Where(a => a.IsActive && IsOurs(a)))
+        {
+            await addOns.RemoveAsync(identity, addOn.Id, by, Now);
+        }
+        await SetOnHostAsync(identity);
+        return true;
+    }
+
+    /// <summary>Undoes <see cref="RevokeAsync"/>; false when it was not revoked</summary>
+    public async Task<bool> RestoreAsync(string identity)
+    {
+        if (await ForAsync(identity) is not { RevokedAt: not null } verification)
+        {
+            return false;
+        }
+        await store.SetRevokedAsync(verification.Id, null, null);
+        await GivePageAsync(identity, verification.Method);
+        await SetOnHostAsync(identity);
+        return true;
+    }
+
+    //
+
+    private const string Description = "Raven Hosting card check, nothing is charged";
+
+    // Mollie must reach it, so only on the public site. The payment's own Id would not say which check it is for
+    private string? WebhookUrl(CardCheck check) =>
+        site.UrlOf($"{PaymentService.WebhookPath}?check={check.Id}");
+
+    private static object Metadata(CardCheck check) => new { check = check.Id, identity = check.Identity };
+
+    // The check under way, or a new one on a Mollie customer of its own
+    private async Task<CardCheck> CheckAsync(string identity)
+    {
+        await _startLock.WaitAsync();
+        try
+        {
+            if (await store.TriesSinceAsync(identity, Ago(TimeSpan.FromDays(1))) >= TriesPerDay)
+            {
+                throw new TooManyTriesException();
+            }
+            return await store.OpenCheckAsync(identity, options.TestMode, Ago(CheckReusedFor)) ??
+                   await store.AddCheckAsync(identity, await mollie.CreateCustomerAsync(identity), options.TestMode, Now);
+        }
+        finally
+        {
+            _startLock.Release();
+        }
+    }
+
+    // What a check came to, once it is over; null while it is open
+    private CardCheckOutcome? OutcomeOf(CardCheck check) => check.Status switch
+    {
+        CardCheckStatus.Verified => CardCheckOutcome.Verified,
+        CardCheckStatus.CardUsed => CardCheckOutcome.CardUsed,
+        CardCheckStatus.Open when check.TestMode == options.TestMode => null,
+        _ => CardCheckOutcome.Declined,
+    };
+
+    // Deletes the check's customer at Mollie, and with it the card saved on it, so it can never be charged
+    private async Task ForgetCardAsync(CardCheck check)
+    {
+        try
+        {
+            await mollie.DeleteCustomerAsync(check.CustomerId);
+            await store.SetCustomerDeletedAsync(check.Id, Now);
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning("Card check {id}: could not delete its customer at Mollie, will try again: {error}", check.Id,
+                e.Message);
+        }
+    }
+
+    // Which card paid, which counts towards the identities it may verify; null when Mollie does not say
+    private async Task<string?> FingerprintAsync(MolliePayment payment)
+    {
+        string? fingerprint = null;
+        if (payment is { CustomerId: { } customer, MandateId: { } mandate })
+        {
+            try
+            {
+                fingerprint = await mollie.CardFingerprintAsync(customer, mandate);
+            }
+            catch (MollieException e) when (e.NotFound)
+            {
+            }
+        }
+        if (fingerprint == null)
+        {
+            logger.LogWarning("Mollie did not say which card {mollieId} was, so the limit on identities per card misses it",
+                payment.Id);
+        }
+        return fingerprint;
+    }
+
+    // Under the lock; false when they were verified before, revoked or not. The page first, so one who is verified has it
+    private async Task<bool> VerifyAsync(string identity, string method, string mollieId, string? fingerprint)
+    {
+        if (await ForAsync(identity) != null)
+        {
+            return false;
+        }
+        await GivePageAsync(identity, method);
+        await store.AddAsync(identity, method, mollieId, fingerprint, options.TestMode, Now);
+        logger.LogInformation("{identity} is verified by {method} ({mollieId})", identity, method, mollieId);
+        return true;
+    }
+
+    // Unless they have it for good already, or an admin turned it off
+    private async Task GivePageAsync(string identity, string method)
+    {
+        if (await PageAddOnAsync(identity) is { } addOn && (addOn.Amount == 0 || addOn.EndsAt == null))
+        {
+            return;
+        }
+        await addOns.AddAsync(identity, AddOnKind.PublicWebPresence, 1, $"Verified by {method}", null, AddedBy, Now);
+    }
+
+    private static bool IsOurs(AddOn addOn) => addOn is { Kind: AddOnKind.PublicWebPresence, AddedBy: AddedBy };
+
+    private async Task<AddOn?> PageAddOnAsync(string identity) =>
+        Entitlement.PublicPage(await addOns.ListAsync(identity));
+
+    // Tells the host. One that cannot be reached is set right by the grant's own retries, or the daily reconcile
+    private async Task SetOnHostAsync(string identity)
+    {
+        if (await plans.ReapplyAsync(identity) == null)
+        {
+            await plans.GrantPresentAsync(identity, "Kept its plan, to add to it", AddedBy);
+        }
+    }
+}

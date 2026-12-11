@@ -296,6 +296,8 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   identity**, then the plans for sale with their prices. A visitor gets **Sign in to choose** on each; someone
   signed in gets **Choose** and sees their own plan marked, as on `/upgrade`. If their host cannot be asked just
   then, the page shows without it.
+- **`/pricing`**: the same plans, prices and comparison on a page of their own, linked as **Pricing** in every header.
+  No sign-in needed; `/upgrade` sends a visitor here.
 - **`/sign-in?plan=<id>`**: a box for the identity, sent to `/upgrade?id=<identity>&plan=<id>`, which signs them in
   (below) and then goes straight to confirming that plan. The plan rides along in a short cookie on `/upgrade`.
 - **`/account`** ("Your plan" in the header, for someone signed in; `/sign-in?next=account` and back otherwise): their
@@ -368,6 +370,27 @@ which. A `test_` key puts the card fields in test mode, where only the test card
 (any future expiry and CVC). Mollie can only reach the webhook on the public domain; elsewhere (development) the
 worker and the return page settle payments without it. Prices are charged in USD, so the Mollie profile must have
 cards enabled for USD. Who may buy (`/api/v1/purchases`) still applies.
+
+## Verified identities
+
+An owner whose plan gives no public home page can have one by verifying with a card, which keeps spammers out
+(`VerificationService`, `/account/verify`). Only with Mollie on, and only for those who may buy (`/api/v1/purchases`).
+
+- **The check** is a $0 first payment by card, in either of Mollie's card forms, on a Mollie customer of its own. Paid
+  (or authorized), the customer is deleted, and the saved card with it, so it can never be charged. A check is given up
+  on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
+  card fingerprint.
+- **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an
+  admin gives, and the other people on a group plan do not count.
+- **Verified**, the identity gets the public home page [add-on](#admin-pages) (`added_by` `verification`), which outlives
+  its plan. It does not override an admin's "off". The page shows once the owner picks a theme in their Homebase.
+- **The offer** is a banner on `/`, `/pricing`, `/upgrade` and `/account`, and a page of its own after signing in, unless
+  they came to buy, join or administer, or said **Not now** in the last 30 days.
+- **Admins** see it on the identity's page, with **Revoke** and **Restore**. A purchase charged back later is marked
+  there and logged as an error; nothing is revoked by itself.
+
+Kept in `identity_verifications` and `card_checks`. Those made with a `test_` key do not count once the key is `live_`,
+but the public pages they gave stay until taken away on the admin page.
 
 ## Upgrade page
 

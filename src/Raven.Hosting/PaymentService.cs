@@ -25,6 +25,7 @@ public class PaymentService(
     SubscriptionStore subscriptionStore,
     SubscriptionService subscriptions,
     PlanStore planStore,
+    VerificationService verifications,
     UpgradeOptions site,
     TimeProvider time,
     ILogger<PaymentService> logger)
@@ -45,7 +46,7 @@ public class PaymentService(
     public bool Enabled => options.Enabled;
 
     // Mollie must reach it, so only on the public site; without it the worker asks after payments instead
-    private string? WebhookUrl => site.PublicDomain == "" ? null : $"https://{site.PublicDomain}{WebhookPath}";
+    private string? WebhookUrl => site.UrlOf(WebhookPath);
 
     /// <summary>
     /// Starts paying for a plan with the token from the card fields. Returns the payment and where the buyer goes to
@@ -286,6 +287,17 @@ public class PaymentService(
     }
 
     private async Task<CardPayment> SettleAsync(MolliePayment remote, CardPayment payment)
+    {
+        payment = await ApplyAsync(remote, payment);
+        // Outside the lock: it waits on Mollie and the buyer's host
+        if (payment is { Kind: PaymentKind.Purchase, AppliedAt: not null } && payment.MollieId == remote.Id)
+        {
+            await verifications.BoughtAsync(payment.Identity, remote);
+        }
+        return payment;
+    }
+
+    private async Task<CardPayment> ApplyAsync(MolliePayment remote, CardPayment payment)
     {
         await _lock.WaitAsync();
         try
