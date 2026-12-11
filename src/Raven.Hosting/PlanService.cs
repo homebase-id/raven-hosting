@@ -374,9 +374,11 @@ public class PlanService(
         return (await store.MarkPendingAsync(grant.Id, error, Now + (long)wait.TotalMilliseconds, Now))!;
     }
 
-    // What differs between the grant, with its add-ons, and the identity on its host, e.g. "quota 1048576"; null
-    // when nothing does
-    private static string? Drift(PlanGrant grant, Entitlement entitlement, IdentityOnHost identity)
+    /// <summary>
+    /// What the identity's host has that differs from its grant with its add-ons, e.g. "public page off"; null when
+    /// nothing does
+    /// </summary>
+    public static string? Drift(PlanGrant grant, Entitlement entitlement, IdentityOnHost identity)
     {
         var drift = new List<string>();
         if (!string.Equals(identity.PlanId, grant.PlanId, StringComparison.OrdinalIgnoreCase))
@@ -385,12 +387,12 @@ public class PlanService(
         }
         if (entitlement.QuotaBytes != null && identity.QuotaBytes != null && entitlement.QuotaBytes != identity.QuotaBytes)
         {
-            drift.Add($"quota {identity.QuotaBytes}");
+            drift.Add($"quota {StorageSize.Format(identity.QuotaBytes.Value)}");
         }
         if (entitlement.PublicWebPresence != null && identity.PublicWebPresence != null &&
             entitlement.PublicWebPresence != identity.PublicWebPresence)
         {
-            drift.Add($"public web presence {identity.PublicWebPresence}");
+            drift.Add($"public page {(identity.PublicWebPresence == true ? "on" : "off")}");
         }
         return drift.Count == 0 ? null : string.Join(", ", drift);
     }

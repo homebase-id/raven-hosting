@@ -1,9 +1,13 @@
-@* Whether the identity's host has its subscription: in sync, pending (being tried) or failed (the host refused it) *@
+@* Whether the identity's host has its subscription: set there (in sync, when its host was asked and agrees), out of
+   step (its host has something else now), pending (being tried) or failed (the host refused it) *@
 @switch (Grant.Status)
 {
+    case PlanGrantStatus.Applied when Checked && Drift != null:
+        <StatusTag Text="out of step" Tone="warn" />
+        break;
     case PlanGrantStatus.Applied:
-        <StatusTag Text="in sync" Tone="good" />
-        if (Grant.LastAppliedAt is { } at)
+        <StatusTag Text="@(Checked && !Unanswered ? "in sync" : "set")" Tone="good" />
+        if (!Checked && Grant.LastAppliedAt is { } at)
         {
             <span class="block text-xs whitespace-nowrap text-muted">@AdminForm.Day(at)</span>
         }
@@ -21,4 +25,13 @@
 
 @code {
     [Parameter, EditorRequired] public PlanGrant Grant { get; set; } = null!;
+
+    /// <summary>Whether its host was asked just now; otherwise "set" only says it took the last change</summary>
+    [Parameter] public bool Checked { get; set; }
+
+    /// <summary>What its host has that differs, when it was asked; null when nothing does</summary>
+    [Parameter] public string? Drift { get; set; }
+
+    /// <summary>Asked, but its host did not answer</summary>
+    [Parameter] public bool Unanswered { get; set; }
 }
