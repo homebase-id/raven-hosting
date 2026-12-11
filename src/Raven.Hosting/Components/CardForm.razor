@@ -1,11 +1,6 @@
-@* Mollie's card form, in frames from js.mollie.com: the card never reaches this service. Either its new one, which
-   confirms with the bank without leaving the page (checkout-embedded.js), or its card fields, which give a single-use
-   token (checkout.js); the buyer chooses *@
-<nav class="pay-choice" aria-label="How to enter your card">
-    <a href="@EmbeddedUrl" aria-current="@(Embedded ? "true" : null)">@Verb on this page</a>
-    <a href="@FieldsUrl" aria-current="@(Embedded ? null : "true")">Confirm on Mollie's page</a>
-</nav>
-
+@* Mollie's card form, in frames from js.mollie.com: the card never reaches this service. Its new one, which confirms
+   with the bank without leaving the page (checkout-embedded.js); only when that cannot load, its card fields, which
+   give a single-use token (checkout.js) *@
 @if (Embedded)
 {
     @* Mollie's form has its own button. This one only asks for the checkout session, and is never submitted *@
@@ -62,13 +57,9 @@ else
     /// <summary>Where the new card form's checkout session is asked for</summary>
     [Parameter, EditorRequired] public string SessionUrl { get; set; } = "";
 
-    /// <summary>This page with the new card form, and with the card fields</summary>
-    [Parameter, EditorRequired] public string EmbeddedUrl { get; set; } = "";
+    /// <summary>This page with the card fields, for when the new card form cannot load</summary>
     [Parameter, EditorRequired] public string FieldsUrl { get; set; } = "";
     [Parameter, EditorRequired] public string BackUrl { get; set; } = "";
-
-    /// <summary>What the form does: Pay, Verify</summary>
-    [Parameter, EditorRequired] public string Verb { get; set; } = "";
 
     /// <summary>The card fields' button</summary>
     [Parameter, EditorRequired] public string Submit { get; set; } = "";

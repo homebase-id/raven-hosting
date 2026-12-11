@@ -1060,33 +1060,6 @@ main.frame {
   border-color: var(--error);
 }
 
-/* The checkout's two ways to pay */
-
-.pay-choice {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-}
-
-.pay-choice a {
-  flex: 1 1 12rem;
-  padding: 0.7rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-  text-align: center;
-  text-decoration: none;
-}
-
-.pay-choice a[aria-current] {
-  border-color: var(--ember-deep);
-  background: var(--ember-tint);
-  color: var(--ember-deep);
-  font-weight: 600;
-}
-
 /* Mollie's new card form takes its colours from these, on the page (its docs are in beta; the names are from its script) */
 
 #mollie-card {
