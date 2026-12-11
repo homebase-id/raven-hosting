@@ -31,8 +31,12 @@ public static class VerifyPages
         // The offer; or, verified, that it is on
         app.MapGet(Root, async (HttpContext context, IAntiforgery antiforgery) =>
         {
-            var (_, refusal) = await GateAsync(context);
-            return refusal ?? UpgradePage.Show<VerifyPage>(new { Antiforgery = antiforgery.GetAndStoreTokens(context) });
+            var (who, refusal) = await GateAsync(context);
+            return refusal ?? UpgradePage.Show<VerifyPage>(new
+            {
+                who!.Identity,
+                Antiforgery = antiforgery.GetAndStoreTokens(context),
+            });
         });
 
         // "Not now": not shown after signing in again for a while. The form is read so the antiforgery token is checked
@@ -203,12 +207,12 @@ public static class VerifyPages
         {
             VerifyState.Offered => (signedIn, null),
             VerifyState.Verified => (null, UpgradePage.Show<VerifiedPage>(new { signedIn.Identity })),
-            VerifyState.HasPage => (null, UpgradePage.Message(StatusCodes.Status200OK, "You have a public page",
-                "Your plan already comes with a public page, so there is nothing to do.", "Your plan", AccountPages.Root)),
+            VerifyState.HasPage => (null, UpgradePage.Message(StatusCodes.Status200OK, "You have a public profile and blog",
+                "Your plan already comes with a public profile and blog, so there is nothing to do.", "Your plan", AccountPages.Root)),
             VerifyState.Closed => (null, UpgradePage.Message(StatusCodes.Status403Forbidden, "Coming soon",
                 "Verifying with a card opens soon.", "Your plan", AccountPages.Root)),
             VerifyState.Blocked => (null, UpgradePage.Message(StatusCodes.Status403Forbidden, "Not available",
-                "Your public page cannot be turned on here. Contact us if you think that is wrong.", "Your plan",
+                "Your public profile and blog cannot be turned on here. Contact us if you think that is wrong.", "Your plan",
                 AccountPages.Root)),
             _ => (null, UpgradePage.Message(StatusCodes.Status503ServiceUnavailable, "Not just now",
                 "We could not check your plan just now. Please try again in a few minutes.", "Your plan", AccountPages.Root)),

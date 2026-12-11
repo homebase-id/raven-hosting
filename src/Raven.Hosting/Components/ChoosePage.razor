@@ -3,7 +3,7 @@
     <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
         @if (OfferVerify)
         {
-            <VerifyOffer />
+            <VerifyOffer Identity="@Identity" />
         }
         @if (Now != null)
         {
@@ -32,6 +32,8 @@
 </SitePage>
 
 @code {
+    /// <summary>Who is signed in</summary>
+    [Parameter] public string Identity { get; set; } = "";
 
     /// <summary>What the owner has now, as their host says</summary>
     [Parameter] public IdentityOnHost? Now { get; set; }
@@ -39,7 +41,7 @@
     /// <summary>Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</summary>
     [Parameter] public bool PlanNowPending { get; set; }
 
-    /// <summary>Whether they can get a public page by verifying with a card</summary>
+    /// <summary>Whether they can get a public profile and blog by verifying with a card</summary>
     [Parameter] public bool OfferVerify { get; set; }
 
     [Parameter] public string CurrentPlanName { get; set; } = "";

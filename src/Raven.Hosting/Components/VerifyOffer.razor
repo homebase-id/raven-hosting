@@ -1,8 +1,26 @@
-@* The offer of a public page for verifying with a card, on the pages someone signed in lands on *@
+@* The offer of a public profile and blog for verifying with a card, on the pages someone signed in lands on. The
+   picture beside the words is only a picture: their address, in a browser, with a page to come *@
 <section class="card offer" aria-labelledby="offer-heading">
-    <div>
-        <h2 id="offer-heading">Get your own public page, free</h2>
-        <p>Share your profile and posts with anyone on the web. Verify with a card to turn it on; you won't be charged.</p>
+    <div class="offer-words">
+        <p class="offer-kicker">Free with your Homebase</p>
+        <h2 id="offer-heading">Your words, out in the world.</h2>
+        <p>Claim your public profile page and your own blog, at <strong>@Identity</strong>. Post a quick thought, a photo or a full article. People can follow along, and there are no ads and no algorithm.</p>
+        <div class="actions">
+            <a class="button" href="@VerifyPages.Root">Claim my page and blog</a>
+            <BlogLink />
+        </div>
+        <p class="offer-note">Takes a minute. We verify you with a card, but you won't be charged.</p>
     </div>
-    <a class="button" href="@VerifyPages.Root">Get your public page</a>
+    <div class="offer-window" aria-hidden="true">
+        <p class="offer-address">@Identity</p>
+        <div class="offer-page">
+            <span class="offer-initial">@Identity[..1].ToUpperInvariant()</span>
+            <i></i><i></i><i></i>
+        </div>
+    </div>
 </section>
+
+@code {
+    /// <summary>Who is signed in: the address the page and blog would be at</summary>
+    [Parameter, EditorRequired] public string Identity { get; set; } = "";
+}
