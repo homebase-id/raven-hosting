@@ -512,6 +512,11 @@ strong {
   }
 }
 
+/* A long identity breaks rather than running past its card or button */
+main {
+  overflow-wrap: anywhere;
+}
+
 /* main.frame, not main: .frame's own padding would otherwise win */
 main.frame {
   flex: 1;
@@ -1190,33 +1195,6 @@ main.frame {
   border-color: var(--error);
 }
 
-/* The checkout's two ways to pay */
-
-.pay-choice {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-}
-
-.pay-choice a {
-  flex: 1 1 12rem;
-  padding: 0.7rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-  text-align: center;
-  text-decoration: none;
-}
-
-.pay-choice a[aria-current] {
-  border-color: var(--ember-deep);
-  background: var(--ember-tint);
-  color: var(--ember-deep);
-  font-weight: 600;
-}
-
 /* Mollie's new card form takes its colours from these, on the page (its docs are in beta; the names are from its script) */
 
 #mollie-card {
@@ -1354,6 +1332,7 @@ button.button.secondary {
 
 /* The table scrolls sideways on its own on a narrow screen; the page never does */
 .table-wrap {
+  position: relative; /* or the cells' visually hidden words escape it, and the page scrolls too */
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
@@ -1365,6 +1344,7 @@ button.button.secondary {
   width: 100%;
   min-width: 36rem;
   border-collapse: collapse;
+  overflow-wrap: normal;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1484,7 +1464,7 @@ button.button.secondary {
 
 .facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.5rem 1.5rem;
   margin: 0 0 0.5rem;
 }
@@ -1502,6 +1482,7 @@ button.button.secondary {
   width: 100%;
   margin: 0.5rem 0 1rem;
   border-collapse: collapse;
+  overflow-wrap: normal;
 }
 
 .members th {
@@ -1525,7 +1506,11 @@ button.button.secondary {
   gap: 0.6rem;
 }
 
-/* Identities are not broken mid-word, nor are the actions */
+/* An identity breaks only when it must; the actions do not */
+.who-cell > span {
+  overflow-wrap: anywhere;
+}
+
 .members td:first-child {
   min-width: 10rem;
 }
@@ -1682,6 +1667,36 @@ td .link-button {
 
 .add-member label:first-of-type input {
   width: 100%;
+}
+
+/* On a phone: each row's cells one under the other, without the headings */
+@media (max-width: 40rem) {
+  .members,
+  .members tbody,
+  .members tr,
+  .members td {
+    display: block;
+  }
+
+  .members thead {
+    display: none;
+  }
+
+  .members tr {
+    padding: 0.7rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .members td {
+    padding: 0.2rem 0;
+    border-bottom: 0;
+  }
+
+  .share::before {
+    content: "Share";
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
 }
 
 /* Time carried over from the plan they pay for now: a soft Ember Tint note */

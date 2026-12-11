@@ -51,8 +51,8 @@
     else
     {
         <CardForm Action="@($"{UpgradePage.Root}/checkout")" SessionUrl="@($"{UpgradePage.Root}/checkout/session")"
-                  EmbeddedUrl="@UpgradePage.CheckoutUrl(Plan.Id, Price.Months)" FieldsUrl="@UpgradePage.FieldsUrl(Plan.Id, Price.Months)"
-                  BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)" Verb="Pay" Submit="@($"Pay {Price.Amount}")" Embedded="Embedded"
+                  FieldsUrl="@UpgradePage.FieldsUrl(Plan.Id, Price.Months)"
+                  BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)" Submit="@($"Pay {Price.Amount}")" Embedded="Embedded"
                   MollieProfileId="@MollieProfileId" MollieTestMode="MollieTestMode" Antiforgery="Antiforgery">
             <input type="hidden" name="planId" value="@Plan.Id">
             <input type="hidden" name="months" value="@Price.Months">
