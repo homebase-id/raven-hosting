@@ -4,7 +4,14 @@
     <p class="storage">@Plan.Storage</p>
     @* The name, unless it only repeats the storage figure above it: then for screen readers only.
        The h2 itself stays in the layout, or the card's parts no longer line up with the other cards' *@
-    <h2><span class="@(Plan.Name == Plan.Storage ? "visually-hidden" : null)">@Plan.Name</span></h2>
+    @if (Plan.Name == Plan.Storage)
+    {
+        <h2><span class="visually-hidden">@Plan.Name</span></h2>
+    }
+    else
+    {
+        <h2>@Plan.Name</h2>
+    }
     <p class="description">@Plan.Description</p>
     <PlanDetails Plan="Plan" ShowDescription="false" ShowStorage="false" ShowPrices="false" ShowExplain="false" />
     <ul class="prices">
