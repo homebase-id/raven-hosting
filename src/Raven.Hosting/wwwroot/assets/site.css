@@ -445,7 +445,7 @@ strong {
   margin-top: 1.75rem;
 }
 
-/* The four upgrade steps, a real sequence: numbered circles, done in ember, the current one filled */
+/* The four upgrade steps, a real sequence: numbered circles, the past ones in ember, the current one filled */
 
 .steps {
   display: flex;
@@ -460,6 +460,8 @@ strong {
 }
 
 .steps li {
+  display: flex;
+  align-items: center;
   counter-increment: step;
 }
 
@@ -476,11 +478,11 @@ strong {
   font-weight: 600;
 }
 
-.steps li.done {
+.steps li.past {
   color: var(--ink);
 }
 
-.steps li.done::before {
+.steps li.past::before {
   border-color: var(--ember);
   color: var(--ember-deep);
 }
@@ -494,6 +496,20 @@ strong {
   border-color: var(--ember-deep);
   background: var(--ember-deep);
   color: #fff;
+}
+
+/* Smaller on a phone, so the four fit on one line */
+@media (max-width: 30rem) {
+  .steps {
+    gap: 0.35rem 0.5rem;
+    font-size: 0.8125rem;
+  }
+
+  .steps li::before {
+    width: 1.35rem;
+    height: 1.35rem;
+    margin-right: 0.3rem;
+  }
 }
 
 /* main.frame, not main: .frame's own padding would otherwise win */
@@ -817,8 +833,17 @@ main.frame {
   font-variant-numeric: tabular-nums;
 }
 
+/* A price label: the price, what is billed and the saving, each on a new line when there is no room beside the last */
+.term {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.5rem;
+  min-width: 0;
+}
+
 .billed {
-  margin-left: 0.2rem;
   color: var(--muted);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -826,7 +851,6 @@ main.frame {
 }
 
 .save {
-  margin-left: 0.45rem;
   padding: 0.1rem 0.55rem;
   border-radius: 999px;
   background: var(--ember-tint);
@@ -838,13 +862,17 @@ main.frame {
 
 /* How to pay: each term a white choice; the chosen one in Ember Tint with an Ember Deep border */
 
+/* min-width: a fieldset is otherwise never narrower than its content, and sticks out of the card on a phone */
 .terms fieldset {
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
 .terms legend {
+  max-width: 100%;
+  padding: 0;
   margin-bottom: 0.75rem;
   color: var(--ember-deep);
   font: 600 1.5rem / 1.25 var(--heading);
@@ -873,6 +901,7 @@ main.frame {
 }
 
 .terms input {
+  flex: none;
   accent-color: var(--ember-deep);
 }
 

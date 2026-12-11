@@ -98,13 +98,13 @@ public class UpgradePageTests
         var cards = page.Split("<li class=\"card")[1..];
         Assert.That(cards, Has.Length.EqualTo(2));
         Assert.That(cards[0], Does.Contain("<h2>Registered</h2>").And.Contain("<p class=\"storage\">10 GB</p>")
-            .And.Contain("A public home page").And.Contain("<li>$0.83 / month<span class=\"billed\"> billed $10 / year</span></li>")
+            .And.Contain("A public home page").And.Contain("<li><span class=\"term\">$0.83 / month<span class=\"billed\"> billed $10 / year</span></span></li>")
             .And.Not.Contain("save"), "no monthly price to save on");
         Assert.That(cards[1], Does.Contain("<h2>Veterans</h2>").And.Contain("For those who served")
             .And.Contain("<p class=\"storage\">1 TB</p>")
-            .And.Contain("<li>$5 / month</li>")
-            .And.Contain("<li>$4.17 / month<span class=\"billed\"> billed $50 / year</span><span class=\"save\">save 17%</span></li>")
-            .And.Contain("<li>$3.75 / month<span class=\"billed\"> billed $90 / 2 years</span><span class=\"save\">save 25%</span></li>"));
+            .And.Contain("<li><span class=\"term\">$5 / month</span></li>")
+            .And.Contain("<li><span class=\"term\">$4.17 / month<span class=\"billed\"> billed $50 / year</span><span class=\"save\">save 17%</span></span></li>")
+            .And.Contain("<li><span class=\"term\">$3.75 / month<span class=\"billed\"> billed $90 / 2 years</span><span class=\"save\">save 25%</span></span></li>"));
     }
 
     [Test]
@@ -145,10 +145,10 @@ public class UpgradePageTests
         Assert.That(html, Does.Contain("Change your plan from <strong>Free</strong>"));
         Assert.That(html, Does.Contain("<h2>Veterans</h2>"));
         Assert.That(html, Does.Contain("How would you like to pay?"));
-        Assert.That(html, Does.Contain("""<input type="radio" name="months" value="1" checked /> $5 / month"""),
+        Assert.That(html, Does.Contain("""<input type="radio" name="months" value="1" checked /> <span class="term">$5 / month</span>"""),
             "the shortest term, chosen");
-        Assert.That(html, Does.Contain("""<input type="radio" name="months" value="12" /> $4.17 / month<span class="billed"> billed $50 / year</span>"""));
-        Assert.That(html, Does.Contain("""<input type="radio" name="months" value="24" /> $3.75 / month<span class="billed"> billed $90 / 2 years</span>"""));
+        Assert.That(html, Does.Contain("""<input type="radio" name="months" value="12" /> <span class="term">$4.17 / month<span class="billed"> billed $50 / year</span>"""));
+        Assert.That(html, Does.Contain("""<input type="radio" name="months" value="24" /> <span class="term">$3.75 / month<span class="billed"> billed $90 / 2 years</span>"""));
     }
 
     [Test]
