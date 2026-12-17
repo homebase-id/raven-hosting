@@ -444,6 +444,18 @@ public class SubscriptionStore
         return (await ReadInvoicesAsync(command)).FirstOrDefault();
     }
 
+    /// <summary>Every invoice of every subscription the identity has paid for, ended ones too, newest first; not void ones</summary>
+    public async Task<List<Invoice>> InvoicesOfOwnerAsync(string owner)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = SelectInvoice +
+                              " WHERE subscription_id IN (SELECT id FROM subscriptions WHERE owner = @owner) AND status <> 'void' " +
+                              "ORDER BY id DESC;";
+        command.Parameters.AddWithValue("@owner", owner);
+        return await ReadInvoicesAsync(command);
+    }
+
     /// <summary>A subscription's invoices, newest first</summary>
     public async Task<List<Invoice>> InvoicesAsync(long subscriptionId)
     {

@@ -1,0 +1,274 @@
+/* An invoice on a page of its own (InvoicePage.razor): an A4/Letter sheet on screen, and the sheet alone when printed */
+
+@font-face {
+  font-family: Inter;
+  src: url("/assets/fonts/Inter-VariableFont.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Sora;
+  src: url("/assets/fonts/Sora-VariableFont_wght.ttf") format("truetype");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  --night: #2a0f1f;
+  --ink: #3b2f33;
+  --muted: #6e6266;
+  --line: #e6ddd4;
+  --page: #faf7f3;
+  --ember-deep: #b5432b;
+  --success: #17784f;
+  --warning: #9a6416;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 15px / 1.55 Inter, system-ui, sans-serif;
+}
+
+.tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem;
+}
+
+.tools a {
+  color: var(--ember-deep);
+  font-weight: 600;
+}
+
+.tools button {
+  padding: 0.6rem 1.1rem;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ember-deep);
+  color: #fff;
+  font: 600 0.9375rem / 1.2 Inter, system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.invoice {
+  max-width: 52rem;
+  margin: 0 auto 3rem;
+  padding: 3rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.seller {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--night);
+  font: 600 1.25rem / 1.2 Sora, system-ui, sans-serif;
+}
+
+.title {
+  text-align: right;
+}
+
+h1 {
+  margin: 0;
+  color: var(--night);
+  font: 600 2rem / 1.1 Sora, system-ui, sans-serif;
+}
+
+.stamp {
+  display: inline-block;
+  margin: 0.5rem 0 0;
+  padding: 0.2rem 0.7rem;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stamp.paid {
+  color: var(--success);
+}
+
+.stamp.due {
+  color: var(--warning);
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1.5rem;
+  margin: 2rem 0;
+}
+
+.meta dt {
+  color: var(--muted);
+}
+
+.meta dd {
+  margin: 0;
+  color: var(--night);
+  font-weight: 500;
+}
+
+.parties {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1.5rem 3rem;
+  margin-bottom: 2rem;
+}
+
+h2 {
+  margin: 0 0 0.4rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.parties p {
+  margin: 0;
+}
+
+.parties strong {
+  color: var(--night);
+}
+
+.identity,
+.muted {
+  color: var(--muted);
+}
+
+.lines {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.lines th,
+.lines td {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.lines th + th,
+.lines td + td {
+  padding-left: 1.5rem;
+}
+
+.lines thead th {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lines tfoot th {
+  font-weight: 500;
+  text-align: right;
+}
+
+.lines th {
+  overflow-wrap: normal;
+}
+
+/* The period has a column of its own; on a phone it goes under the description instead */
+.period-inline {
+  display: none;
+}
+
+.lines .amount {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lines tr.due th,
+.lines tr.due td {
+  border-bottom: 0;
+  color: var(--night);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.paid-by {
+  margin: 2rem 0 0;
+}
+
+@media (max-width: 40rem) {
+  .invoice {
+    margin: 0 0.75rem 2rem;
+    padding: 1.5rem;
+  }
+
+  .title {
+    text-align: left;
+  }
+
+  .lines .period,
+  .lines .blank {
+    display: none;
+  }
+
+  .period-inline {
+    display: block;
+  }
+
+  .lines td + td {
+    padding-left: 1rem;
+  }
+}
+
+@media print {
+  @page {
+    margin: 18mm;
+  }
+
+  body {
+    background: #fff;
+    font-size: 11pt;
+  }
+
+  .tools {
+    display: none;
+  }
+
+  .invoice {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .stamp,
+  .stamp.paid,
+  .stamp.due {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

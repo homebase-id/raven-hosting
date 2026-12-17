@@ -23,7 +23,8 @@ public static class AccountPages
     {
         app.MapGet(Root, async (HttpContext context, string? done, string? error, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, SubscriptionService subscriptions,
-            PurchaseAccessStore purchaseAccess, VerificationService verifications, IAntiforgery antiforgery) =>
+            PurchaseAccessStore purchaseAccess, VerificationService verifications, SubscriptionStore subscriptionStore,
+            BillingStore billing, IAntiforgery antiforgery) =>
         {
             if (!options.Enabled)
             {
@@ -56,6 +57,8 @@ public static class AccountPages
                 ["Verified"] = located == null
                     ? null
                     : await verifications.VerifiedAsync(signedIn.Identity, located.Now),
+                ["Invoices"] = await subscriptionStore.InvoicesOfOwnerAsync(signedIn.Identity),
+                ["Billing"] = await billing.ForAsync(signedIn.Identity),
                 ["Options"] = options,
                 ["Antiforgery"] = antiforgery.GetAndStoreTokens(context),
                 ["Done"] = Text(done),
@@ -154,6 +157,44 @@ public static class AccountPages
                 var left = await subscriptions.LeaveAsync(identity);
                 return $"You left the plan. You keep it until {Day(left.KeepsUntil!.Value)}, then go to the free plan.";
             }));
+
+        // One of the owner's invoices, as a page to print or save as a PDF; ended subscriptions' too
+        app.MapGet($"{Root}/invoices/{{id:long}}", async (HttpContext context, long id, UpgradeOptions options,
+            UpgradeSession session, SubscriptionStore store, PlanStore plans, BillingStore billing) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+            if (session.Read(context) is not { } signedIn)
+            {
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+            }
+            return await InvoiceViewAsync(store, plans, billing, id, signedIn.Identity) is { } view
+                ? UpgradePage.Show<InvoicePage>(new { View = view })
+                : UpgradePage.Message(StatusCodes.Status404NotFound, "Not found", "We could not find that invoice.",
+                    "Your plan", Root);
+        });
+
+        // The name and address on the owner's invoices; every field may be left empty
+        app.MapPost($"{Root}/billing", async (HttpContext context, IFormCollection form, UpgradeOptions options,
+            BillingStore billing, TimeProvider time) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+            if (Session(context) is not { } signedIn)
+            {
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+            }
+            string? Field(string name, int most) => Text(form[name])?.Replace("\r", "") is { } value
+                ? value[..Math.Min(value.Length, most)]
+                : null;
+            await billing.SetAsync(new BillingDetails(signedIn.Identity, Field("name", 200), Field("company", 200),
+                Field("address", 500), Field("country", 100), Field("taxId", 100), time.GetUtcNow().ToUnixTimeMilliseconds()));
+            return Back(done: "Your billing details are saved. They are on your invoices from now on.");
+        });
 
         //
         // Join links
@@ -280,6 +321,23 @@ public static class AccountPages
             { IsInFlight: true } => "Your payment is being processed; the invoice is marked paid once it goes through.",
             _ => "Your card was not charged: the payment was declined. Contact us to pay another way.",
         };
+    }
+
+    /// <summary>
+    /// An invoice of a subscription the identity pays (or paid) for, as its page shows it; null when there is no such
+    /// invoice, or it was voided
+    /// </summary>
+    internal static async Task<InvoiceView?> InvoiceViewAsync(SubscriptionStore store, PlanStore plans, BillingStore billing,
+        long id, string owner)
+    {
+        if (await store.GetInvoiceAsync(id) is not { } invoice || invoice.Status == InvoiceStatus.Void ||
+            await store.GetAsync(invoice.SubscriptionId) is not { } subscription || subscription.Owner != owner)
+        {
+            return null;
+        }
+        return new InvoiceView(invoice, InvoiceView.NumberOf(invoice.Id),
+            (await plans.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId, subscription.Seats,
+            await billing.ForAsync(owner));
     }
 
     private static UpgradeSession.Data? Session(HttpContext context) =>
