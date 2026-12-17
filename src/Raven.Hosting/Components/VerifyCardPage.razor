@@ -1,5 +1,13 @@
-@* The card form for verifying: a $0 check of the card *@
-<SitePage Title="Verify with a card">
+@* The card form for verifying: a $0 check of the card. Often the first page they see (straight from sign-in when they
+   came to verify), so it says in short what verifying gets them and links out to homebase.id for the rest *@
+<SitePage Title="Claim your profile and blog">
+    <div class="why-verify">
+        <p>Verify once and get a public profile page and your own blog at <strong>@Identity</strong>: post, be followed, and talk with your readers. Your Homebase gives you email at your own name, too.</p>
+        <p class="out-links">
+            <HomebaseLink Path="blog" Text="See what your blog can do" />
+            <HomebaseLink Path="mail" Text="About Homebase Mail" />
+        </p>
+    </div>
     @if (Mollie.TestMode)
     {
         <TestModeNote />
@@ -10,7 +18,7 @@
     }
     <div class="card">
         <p class="price">$0.00</p>
-        <p class="muted">We only check that the card works. Nothing is charged, and the card is not kept.</p>
+        <p class="muted">We only check that the card works. Nothing is charged, and the card is not kept. It keeps spammers out.</p>
     </div>
     <CardForm Action="@VerifyPages.Card" SessionUrl="@VerifyPages.Session"
               FieldsUrl="@VerifyPages.CardFields" BackUrl="@VerifyPages.Root" Submit="Verify" Embedded="Embedded"
@@ -18,6 +26,7 @@
 </SitePage>
 
 @code {
+    [Parameter, EditorRequired] public string Identity { get; set; } = "";
     [Parameter] public MollieOptions Mollie { get; set; } = null!;
     [Parameter] public bool Embedded { get; set; }
     [Parameter] public string? Problem { get; set; }

@@ -1,0 +1,7 @@
+@* A page on homebase.id that says more (the blog, mail): in a new tab, so they keep their place *@
+<a class="out-link" href="https://homebase.id/@Path" target="_blank" rel="noopener">@Text&nbsp;<span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
+
+@code {
+    [Parameter, EditorRequired] public string Path { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+}
