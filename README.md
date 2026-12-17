@@ -390,6 +390,20 @@ amount. Paid, the rest is as above. If Mollie refuses the session or the form ca
 fields (`&form=fields`). Not yet known: whether accounts may use it live, whether cards ever leave the page, and
 whether its first payments save the card in USD. Mollie says its test mode is limited.
 
+### Invoices
+
+Every invoice an owner has had, ended plans' too, is listed under **Billing** on `/account`, each linking to
+`/account/invoices/<id>`: a page of its own (`InvoicePage`, `wwwroot/assets/invoice.css`) laid out as an invoice, with
+**Print or save as PDF**, which opens the browser's print window (the page prints without the site around it). It shows
+the number (`RH-` and the Id, six digits), dates, who issued it, who it is for, the plan and period, the amount in USD,
+and how it was paid (by card, with Mollie's payment Id). Void invoices are not shown. Admins open the same page from the
+identity's Invoices (`/admin/subscriptions/<identity>/invoices/<id>`).
+
+- **Who issues it**: Raven Hosting, ravenhosting.cloud, written into the page.
+- **Who it is for**: the identity, and the name, company, address, country and VAT or tax number the owner may fill in
+  under **Name and address on your invoices** on `/account` (`billing_details`). Their details as they are now are
+  printed on every invoice, older ones too.
+
 ### Kept payments
 
 Each payment is kept in `card_payments`. One paid but not applied (the plan changed meanwhile, so its members no
