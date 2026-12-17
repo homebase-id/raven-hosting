@@ -1,0 +1,158 @@
+@* One invoice, as a page of its own to print or save as a PDF from the browser: who issued it, who it is for, what for,
+   and how it was paid. Not the site's frame, so it prints as an invoice; its own stylesheet (invoice.css) *@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Invoice @View.Number - @Seller.Name</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/invoice.css">
+</head>
+<body>
+<nav class="tools">
+    <a href="@BackUrl">← @BackText</a>
+    <button type="button" onclick="window.print()">Print or save as PDF</button>
+</nav>
+
+<main class="invoice">
+    <header class="top">
+        <div class="seller">
+            <img src="/assets/brand/mark-ember.svg" alt="" width="40" height="40">
+            <strong>@Seller.Name</strong>
+        </div>
+        <div class="title">
+            <h1>Invoice</h1>
+            <p class="@(IsPaid ? "stamp paid" : "stamp due")">@(IsPaid ? "Paid" : "Due")</p>
+        </div>
+    </header>
+
+    <dl class="meta">
+        <dt>Invoice number</dt>
+        <dd>@View.Number</dd>
+        <dt>Date</dt>
+        <dd>@Day(View.Invoice.CreatedAt)</dd>
+        @if (IsPaid)
+        {
+            <dt>Paid</dt>
+            <dd>@Day(View.Invoice.PaidAt!.Value)</dd>
+        }
+        else
+        {
+            <dt>Due</dt>
+            <dd>@Day(View.Invoice.DueAt)</dd>
+        }
+    </dl>
+
+    <div class="parties">
+        <section>
+            <h2>From</h2>
+            <p>
+                <strong>@Seller.Name</strong>
+                @foreach (var line in Seller.Address)
+                {
+                    <br><span>@line</span>
+                }
+                @if (Seller.TaxId != null)
+                {
+                    <br><span>Tax ID: @Seller.TaxId</span>
+                }
+                @if (Seller.Email != null)
+                {
+                    <br><span>@Seller.Email</span>
+                }
+            </p>
+        </section>
+        <section>
+            <h2>Bill to</h2>
+            <p>
+                @if (Buyer.Name != null)
+                {
+                    <strong>@Buyer.Name</strong><br>
+                }
+                @if (Buyer.Company != null)
+                {
+                    <span>@Buyer.Company</span><br>
+                }
+                @foreach (var line in Lines(Buyer.Address))
+                {
+                    <span>@line</span><br>
+                }
+                @if (Buyer.Country != null)
+                {
+                    <span>@Buyer.Country</span><br>
+                }
+                @if (Buyer.TaxId != null)
+                {
+                    <span>Tax ID: @Buyer.TaxId</span><br>
+                }
+                <span class="identity">@Buyer.Identity</span>
+            </p>
+        </section>
+    </div>
+
+    <table class="lines">
+        <thead>
+            <tr><th>Description</th><th class="period">Period</th><th class="amount">Amount</th></tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>
+                    @View.PlanName plan, @Term
+                    @if (View.Seats > 1)
+                    {
+                        <br><span class="muted">For up to @View.Seats people</span>
+                    }
+                    <span class="muted period-inline">@Day(View.Invoice.PeriodStart) to @Day(View.Invoice.PeriodEnd)</span>
+                </td>
+                <td class="period">@Day(View.Invoice.PeriodStart) to @Day(View.Invoice.PeriodEnd)</td>
+                <td class="amount">@View.Amount</td>
+            </tr>
+        </tbody>
+        <tfoot>
+            <tr><td class="blank"></td><th>Total</th><td class="amount">@View.Amount</td></tr>
+            <tr class="due"><td class="blank"></td><th>@(IsPaid ? "Amount paid" : "Amount due")</th><td class="amount">@View.Amount</td></tr>
+        </tfoot>
+    </table>
+
+    <p class="paid-by">@PaidBy</p>
+    @if (Seller.Note != null)
+    {
+        <p class="note">@Seller.Note</p>
+    }
+</main>
+</body>
+</html>
+
+@code {
+    [Parameter, EditorRequired] public InvoiceView View { get; set; } = null!;
+    [Parameter, EditorRequired] public SellerDetails Seller { get; set; } = null!;
+
+    /// <summary>Where the link at the top goes: Your plan, or for an admin the identity's page</summary>
+    [Parameter] public string BackUrl { get; set; } = AccountPages.Root;
+    [Parameter] public string BackText { get; set; } = "Your plan";
+
+    private BillingDetails Buyer => View.Buyer;
+
+    // "1 month", "1 year", "3 months"
+    private string Term => View.Invoice.TermMonths is 1 or 12 ? $"1 {BillingTerm.Name(View.Invoice.TermMonths)}" : BillingTerm.Name(View.Invoice.TermMonths);
+
+    private bool IsPaid => View.Invoice.Status == InvoiceStatus.Paid && View.Invoice.PaidAt != null;
+
+    private string PaidBy => !IsPaid
+        ? $"To be paid by {Day(View.Invoice.DueAt)}."
+        : View.Invoice.PaidBy switch
+        {
+            PaymentService.PaidBy => $"Paid by card on {Day(View.Invoice.PaidAt!.Value)}" +
+                                     (View.Invoice.Reference != null ? $", payment {View.Invoice.Reference}." : "."),
+            "test-checkout" => "Test checkout: no payment was taken.",
+            "free" => "No charge.",
+            _ => $"Paid on {Day(View.Invoice.PaidAt!.Value)}.",
+        };
+
+    private static IEnumerable<string> Lines(string? text) =>
+        text?.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
+
+    private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("d MMMM yyyy");
+}

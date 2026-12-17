@@ -38,6 +38,7 @@ builder.Services.AddSingleton(new AddOnStore(databasePath));
 builder.Services.AddSingleton(new SubscriptionStore(databasePath));
 builder.Services.AddSingleton(new PaymentStore(databasePath));
 builder.Services.AddSingleton(new VerificationStore(databasePath));
+builder.Services.AddSingleton(new BillingStore(databasePath));
 builder.Services.AddSingleton(store);
 
 var planHosts = PlanHosts.FromConfiguration(builder.Configuration);
@@ -61,6 +62,8 @@ var loginStore = new YouAuthLoginStore(databasePath);
 builder.Services.AddSingleton(loginStore);
 var upgradeOptions = UpgradeOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(upgradeOptions);
+// Who issues the invoices; RavenHosting:Billing (README, "Invoices")
+builder.Services.AddSingleton(SellerDetails.FromConfiguration(builder.Configuration, upgradeOptions));
 builder.Services.AddDataProtection().SetApplicationName("raven-hosting");
 builder.Services.Configure<KeyManagementOptions>(options => options.XmlRepository = loginStore);
 builder.Services.AddSingleton<YouAuthLogin>();

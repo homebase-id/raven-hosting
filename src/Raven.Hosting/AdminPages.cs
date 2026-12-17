@@ -444,6 +444,22 @@ public static class AdminPages
             return Back(SubscriptionUrl(found), done: $"{removed.Description} taken away.");
         });
 
+        // One of the identity's invoices, as its owner sees it, to print or send them
+        admin.MapGet("/subscriptions/{identity}/invoices/{id:long}", async (HttpContext context, string identity, long id,
+            SubscriptionStore store, PlanStore plans, BillingStore billing, SellerDetails seller) =>
+        {
+            var found = DomainNames.Normalize(identity) ?? "";
+            return await AccountPages.InvoiceViewAsync(store, plans, billing, id, found) is { } view
+                ? UpgradePage.Show<InvoicePage>(new
+                {
+                    View = view,
+                    Seller = seller,
+                    BackUrl = SubscriptionUrl(found),
+                    BackText = found,
+                })
+                : await NotFound(context, "That invoice is not one of its.");
+        });
+
         // Take an identity's verification back, give it again, or forget it so its owner can verify again
         admin.MapPost("/subscriptions/{identity}/verification", async (HttpContext context, string identity,
             IFormCollection form, VerificationService verifications) =>
