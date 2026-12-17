@@ -361,6 +361,9 @@ expires 08/2028". One that has expired, or was made with the other key (test or 
   pays with the card form below it instead. A second click within 5 minutes goes on with the first charge.
 - **Your plan** (`/account`) shows it, with **Remove** (`POST /account/card/remove`), which takes every card off their
   customer at Mollie. Renewals then have no card to charge.
+- **Admins** see it on the identity's page (`/admin/subscriptions/<identity>`), asked of Mollie with the page (5 seconds at
+  most): the card, whether it was saved when verifying or with a purchase, and **Remove saved card**
+  (`POST /admin/subscriptions/<identity>/card/remove`), which does the same as the owner's.
 
 ### Embedded checkout (trial)
 

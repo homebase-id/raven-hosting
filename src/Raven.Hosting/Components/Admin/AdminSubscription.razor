@@ -143,6 +143,31 @@
             }
         </section>
 
+        @* Kept by Mollie, asked of it with the page: only what tells which card it is *@
+        <section class="panel mt-6">
+            <h2 class="panel-title">Saved card</h2>
+            @if (SavedCard is not { Answered: true } lookup)
+            {
+                <p class="text-sm text-muted">Mollie didn't answer just now. Load the page again to see it.</p>
+            }
+            else if (lookup.Card is not { } card)
+            {
+                <p class="text-sm text-muted">No saved card.</p>
+            }
+            else
+            {
+                <p class="mb-4 flex flex-wrap items-center gap-2 text-sm">
+                    @card.Name@(card.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")
+                    <span class="text-muted">· saved @(lookup.WhenVerifying ? "when verifying" : "with a purchase")@(Owned?.Subscription is { IsActive: true, AutoRenew: true } ? "; its plan renews with it" : "")</span>
+                </p>
+                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/card/remove")"
+                      onsubmit="return confirm('Remove their saved card at Mollie? It can never be charged again, renewals included.')">
+                    <Csrf Admin="Admin" />
+                    <button type="submit" class="btn btn-small btn-secondary">Remove saved card</button>
+                </form>
+            }
+        </section>
+
         @if (Owned != null)
         {
             var s = Owned.Subscription;
@@ -423,6 +448,9 @@
 
     /// <summary>Its verification, revoked or not; null when it never had one</summary>
     [Parameter] public Verification? Verification { get; set; }
+
+    /// <summary>Its saved card, as Mollie said with the page</summary>
+    [Parameter] public SavedCardLookup? SavedCard { get; set; }
 
     private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 

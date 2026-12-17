@@ -174,6 +174,12 @@ public class VerificationStore
     public Task SetCustomerDeletedAsync(long id, long now) =>
         ScalarAsync("UPDATE card_checks SET customer_deleted_at = @now WHERE id = @id;", ("@id", id), ("@now", now));
 
+    /// <summary>Whether the customer is one a card check kept: the card was saved when verifying, not with a purchase</summary>
+    public async Task<bool> IsKeptCustomerAsync(string customerId) =>
+        (long)(await ScalarAsync(
+            "SELECT COUNT(*) FROM card_checks WHERE customer_id = @customer " +
+            "AND (kept_at IS NOT NULL OR (keep_card = 1 AND status = 'verified'));", ("@customer", customerId)))! > 0;
+
     public Task SetKeepCardAsync(long id, bool keep) =>
         ScalarAsync("UPDATE card_checks SET keep_card = @keep WHERE id = @id;", ("@id", id), ("@keep", keep));
 
