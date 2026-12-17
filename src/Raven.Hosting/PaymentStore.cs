@@ -16,7 +16,7 @@ namespace Raven.Hosting;
 /// payment, and a new one for each try, so MollieId is the latest heard of</param>
 /// <param name="Problem">Why it failed, or why a paid one could not be applied (it needs refunding)</param>
 /// <param name="CustomerId">The Mollie customer it was made on; null for payments from before this was kept</param>
-/// <param name="SavedCard">A purchase charged to the saved card, with no card form</param>
+/// <param name="SavedCard">Charged to the saved card, with no card form: a renewal, or "Pay with Visa ending 4242"</param>
 public record CardPayment(
     long Id,
     string? MollieId,
@@ -292,6 +292,12 @@ public class PaymentStore
                         {
                             command.CommandText = $"ALTER TABLE card_payments ADD COLUMN {column} {type};";
                             await command.ExecuteNonQueryAsync();
+                            if (column == "saved_card")
+                            {
+                                // Until now every invoice payment was the worker charging the saved card
+                                command.CommandText = "UPDATE card_payments SET saved_card = 1 WHERE kind = 'invoice';";
+                                await command.ExecuteNonQueryAsync();
+                            }
                         }
                     }
                     _initialized = true;

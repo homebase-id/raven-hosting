@@ -175,7 +175,7 @@ public class PaymentService(
         }
 
         var payment = await store.AddAsync(PaymentKind.Invoice, subscription.Owner, invoice.PlanId, invoice.Price,
-            invoice.Id, null, Now, customerId);
+            invoice.Id, null, Now, customerId, savedCard: true);
         try
         {
             var planName = (await planStore.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
