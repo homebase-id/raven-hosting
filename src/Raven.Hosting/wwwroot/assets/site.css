@@ -634,8 +634,8 @@ main.frame {
 
 .offer h2,
 .offer strong,
-.offer .blog-link,
-.offer .blog-link:hover {
+.offer .out-link,
+.offer .out-link:hover {
   color: var(--cream);
 }
 
@@ -672,10 +672,6 @@ main.frame {
   border-color: var(--paper);
   background: var(--paper);
   color: var(--wine);
-}
-
-.offer .blog-link {
-  font-weight: 600;
 }
 
 .offer :focus-visible {
@@ -1810,4 +1806,23 @@ td .link-button {
 /* What the host says comes after the page (plan-now.js); its wrapper takes no part in the layout */
 [data-plan-now] {
   display: contents;
+}
+
+/* The card page for verifying: what they get, in short, with links out to homebase.id */
+.why-verify {
+  margin-bottom: 1.5rem;
+}
+
+.why-verify p {
+  max-width: 38rem;
+}
+
+.out-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
+.out-link {
+  font-weight: 600;
 }
