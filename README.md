@@ -345,8 +345,9 @@ Components: frames from `js.mollie.com` (`wwwroot/assets/checkout.js`) that hand
    the reference, once. Declined, the buyer is back at the checkout to try again.
 
 Renewals: once an invoice is due, the worker charges it to the saved card (a **recurring** payment), up to 3 times,
-a day apart; owners can also pay an open invoice on `/account`, which charges the saved card the same way. Never paid,
-the subscription runs out through its grace as before.
+a day apart; owners can also pay an open invoice on `/account`, which charges the saved card the same way, or pay it
+with a new card (`/account/invoices/<id>/card`: a first payment, which saves that card for the renewals after). Never
+paid, the subscription runs out through its grace as before.
 
 ### Saved cards
 
@@ -354,16 +355,28 @@ An owner's saved card is the newest valid card mandate on their customer in `mol
 keeps the card; Mollie's mandate gives only the brand, last four digits and expiry, shown as "Visa ending 4242,
 expires 08/2028". One that has expired, or was made with the other key (test or live), is not offered.
 
-- **Saved** by buying a plan with a card (above), or by ticking **Save this card for later** when verifying: the
-  check's customer then becomes the owner's, and the cards on the one they had before are taken off.
+- **Saved** by buying a plan or paying an invoice with a new card (above), by ticking **Save this card for later** when
+  verifying (the check's customer then becomes the owner's), or by **Add a card** on Your plan. Only the newest is
+  kept: the cards before it are taken off. The checkout says, under the card form, that a new card is kept for
+  renewals, by Mollie (PCI DSS Level 1), with only a reference here.
+- **Add a card** (`/account/card`, also **Replace it**): Mollie's card fields, then a $0 first payment on the owner's
+  customer (kind `card` in `card_payments`, charging nothing), confirmed with their bank; back at
+  `/account/card/back`, once it is paid or authorized, the card is the saved card.
 - **The checkout** offers it first: **Pay $5 with Visa ending 4242** makes a recurring payment on it, with no card form
   and no bank page (`useSaved` on `POST /upgrade/checkout`). A bank that wants to confirm declines it, and the owner
   pays with the card form below it instead. A second click within 5 minutes goes on with the first charge.
 - **Your plan** (`/account`) shows it, with **Remove** (`POST /account/card/remove`), which takes every card off their
-  customer at Mollie. Renewals then have no card to charge.
+  customer at Mollie. Renewals then have no card to charge. With auto-renew on, Your plan warns when there is no saved
+  card, when it expires before the renewal, or when the renewal's charge was declined, with **Add a card** or **Pay
+  with a new card**. Raven keeps no owner email addresses, so this is said there, not mailed.
 - **Admins** see it on the identity's page (`/admin/subscriptions/<identity>`), asked of Mollie with the page (5 seconds at
-  most): the card, whether it was saved when verifying or with a purchase, and **Remove saved card**
-  (`POST /admin/subscriptions/<identity>/card/remove`), which does the same as the owner's.
+  most): the card, how it was saved, the owner's Mollie customer (linked to Mollie's dashboard), and **Remove saved
+  card** (`POST /admin/subscriptions/<identity>/card/remove`), which does the same as the owner's.
+- **Noted** in `saved_cards` (`PaymentStore`) whenever Mollie is asked or a card is saved or removed: the card as last
+  heard, and how it was saved. The admin lists read this, not Mollie: a **Card** ✓ on Subscriptions, and on Renewals a
+  Card column and **Won't renew** (auto-renew on, but no saved card, one that expires before the renewal, or a
+  declined charge; also in the CSV, `saved_card` and `wont_renew`). A card taken off in Mollie's dashboard shows
+  until the owner's card is next asked of Mollie.
 
 ### Embedded checkout (trial)
 
@@ -583,8 +596,7 @@ never to self-hosted servers.
 - The plan key lets its holder set any identity's plan on every host; it cannot do anything else there.
 - Without Mollie configured the upgrade page takes no payment: completing the test checkout, or paying an invoice on
   `/account`, marks it paid. Nobody is told an invoice is open or a renewal charge failed, other than on `/account`
-  and Renewals. Refunds are made by hand in Mollie's dashboard; a refund does not change the subscription.
-- There is no page yet for an owner to replace their saved card.
+  and Renewals (no owner email addresses are kept). Refunds are made by hand in Mollie's dashboard; a refund does not change the subscription.
 - A change of plan takes effect at once; there is no downgrade at renewal, and no proration.
 
 - Requests are limited per client IP. Only odin-core can limit the people behind its public signup page, so

@@ -1921,3 +1921,11 @@ td .link-button {
   margin: 2rem 0 1rem;
   font-size: 1.125rem;
 }
+
+/* How a new card is kept, inside the card form on the checkout */
+.kept-note {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: var(--page);
+}

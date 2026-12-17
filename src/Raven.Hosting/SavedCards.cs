@@ -6,23 +6,48 @@ public record SavedCard(string CustomerId, MollieCard Card);
 /// <summary>An owner's saved card, for an admin</summary>
 /// <param name="Card">Null when they have none, or Mollie did not answer</param>
 /// <param name="Answered">Whether Mollie said, in time</param>
-/// <param name="WhenVerifying">Saved by ticking the box when verifying, rather than with a purchase</param>
-public record SavedCardLookup(MollieCard? Card, bool Answered, bool WhenVerifying);
+/// <param name="How">How it was saved (<see cref="SavedCards.HowText"/>); null when not known</param>
+/// <param name="CustomerId">Their Mollie customer, if they have one</param>
+/// <param name="DashboardUrl">That customer in Mollie's dashboard, as Mollie gives it; null when it did not say</param>
+public record SavedCardLookup(MollieCard? Card, bool Answered, string? How, string? CustomerId, string? DashboardUrl);
 
 /// <summary>
 /// The card an owner keeps on file (README, "Saved cards"). Mollie keeps the card; here there is only the owner's Mollie
-/// customer (PaymentStore), which renewals charge too. A card is saved by ticking "Save this card for later" when
-/// verifying, or by buying a plan with a new card. The checkout offers it ("Use Visa ending 4242"), Your plan shows it,
-/// to remove, and so does the identity's admin page.
+/// customer (PaymentStore), which renewals charge too, and a note of the card as last heard (<see cref="SavedCardRecord"/>)
+/// for the admin lists. A card is saved by ticking "Save this card for later" when verifying, by paying with a new card
+/// (a plan or an invoice), or by adding one on Your plan; only the newest is kept. The checkout offers it ("Pay $5 with
+/// Visa ending 4242"), Your plan shows it, to replace or remove, and so does the identity's admin page.
 /// </summary>
 public class SavedCards(
     MollieOptions options,
     MollieClient mollie,
     PaymentStore store,
-    VerificationStore verifications,
     TimeProvider time,
     ILogger<SavedCards> logger)
 {
+    public const string HowVerifying = "verifying";
+    public const string HowPurchase = "purchase";
+    public const string HowInvoice = "invoice";
+    public const string HowAccount = "account";
+
+    /// <summary>How a card was saved, as an admin reads it: "when verifying"</summary>
+    public static string HowText(string? how) => how switch
+    {
+        HowVerifying => "when verifying",
+        HowPurchase => "with a purchase",
+        HowInvoice => "paying an invoice",
+        HowAccount => "on Your plan",
+        _ => "",
+    };
+
+    /// <summary>What saving a card means, wherever a card is saved: Mollie keeps it, not us</summary>
+    public const string Kept = "Your card is saved for later payments and renewals. It is stored by Mollie, our payment " +
+                               "provider, which is certified to PCI DSS Level 1, the highest security standard for card " +
+                               "payments. We never see or keep your card number, only a reference to it. You can remove " +
+                               "it any time from Your plan.";
+
+    private long Now => time.GetUtcNow().ToUnixTimeMilliseconds();
+
     /// <summary>How long a page waits for Mollie to say what card an owner has saved, before going on without it</summary>
     public static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
@@ -46,15 +71,34 @@ public class SavedCards(
     /// <summary>The owner's saved card for their admin page; Mollie is not waited for longer than the time given</summary>
     public async Task<SavedCardLookup> LookUpAsync(string identity, TimeSpan patience)
     {
+        var customer = await store.CustomerOfAsync(identity);
+        var dashboard = DashboardAsync(customer, patience);
         try
         {
-            return await FindAsync(identity).WaitAsync(patience) is { } saved
-                ? new SavedCardLookup(saved.Card, true, await verifications.IsKeptCustomerAsync(saved.CustomerId))
-                : new SavedCardLookup(null, true, false);
+            var saved = await FindAsync(identity).WaitAsync(patience);
+            return new SavedCardLookup(saved?.Card, true, (await store.SavedCardOfAsync(identity))?.How, customer,
+                await dashboard);
         }
         catch (Exception e) when (e is TimeoutException or MollieException or HttpRequestException or TaskCanceledException)
         {
-            return new SavedCardLookup(null, false, false);
+            return new SavedCardLookup(null, false, null, customer, await dashboard);
+        }
+    }
+
+    // The customer's dashboard link, asked alongside the cards; null when Mollie does not say in time
+    private async Task<string?> DashboardAsync(string? customer, TimeSpan patience)
+    {
+        if (!options.Enabled || customer == null)
+        {
+            return null;
+        }
+        try
+        {
+            return await mollie.CustomerDashboardAsync(customer).WaitAsync(patience);
+        }
+        catch (Exception e) when (e is TimeoutException or MollieException or HttpRequestException or TaskCanceledException)
+        {
+            return null;
         }
     }
 
@@ -65,38 +109,90 @@ public class SavedCards(
     public async Task AdoptAsync(string identity, string customerId)
     {
         var before = await store.CustomerOfAsync(identity);
-        await store.SetCustomerAsync(identity, customerId, time.GetUtcNow().ToUnixTimeMilliseconds());
-        if (before != null && before != customerId)
+        await store.SetCustomerAsync(identity, customerId, Now);
+        try
         {
-            await RevokeAllAsync(identity, before);
+            if (before != null && before != customerId)
+            {
+                await RevokeAllAsync(identity, before);
+            }
+        }
+        finally
+        {
+            await KeepNewestAsync(identity, HowVerifying);
+        }
+    }
+
+    /// <summary>
+    /// A new card was saved on the owner's customer (paying with it, or adding it): it is their saved card now, and the
+    /// ones before it are taken off. Never throws: the payment it came with has gone through already.
+    /// </summary>
+    public async Task KeepNewestAsync(string identity, string how)
+    {
+        try
+        {
+            if (!options.Enabled || await store.CustomerOfAsync(identity) is not { } customer)
+            {
+                return;
+            }
+            var cards = await mollie.CardsOfAsync(customer);
+            foreach (var older in cards.Skip(1))
+            {
+                await mollie.RevokeCardAsync(customer, older.MandateId);
+            }
+            var before = await store.SavedCardOfAsync(identity);
+            var newest = cards.FirstOrDefault();
+            await NoteAsync(identity, customer, newest,
+                newest != null && before?.MandateId == newest.MandateId ? before.How : how);
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning("Could not tidy {identity}'s saved cards after a new one: {error}", identity, e.Message);
         }
     }
 
     /// <summary>Takes every card off the owner's customer, so none can be charged; false when they had none</summary>
-    public async Task<bool> RemoveAsync(string identity) =>
-        await store.CustomerOfAsync(identity) is { } customer && await RevokeAllAsync(identity, customer);
+    public async Task<bool> RemoveAsync(string identity)
+    {
+        if (await store.CustomerOfAsync(identity) is not { } customer)
+        {
+            return false;
+        }
+        var removed = await RevokeAllAsync(identity, customer);
+        await NoteAsync(identity, customer, null, null);
+        return removed;
+    }
 
-    // Mollie unreachable throws
+    // Mollie unreachable throws. What Mollie says is noted, for the admin lists
     private async Task<SavedCard?> FindAsync(string identity)
     {
         if (!options.Enabled || await store.CustomerOfAsync(identity) is not { } customer)
         {
             return null;
         }
+        MollieCard? card;
         try
         {
             var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
-            return (await mollie.CardsOfAsync(customer)).FirstOrDefault(c => c.Expires == null || c.Expires >= today) is
-                { } card
-                ? new SavedCard(customer, card)
-                : null;
+            card = (await mollie.CardsOfAsync(customer)).FirstOrDefault(c => c.Expires == null || c.Expires >= today);
         }
         catch (MollieException e) when (e.NotFound)
         {
             // A customer made with the other key, test or live
             return null;
         }
+        var before = await store.SavedCardOfAsync(identity);
+        if (before?.MandateId != card?.MandateId || before?.TestMode != options.TestMode)
+        {
+            // Saved before this was noted (a purchase), or taken off at Mollie
+            await NoteAsync(identity, customer, card, card == null ? null : before?.How ?? HowPurchase);
+        }
+        return card == null ? null : new SavedCard(customer, card);
     }
+
+    private Task NoteAsync(string identity, string customer, MollieCard? card, string? how) =>
+        store.SetSavedCardAsync(new SavedCardRecord(identity, customer, card?.MandateId, card?.Label, card?.LastDigits,
+            card?.Expires, how, options.TestMode, Now, card == null ? Now : null));
 
     private async Task<bool> RevokeAllAsync(string identity, string customer)
     {

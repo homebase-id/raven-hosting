@@ -43,6 +43,10 @@
             {
                 <p class="problem">It ran out on @Day(s.PeriodEnd). @(Owned.OpenInvoice != null ? "Pay" : "Turn auto-renew on and pay") by @Day(s.GraceEndsAt) to keep it; after that@(Owned.Holding.Count > 0 ? ", everyone on it goes to the free plan" : ", it ends").</p>
             }
+            @if (CardTrouble(s) is { } trouble)
+            {
+                <p class="problem">@trouble.Text <a href="@trouble.Url">@trouble.Action</a></p>
+            }
             <dl class="facts">
                 <dt>Price</dt>
                 <dd>@s.Price.Text</dd>
@@ -84,6 +88,19 @@
                                     @if (invoice.Status == InvoiceStatus.Paid)
                                     {
                                         <span>Paid @Day(invoice.PaidAt!.Value)</span>
+                                    }
+                                    else if (CardPayments)
+                                    {
+                                        @* The saved card, charged at once; or a new card, which is saved for the renewals after *@
+                                        <span class="tag warn">Due @Day(invoice.DueAt)</span>
+                                        @if (SavedCard != null)
+                                        {
+                                            <form method="post" action="@($"{AccountPages.Root}/invoices/{invoice.Id}/pay")" class="inline-form">
+                                                <AntiforgeryField Token="Antiforgery" />
+                                                <button type="submit" class="button small">Pay with @SavedCard.Name</button>
+                                            </form>
+                                        }
+                                        <a class="@(SavedCard != null ? "hint" : "button small")" href="@($"{AccountPages.Root}/invoices/{invoice.Id}/card")">@(SavedCard != null ? "Or a new card" : "Pay with a card")</a>
                                     }
                                     else if (CanPay)
                                     {
@@ -265,19 +282,32 @@
         </div>
     }
 
-    @if (SavedCard != null)
+    @if (CardPayments && (SavedCard != null || Owned != null))
     {
         @* Kept by Mollie; here only what tells the owner which card it is *@
         var renews = Owned?.Subscription is { IsActive: true, AutoRenew: true };
         <section class="card saved-card" aria-labelledby="card-heading">
             <h2 id="card-heading">Saved card</h2>
-            <p class="saved-card-name"><strong>@SavedCard.Name</strong>@(SavedCard.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</p>
-            <p class="muted">Kept safely by Mollie, our payment provider; we never see the card number. It is offered when you choose a plan@(renews ? ", and your plan renews with it" : "").</p>
-            <form method="post" action="@($"{AccountPages.Root}/card/remove")" class="actions"
-                  onsubmit="return confirm('@(renews ? "Remove your saved card? Your plan can no longer renew by itself." : "Remove your saved card?")')">
-                <AntiforgeryField Token="Antiforgery" />
-                <button type="submit" class="button secondary-outline">Remove</button>
-            </form>
+            @if (SavedCard != null)
+            {
+                <p class="saved-card-name"><strong>@SavedCard.Name</strong>@(SavedCard.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</p>
+                <p class="muted">Kept safely by Mollie, our payment provider; we never see the card number. It is offered when you choose a plan@(renews ? ", and your plan renews with it" : "").</p>
+                <div class="actions">
+                    <a class="button secondary" href="@($"{AccountPages.Root}/card")">Replace it</a>
+                    <form method="post" action="@($"{AccountPages.Root}/card/remove")" class="inline-form"
+                          onsubmit="return confirm('@(renews ? "Remove your saved card? Your plan can no longer renew by itself." : "Remove your saved card?")')">
+                        <AntiforgeryField Token="Antiforgery" />
+                        <button type="submit" class="button secondary-outline">Remove</button>
+                    </form>
+                </div>
+            }
+            else
+            {
+                <p class="muted">No saved card@(renews ? ": your plan can't renew by itself until you add one" : "").</p>
+                <div class="actions">
+                    <a class="button@(renews ? "" : " secondary")" href="@($"{AccountPages.Root}/card")">Add a card</a>
+                </div>
+            }
         </section>
     }
 </SitePage>
@@ -313,6 +343,12 @@
     /// <summary>The card they keep on file; null when none, or Mollie could not say</summary>
     [Parameter] public MollieCard? SavedCard { get; set; }
 
+    /// <summary>Cards are taken (Mollie is on): new cards, and the saved one</summary>
+    [Parameter] public bool CardPayments { get; set; }
+
+    /// <summary>Why the latest charge for their open invoice did not go through; null when there was none</summary>
+    [Parameter] public string? RenewalDeclined { get; set; }
+
     [Parameter] public UpgradeOptions Options { get; set; } = null!;
     [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
     [Parameter] public string? Done { get; set; }
@@ -321,6 +357,40 @@
     private readonly long _now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("d MMMM yyyy");
+
+    // What stands in the way of the plan they pay for being paid by card: the renewal's charge was declined, or it renews
+    // with no saved card, or one that runs out first. Null when nothing does, or cards are not taken here
+    private (string Text, string Url, string Action)? CardTrouble(Subscription s)
+    {
+        if (!CardPayments || !s.IsActive)
+        {
+            return null;
+        }
+        var addCard = $"{AccountPages.Root}/card";
+        if (Owned?.OpenInvoice is { } open && RenewalDeclined != null)
+        {
+            return ($"We couldn't charge your card for the renewal: {RenewalDeclined.TrimEnd('.')}.",
+                $"{AccountPages.Root}/invoices/{open.Id}/card", "Pay with a new card");
+        }
+        if (!s.AutoRenew)
+        {
+            return null;
+        }
+        if (SavedCard == null && Owned?.OpenInvoice is { } due)
+        {
+            return ("There is no saved card to pay your renewal with.", $"{AccountPages.Root}/invoices/{due.Id}/card",
+                "Pay with a card");
+        }
+        if (SavedCard == null)
+        {
+            return ($"Your plan renews on {Day(s.PeriodEnd)}, but there is no saved card to charge.", addCard, "Add a card");
+        }
+        var renewsOn = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(s.PeriodEnd).UtcDateTime);
+        return SavedCard.Expires is { } expires && expires < renewsOn
+            ? ($"Your saved card, {SavedCard.Name}, expires {expires:MM/yyyy}, before your plan renews on {Day(s.PeriodEnd)}.",
+                addCard, "Add a new card")
+            : null;
+    }
 
     // GB, as the share fields take them: 50, 12.5
     private static string Gb(long bytes) =>

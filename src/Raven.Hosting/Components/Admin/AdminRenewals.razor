@@ -6,6 +6,10 @@
     </Actions>
     <ChildContent>
         <p class="mb-4 text-sm text-muted">With auto-renew on, an invoice for the next term is made @SubscriptionService.InvoiceAhead.Days days before a term runs out. Unpaid, or with auto-renew off, a subscription keeps its plan for @PlanService.Grace.Days days after it runs out, then its members go back to the free plan; nothing is deleted. Mark an invoice paid, or extend, from the owner's page.</p>
+        @if (CardsTaken)
+        {
+            <p class="mb-4 text-sm text-muted">Won't renew: auto-renew is on, but the last charge was declined, there is no saved card, or it expires before the renewal. Owners are told on Your plan; saved cards are as last heard from Mollie.</p>
+        }
         <div class="mb-4 flex flex-wrap gap-2">
             @foreach (var (within, label) in Windows)
             {
@@ -17,13 +21,21 @@
         <section class="panel">
             @if (Rows.Count == 0)
             {
-                <p class="text-sm text-muted">@(Within == "grace" ? "Nobody is in their grace." : $"No paid subscription runs out in the next {Within} days.")</p>
+                <p class="text-sm text-muted">@(Within switch
+                {
+                    "grace" => "Nobody is in their grace.",
+                    "card" => "Every subscription with auto-renew on has a saved card that lasts to its renewal.",
+                    _ => $"No paid subscription runs out in the next {Within} days.",
+                })</p>
             }
             else
             {
                 <div class="table-wrap">
                     <table class="table">
-                        <thead><tr><th>Owner</th><th>Plan</th><th>Price</th><th>Auto-renew</th><th>Until</th><th></th></tr></thead>
+                        <thead><tr><th>Owner</th><th>Plan</th><th>Price</th><th>Auto-renew</th>@if (CardsTaken)
+                        {
+                            <th>Card</th>
+                        }<th>Until</th><th></th></tr></thead>
                         <tbody class="divide-y divide-line">
                             @foreach (var row in Rows)
                             {
@@ -55,6 +67,23 @@
                                             @(sub.AutoRenew ? "on" : "off")
                                         }
                                     </td>
+                                    @if (CardsTaken)
+                                    {
+                                        <td class="text-xs whitespace-nowrap">
+                                            @if (row.Card?.Card is { } card)
+                                            {
+                                                <span class="block">@card.Name</span>
+                                                @if (card.Expires is { } expires)
+                                                {
+                                                    <span class="block text-muted">expires @expires.ToString("MM/yyyy")</span>
+                                                }
+                                            }
+                                            @if (row.WontRenew is { } why)
+                                            {
+                                                <StatusTag Text="@why" Tone="bad" />
+                                            }
+                                        </td>
+                                    }
                                     <td class="text-xs whitespace-nowrap">
                                         <span>@AdminForm.Day(sub.PeriodEnd)</span>
                                         @switch (row.State)
@@ -110,6 +139,10 @@
     /// <summary>7, 30 or 90 (days), or grace</summary>
     [Parameter] public string Within { get; set; } = "30";
 
-    private static readonly (string Within, string Label)[] Windows =
-        [("7", "Next 7 days"), ("30", "Next 30 days"), ("90", "Next 90 days"), ("grace", "In grace")];
+    /// <summary>Cards are taken (Mollie is on): the Card column and the won't-renew list</summary>
+    [Parameter] public bool CardsTaken { get; set; }
+
+    private IEnumerable<(string Within, string Label)> Windows =>
+        new[] { ("7", "Next 7 days"), ("30", "Next 30 days"), ("90", "Next 90 days"), ("grace", "In grace") }
+            .Concat(CardsTaken ? [("card", "Won't renew")] : []);
 }

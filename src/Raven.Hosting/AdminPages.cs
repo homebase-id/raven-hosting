@@ -83,7 +83,11 @@ public record ChannelSignup(CodeSignup Signup, SubscriptionRow? Row);
 /// <summary>
 /// One paid subscription on the renewals list: when it runs out, and whether it is in its grace
 /// </summary>
-public record RenewalRow(SubscriptionView View, long Now)
+/// <param name="Card">Its owner's saved card as last heard from Mollie (<see cref="SavedCardRecord"/>); null when none</param>
+/// <param name="CardsTaken">Whether cards are taken (Mollie is on): if not, nothing renews by card</param>
+/// <param name="Declined">Whether the latest charge for its open invoice was declined</param>
+public record RenewalRow(SubscriptionView View, long Now, SavedCardRecord? Card = null, bool CardsTaken = false,
+    bool Declined = false)
 {
     /// <summary>Whole days until it runs out (0 on the day, less once it has)</summary>
     public int DaysLeft => (int)Math.Ceiling((View.Subscription.PeriodEnd - Now) / 86_400_000d);
@@ -91,6 +95,32 @@ public record RenewalRow(SubscriptionView View, long Now)
     /// <summary>active, expiring (within <see cref="SubscriptionRow.ExpiringDays"/>) or grace</summary>
     public string State => View.Subscription.State(Now) == "grace" ? "grace"
         : DaysLeft <= SubscriptionRow.ExpiringDays ? "expiring" : "active";
+
+    /// <summary>
+    /// Why it will not renew by itself, though auto-renew is on: its renewal's charge was declined, there is no saved card,
+    /// or the card expires before the renewal. Null when nothing stands in the way, or cards are not taken
+    /// </summary>
+    public string? WontRenew
+    {
+        get
+        {
+            var s = View.Subscription;
+            if (!CardsTaken || !s.AutoRenew)
+            {
+                return null;
+            }
+            if (Declined)
+            {
+                return "charge declined";
+            }
+            if (Card?.Card is not { } card)
+            {
+                return "no saved card";
+            }
+            var renewsOn = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(s.PeriodEnd).UtcDateTime);
+            return card.Expires is { } expires && expires < renewsOn ? $"card expires {expires:MM/yyyy}" : null;
+        }
+    }
 }
 
 /// <summary>
@@ -277,7 +307,8 @@ public static class AdminPages
             Results.Redirect(DomainNames.Normalize(identity) is { } found ? SubscriptionUrl(found) : $"{Root}/subscriptions"));
 
         admin.MapGet("/subscriptions", async (HttpContext context, string? q, string? state, PlanGrantStore grants,
-            AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, PlanHosts hosts, TimeProvider time) =>
+            AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, PlanHosts hosts, TimeProvider time,
+            PaymentStore payments, MollieOptions mollie) =>
         {
             q = string.IsNullOrWhiteSpace(q) ? null : q.Trim().ToLowerInvariant();
             state = SubscriptionRow.States.Contains(state) ? state : null;
@@ -290,6 +321,8 @@ public static class AdminPages
                 Hosts = hosts.Hosts,
                 Query = q,
                 State = state,
+                // As last heard from Mollie, not asked of it for every row
+                Cards = await payments.SavedCardsAsync(mollie.TestMode),
             });
         });
 
@@ -506,24 +539,28 @@ public static class AdminPages
         //
 
         admin.MapGet("/renewals", async (HttpContext context, string? within, PlanGrantStore grants,
-            SubscriptionService subscriptions, SubscriptionStore subscriptionStore, TimeProvider time) =>
+            SubscriptionService subscriptions, SubscriptionStore subscriptionStore, PaymentService payments,
+            PaymentStore paymentStore, MollieOptions mollie, TimeProvider time) =>
         {
             within = within is { } chosen && RenewalsWithin.Contains(chosen) ? chosen : "30";
             return await Show<AdminRenewals>(context, new
             {
-                Rows = await RenewalsAsync(within, subscriptions, subscriptionStore, time),
+                Rows = await RenewalsAsync(within, subscriptions, subscriptionStore, payments, paymentStore, mollie, time),
                 Dropped = await DroppedAsync(grants, time),
                 Within = within,
+                CardsTaken = payments.Enabled,
             });
         });
 
         admin.MapGet("/renewals.csv", async (HttpContext context, string? within, SubscriptionService subscriptions,
-            SubscriptionStore subscriptionStore, TimeProvider time) =>
+            SubscriptionStore subscriptionStore, PaymentService payments, PaymentStore paymentStore, MollieOptions mollie,
+            TimeProvider time) =>
         {
             within = within is { } chosen && RenewalsWithin.Contains(chosen) ? chosen : "30";
             var csv = new System.Text.StringBuilder(
-                "owner,plan,members,price,term_months,auto_renew,since,until,days_left,state,open_invoice\n");
-            foreach (var row in await RenewalsAsync(within, subscriptions, subscriptionStore, time))
+                "owner,plan,members,price,term_months,auto_renew,since,until,days_left,state,open_invoice,saved_card,wont_renew\n");
+            foreach (var row in await RenewalsAsync(within, subscriptions, subscriptionStore, payments, paymentStore, mollie,
+                         time))
             {
                 var s = row.View.Subscription;
                 csv.AppendLine(string.Join(",", Csv(s.Owner), Csv(s.PlanId),
@@ -531,7 +568,9 @@ public static class AdminPages
                     s.TermMonths.ToString(CultureInfo.InvariantCulture), s.AutoRenew ? "yes" : "no",
                     AdminForm.Day(s.CreatedAt), AdminForm.Day(s.PeriodEnd),
                     row.DaysLeft.ToString(CultureInfo.InvariantCulture), row.State,
-                    row.View.OpenInvoice is { } open ? AdminForm.Dollars(open.AmountCents) : ""));
+                    row.View.OpenInvoice is { } open ? AdminForm.Dollars(open.AmountCents) : "",
+                    Csv(row.Card?.Card is { } card ? $"{card.Name}{(card.Expires is { } expires ? $" {expires:MM/yyyy}" : "")}" : ""),
+                    Csv(row.WontRenew ?? "")));
             }
             return Results.File(System.Text.Encoding.UTF8.GetBytes(csv.ToString()), "text/csv",
                 $"renewals-{within}-{time.GetUtcNow():yyyy-MM-dd}.csv");
@@ -810,7 +849,8 @@ public static class AdminPages
     public static string SubscriptionUrl(string identity) => $"{Root}/subscriptions/{Uri.EscapeDataString(identity)}";
 
     /// <summary>The renewals list's windows: running out within this many days, or in their grace</summary>
-    public static readonly string[] RenewalsWithin = ["7", "30", "90", "grace"];
+    /// <summary>Days ahead, those in their grace, or (card) those whose card will not renew them, however far off</summary>
+    public static readonly string[] RenewalsWithin = ["7", "30", "90", "grace", "card"];
 
     private static async Task<List<SubscriptionRow>> SubscriptionRowsAsync(PlanGrantStore grants, AddOnStore addOns,
         PlanStore plans, SubscriptionService subscriptions, TimeProvider time)
@@ -882,15 +922,24 @@ public static class AdminPages
     }
 
     // Running subscriptions whose term runs out within the window, or in their grace, soonest first
+    // Saved cards as last heard from Mollie, not asked of it for every row
     private static async Task<List<RenewalRow>> RenewalsAsync(string within, SubscriptionService subscriptions,
-        SubscriptionStore store, TimeProvider time)
+        SubscriptionStore store, PaymentService payments, PaymentStore paymentStore, MollieOptions mollie, TimeProvider time)
     {
         var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        var cards = await paymentStore.SavedCardsAsync(mollie.TestMode);
         var rows = new List<RenewalRow>();
         foreach (var subscription in await store.ListAsync(activeOnly: true))
         {
-            var row = new RenewalRow(await subscriptions.ViewOfAsync(subscription), now);
-            if (within == "grace" ? row.State == "grace" : row.State != "grace" && row.DaysLeft <= int.Parse(within))
+            var view = await subscriptions.ViewOfAsync(subscription);
+            var row = new RenewalRow(view, now, cards.GetValueOrDefault(subscription.Owner), payments.Enabled,
+                payments.Enabled && view.OpenInvoice is { } open && await payments.DeclinedForAsync(open.Id) != null);
+            if (within switch
+                {
+                    "grace" => row.State == "grace",
+                    "card" => row.WontRenew != null,
+                    _ => row.State != "grace" && row.DaysLeft <= int.Parse(within),
+                })
             {
                 rows.Add(row);
             }
