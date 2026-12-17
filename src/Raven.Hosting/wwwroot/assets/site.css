@@ -1921,3 +1921,26 @@ td .link-button {
   margin: 2rem 0 1rem;
   font-size: 1.125rem;
 }
+
+/* Billing on Your plan: the name and address on invoices, folded away until wanted */
+.billing-details {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.billing-details summary {
+  color: var(--ember-deep);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.billing-details .form {
+  max-width: 30rem;
+  margin-top: 1rem;
+}
+
+.form .optional {
+  color: var(--muted);
+  font-weight: 400;
+}

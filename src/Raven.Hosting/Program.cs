@@ -38,6 +38,7 @@ builder.Services.AddSingleton(new AddOnStore(databasePath));
 builder.Services.AddSingleton(new SubscriptionStore(databasePath));
 builder.Services.AddSingleton(new PaymentStore(databasePath));
 builder.Services.AddSingleton(new VerificationStore(databasePath));
+builder.Services.AddSingleton(new BillingStore(databasePath));
 builder.Services.AddSingleton(store);
 
 var planHosts = PlanHosts.FromConfiguration(builder.Configuration);

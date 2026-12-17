@@ -220,11 +220,12 @@
                 <h3 class="mt-6 mb-2 text-sm font-semibold">Invoices</h3>
                 <div class="table-wrap">
                     <table class="table">
-                        <thead><tr><th>Term</th><th>Amount</th><th>Status</th><th></th></tr></thead>
+                        <thead><tr><th>Invoice</th><th>Term</th><th>Amount</th><th>Status</th><th></th></tr></thead>
                         <tbody class="divide-y divide-line">
                             @foreach (var invoice in Owned.Invoices)
                             {
                                 <tr>
+                                    <td class="text-xs whitespace-nowrap">@if (invoice.Status == InvoiceStatus.Void) { <span class="text-muted">@InvoiceView.NumberOf(invoice.Id)</span> } else { <a class="link" href="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}")">@InvoiceView.NumberOf(invoice.Id)</a> }</td>
                                     <td class="text-xs whitespace-nowrap">@AdminForm.Day(invoice.PeriodStart) to @AdminForm.Day(invoice.PeriodEnd)</td>
                                     <td class="text-xs whitespace-nowrap">@invoice.Price.Text</td>
                                     <td class="text-xs">
