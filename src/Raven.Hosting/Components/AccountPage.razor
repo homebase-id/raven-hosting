@@ -301,6 +301,10 @@
                     </form>
                 </div>
             }
+            else if (!CardKnown)
+            {
+                <p class="muted">We couldn't ask our payment provider about your saved card just now. Reload the page to try again.</p>
+            }
             else
             {
                 <p class="muted">No saved card@(renews ? ": your plan can't renew by itself until you add one" : "").</p>
@@ -343,6 +347,9 @@
     /// <summary>The card they keep on file; null when none, or Mollie could not say</summary>
     [Parameter] public MollieCard? SavedCard { get; set; }
 
+    /// <summary>Whether Mollie said what card they have: when not, the page says nothing of having none</summary>
+    [Parameter] public bool CardKnown { get; set; }
+
     /// <summary>Cards are taken (Mollie is on): new cards, and the saved one</summary>
     [Parameter] public bool CardPayments { get; set; }
 
@@ -372,7 +379,7 @@
             return ($"We couldn't charge your card for the renewal: {RenewalDeclined.TrimEnd('.')}.",
                 $"{AccountPages.Root}/invoices/{open.Id}/card", "Pay with a new card");
         }
-        if (!s.AutoRenew)
+        if (!s.AutoRenew || !CardKnown)
         {
             return null;
         }

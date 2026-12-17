@@ -40,6 +40,8 @@ public static class AccountPages
             // Their plan as their host says, after the page (plan-now.js); the page shows without it if the host
             // cannot say just now
             var pending = !UpgradePage.WantsPlanNow(context);
+            // Asked of Mollie once, with the page; the host's answer after it swaps only the plan parts
+            var card = pending ? await savedCards.AskAsync(signedIn.Identity) : (null, false);
             var located = pending ? null : await UpgradePage.LocateAsync(context, signedIn, session, plans);
             var covering = await subscriptions.CoveringAsync(signedIn.Identity);
             var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
@@ -59,8 +61,8 @@ public static class AccountPages
                 ["Verified"] = located == null
                     ? null
                     : await verifications.VerifiedAsync(signedIn.Identity, located.Now),
-                // Asked of Mollie once, with the page; the host's answer after it swaps only the plan parts
-                ["SavedCard"] = pending ? (await savedCards.OfAsync(signedIn.Identity))?.Card : null,
+                ["SavedCard"] = card.Saved?.Card,
+                ["CardKnown"] = card.Answered,
                 ["CardPayments"] = payments.Enabled,
                 ["RenewalDeclined"] = payments.Enabled && owned?.OpenInvoice is { } open
                     ? await payments.DeclinedForAsync(open.Id) : null,
@@ -363,6 +365,7 @@ public static class AccountPages
 
     private const string ProblemDeclined = "declined";
     private const string ProblemUnreachable = "unreachable";
+    private const string ProblemTooMany = "too-many";
 
     // The card fields for a new card: to save it, or to pay the owner's open invoice with it
     private static async Task<IResult> ShowCardPage(HttpContext context, IAntiforgery antiforgery, string? problem,
@@ -404,6 +407,8 @@ public static class AccountPages
                 ProblemDeclined => "That did not work: the card was declined, or not confirmed with your bank. Try again, " +
                                    "or use another card.",
                 ProblemUnreachable => "We could not reach our payment provider just now. Nothing was charged; please try again.",
+                ProblemTooMany => "That is as many cards as can be tried in a day. Nothing was charged; please try again " +
+                                  "tomorrow, or contact us.",
                 _ => null,
             },
             Antiforgery = antiforgery.GetAndStoreTokens(context),
@@ -428,6 +433,10 @@ public static class AccountPages
         if (!MollieClient.IsCardToken(cardToken))
         {
             return Results.Redirect($"{page}?problem={ProblemDeclined}");
+        }
+        if (await payments.TooManyNewCardsAsync(signedIn.Identity))
+        {
+            return Results.Redirect($"{page}?problem={ProblemTooMany}");
         }
         var request = context.Request;
         string ReturnUrl(long id) => $"{request.Scheme}://{request.Host}{Root}/card/back?payment={id}";

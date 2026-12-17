@@ -246,6 +246,11 @@ public class PaymentStore
             ("@after", after)))
         .FirstOrDefault();
 
+    /// <summary>The owner's tries with a new card on Your plan (saving one, or paying an invoice) since the time given</summary>
+    public async Task<long> NewCardTriesSinceAsync(string identity, long since) =>
+        (await SelectAsync(" WHERE kind IN ('card', 'invoice') AND saved_card = 0 AND identity = @identity " +
+                           "AND created_at > @since", ("@identity", identity), ("@since", since))).Count;
+
     /// <summary>The payments made for an invoice, oldest first</summary>
     public Task<List<CardPayment>> ForInvoiceAsync(long invoiceId) =>
         SelectAsync(" WHERE invoice_id = @invoice ORDER BY id", ("@invoice", invoiceId));

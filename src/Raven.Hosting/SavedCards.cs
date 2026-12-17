@@ -22,6 +22,7 @@ public class SavedCards(
     MollieOptions options,
     MollieClient mollie,
     PaymentStore store,
+    VerificationStore verifications,
     TimeProvider time,
     ILogger<SavedCards> logger)
 {
@@ -55,16 +56,22 @@ public class SavedCards(
     /// The owner's newest saved card that can still be charged; null when none, or Mollie cannot say within
     /// <see cref="Patience"/>
     /// </summary>
-    public async Task<SavedCard?> OfAsync(string identity)
+    public async Task<SavedCard?> OfAsync(string identity) => (await AskAsync(identity)).Saved;
+
+    /// <summary>
+    /// The owner's saved card, as <see cref="OfAsync"/>, and whether Mollie said: a page that tells them they have none
+    /// must not when Mollie did not answer
+    /// </summary>
+    public async Task<(SavedCard? Saved, bool Answered)> AskAsync(string identity)
     {
         try
         {
-            return await FindAsync(identity).WaitAsync(Patience);
+            return (await FindAsync(identity).WaitAsync(Patience), true);
         }
         catch (Exception e) when (e is TimeoutException or MollieException or HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning("Could not ask Mollie for {identity}'s saved card: {error}", identity, e.Message);
-            return null;
+            return (null, false);
         }
     }
 
@@ -184,8 +191,11 @@ public class SavedCards(
         var before = await store.SavedCardOfAsync(identity);
         if (before?.MandateId != card?.MandateId || before?.TestMode != options.TestMode)
         {
-            // Saved before this was noted (a purchase), or taken off at Mollie
-            await NoteAsync(identity, customer, card, card == null ? null : before?.How ?? HowPurchase);
+            // Saved before this was noted (when verifying, as the card checks say, or else with a purchase), or taken
+            // off at Mollie
+            var how = card == null ? null
+                : before?.How ?? (await verifications.IsKeptCustomerAsync(customer) ? HowVerifying : HowPurchase);
+            await NoteAsync(identity, customer, card, how);
         }
         return card == null ? null : new SavedCard(customer, card);
     }

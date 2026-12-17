@@ -37,6 +37,16 @@ public class PaymentService(
     /// <summary>How many times a due invoice is charged to the saved card before it is left to run out</summary>
     public const int MostTries = 3;
 
+    /// <summary>
+    /// Tries with a new card an owner may make on Your plan in a day, as many as verifying allows: more would make it a
+    /// way to test stolen cards
+    /// </summary>
+    public const int NewCardsPerDay = 10;
+
+    /// <summary>Whether the owner has used up their tries with a new card for today</summary>
+    public async Task<bool> TooManyNewCardsAsync(string identity) =>
+        await store.NewCardTriesSinceAsync(identity, Now - (long)TimeSpan.FromDays(1).TotalMilliseconds) >= NewCardsPerDay;
+
     private static readonly TimeSpan BetweenTries = TimeSpan.FromDays(1);
 
     // One payment applied at a time, so a return and a webhook at once cannot both buy the plan
@@ -192,11 +202,12 @@ public class PaymentService(
     }
 
     /// <summary>
-    /// Whether the latest charge for an open invoice was declined, for Your plan: what to say, or null when there was
-    /// none, one is under way, or Mollie could not be asked (that is tried again, and is not theirs to fix)
+    /// Whether the renewal charge to the saved card for an open invoice was declined, for Your plan: what to say, or
+    /// null when the latest charge was not declined, none was made yet, or Mollie could not be asked (that is tried
+    /// again, and is not theirs to fix). The owner's own tries with a new card are not renewal charges.
     /// </summary>
     public async Task<string?> DeclinedForAsync(long invoiceId) =>
-        (await store.ForInvoiceAsync(invoiceId)).LastOrDefault() is { Status: "failed" or "canceled" or "expired" }
+        (await store.ForInvoiceAsync(invoiceId)).LastOrDefault(p => p.SavedCard) is { Status: "failed" }
             ? "the card was declined"
             : null;
 
@@ -319,7 +330,8 @@ public class PaymentService(
             {
                 continue;
             }
-            var tries = await store.ForInvoiceAsync(invoice.Id);
+            // The worker's own charges to the saved card; the owner's tries with a new card are not counted
+            var tries = (await store.ForInvoiceAsync(invoice.Id)).Where(p => p.SavedCard).ToList();
             if (tries.Count >= MostTries ||
                 tries.Count > 0 && tries[^1].CreatedAt > Now - (long)BetweenTries.TotalMilliseconds)
             {
@@ -391,7 +403,7 @@ public class PaymentService(
             await verifications.BoughtAsync(payment.Identity, remote);
         }
         // A new card it was paid with is the saved card now (a saved card's own charge changes nothing)
-        if (!appliedBefore && payment.AppliedAt != null && payment.MollieId == remote.Id)
+        if (!payment.SavedCard && !appliedBefore && payment.AppliedAt != null && payment.MollieId == remote.Id)
         {
             await savedCards.KeepNewestAsync(payment.Identity,
                 payment.Kind == PaymentKind.Purchase ? SavedCards.HowPurchase : SavedCards.HowInvoice);
