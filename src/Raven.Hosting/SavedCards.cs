@@ -23,14 +23,20 @@ public class SavedCards(
     TimeProvider time,
     ILogger<SavedCards> logger)
 {
-    /// <summary>The owner's newest saved card that can still be charged; null when none, or Mollie cannot say just now</summary>
+    /// <summary>How long a page waits for Mollie to say what card an owner has saved, before going on without it</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The owner's newest saved card that can still be charged; null when none, or Mollie cannot say within
+    /// <see cref="Patience"/>
+    /// </summary>
     public async Task<SavedCard?> OfAsync(string identity)
     {
         try
         {
-            return await FindAsync(identity);
+            return await FindAsync(identity).WaitAsync(Patience);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (e is TimeoutException or MollieException or HttpRequestException or TaskCanceledException)
         {
             logger.LogWarning("Could not ask Mollie for {identity}'s saved card: {error}", identity, e.Message);
             return null;
