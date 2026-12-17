@@ -104,6 +104,11 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
         return customer.Id;
     }
 
+    /// <summary>Where the customer is in Mollie's dashboard, as Mollie gives it; null when it gives none</summary>
+    public async Task<string?> CustomerDashboardAsync(string customerId) =>
+        (await SendAsync<CustomerResponse>(HttpMethod.Get, $"/customers/{Uri.EscapeDataString(customerId)}", null))
+        .Links?.Dashboard?.Href;
+
     /// <summary>Whether it looks like a token from the card fields</summary>
     public static bool IsCardToken(string? token) => token?.StartsWith("tkn_", StringComparison.Ordinal) == true;
 
@@ -277,6 +282,10 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
     private record Link(string Href);
 
     private record Links(Link? Checkout);
+
+    private record CustomerResponse([property: JsonPropertyName("_links")] CustomerLinks? Links);
+
+    private record CustomerLinks(Link? Dashboard);
 
     private record Money(string Currency, string Value);
 

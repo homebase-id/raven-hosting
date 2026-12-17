@@ -3,9 +3,10 @@ using Microsoft.Data.Sqlite;
 namespace Raven.Hosting;
 
 /// <summary>
-/// A card payment asked of Mollie: buying a plan (<see cref="PaymentKind.Purchase"/>), or an invoice charged to the
-/// card saved with the first one (<see cref="PaymentKind.Invoice"/>). Kept so a payment Mollie reports paid is applied
-/// once, whether the payer's return, the webhook or the worker hears of it first.
+/// A card payment asked of Mollie: buying a plan (<see cref="PaymentKind.Purchase"/>), an invoice charged to the saved
+/// card or paid with a new one (<see cref="PaymentKind.Invoice"/>), or a $0 one to save a card
+/// (<see cref="PaymentKind.Card"/>). Kept so a payment Mollie reports paid is applied once, whether the payer's return,
+/// the webhook or the worker hears of it first.
 /// </summary>
 /// <param name="MollieId">Mollie's <c>tr_</c> Id; null for the moment between asking Mollie and hearing back</param>
 /// <param name="Host">For a purchase: the host the buyer was on, a hint for setting the plan</param>
@@ -46,6 +47,32 @@ public static class PaymentKind
 {
     public const string Purchase = "purchase";
     public const string Invoice = "invoice";
+
+    /// <summary>A $0 payment on the owner's own customer, only to save a new card (Your plan, "Add a new card")</summary>
+    public const string Card = "card";
+}
+
+/// <summary>
+/// What is known here of an owner's saved card, written whenever Mollie is asked about it: for the admin lists and the
+/// renewals report, which do not ask Mollie for every row. Mollie's answer, when asked, is the truth
+/// </summary>
+/// <param name="How">How it was saved: verifying, purchase, invoice or account (Your plan); null when not known</param>
+/// <param name="RemovedAt">When it was taken off, or found gone; null while saved</param>
+public record SavedCardRecord(
+    string Identity,
+    string CustomerId,
+    string? MandateId,
+    string? Label,
+    string? LastDigits,
+    DateOnly? Expires,
+    string? How,
+    bool TestMode,
+    long UpdatedAt,
+    long? RemovedAt)
+{
+    public bool IsSaved => RemovedAt == null && MandateId != null;
+
+    public MollieCard? Card => IsSaved ? new MollieCard(MandateId!, Label, LastDigits, Expires) : null;
 }
 
 /// <summary>Card payments and the Mollie customer each identity pays as, in the same SQLite file as the rest</summary>
@@ -93,6 +120,67 @@ public class PaymentStore
         command.Parameters.AddWithValue("@customer", customerId);
         command.Parameters.AddWithValue("@now", now);
         await command.ExecuteNonQueryAsync();
+    }
+
+    //
+    // Saved cards, as last heard from Mollie
+    //
+
+    public async Task<SavedCardRecord?> SavedCardOfAsync(string identity) =>
+        (await SavedCardsAsync(" WHERE identity = @identity", ("@identity", identity))).FirstOrDefault();
+
+    /// <summary>Every identity's record, saved or not, made with the key in use (test or live)</summary>
+    public async Task<Dictionary<string, SavedCardRecord>> SavedCardsAsync(bool testMode) =>
+        (await SavedCardsAsync(" WHERE test_mode = @test", ("@test", testMode))).ToDictionary(r => r.Identity);
+
+    public async Task SetSavedCardAsync(SavedCardRecord record)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO saved_cards (identity, customer_id, mandate_id, label, last_digits, expires, how, test_mode,
+                                     updated_at, removed_at)
+            VALUES (@identity, @customer, @mandate, @label, @digits, @expires, @how, @test, @updated, @removed)
+            ON CONFLICT(identity) DO UPDATE SET customer_id = excluded.customer_id, mandate_id = excluded.mandate_id,
+                label = excluded.label, last_digits = excluded.last_digits, expires = excluded.expires,
+                how = excluded.how, test_mode = excluded.test_mode, updated_at = excluded.updated_at,
+                removed_at = excluded.removed_at;
+            """;
+        command.Parameters.AddWithValue("@identity", record.Identity);
+        command.Parameters.AddWithValue("@customer", record.CustomerId);
+        command.Parameters.AddWithValue("@mandate", (object?)record.MandateId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@label", (object?)record.Label ?? DBNull.Value);
+        command.Parameters.AddWithValue("@digits", (object?)record.LastDigits ?? DBNull.Value);
+        command.Parameters.AddWithValue("@expires", (object?)record.Expires?.ToString("yyyy-MM-dd") ?? DBNull.Value);
+        command.Parameters.AddWithValue("@how", (object?)record.How ?? DBNull.Value);
+        command.Parameters.AddWithValue("@test", record.TestMode);
+        command.Parameters.AddWithValue("@updated", record.UpdatedAt);
+        command.Parameters.AddWithValue("@removed", (object?)record.RemovedAt ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<List<SavedCardRecord>> SavedCardsAsync(string where, params (string Name, object Value)[] parameters)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT identity, customer_id, mandate_id, label, last_digits, expires, how, test_mode, updated_at, removed_at " +
+            $"FROM saved_cards{where};";
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+        await using var reader = await command.ExecuteReaderAsync();
+        var list = new List<SavedCardRecord>();
+        while (await reader.ReadAsync())
+        {
+            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
+            list.Add(new SavedCardRecord(reader.GetString(0), reader.GetString(1), Text(2), Text(3), Text(4),
+                DateOnly.TryParseExact(Text(5), "yyyy-MM-dd", out var expires) ? expires : null, Text(6),
+                reader.GetBoolean(7), reader.GetInt64(8), reader.IsDBNull(9) ? null : reader.GetInt64(9)));
+        }
+        return list;
     }
 
     //
@@ -158,14 +246,22 @@ public class PaymentStore
             ("@after", after)))
         .FirstOrDefault();
 
+    /// <summary>The owner's tries with a new card on Your plan (saving one, or paying an invoice) since the time given</summary>
+    public async Task<long> NewCardTriesSinceAsync(string identity, long since) =>
+        (await SelectAsync(" WHERE kind IN ('card', 'invoice') AND saved_card = 0 AND identity = @identity " +
+                           "AND created_at > @since", ("@identity", identity), ("@since", since))).Count;
+
     /// <summary>The payments made for an invoice, oldest first</summary>
     public Task<List<CardPayment>> ForInvoiceAsync(long invoiceId) =>
         SelectAsync(" WHERE invoice_id = @invoice ORDER BY id", ("@invoice", invoiceId));
 
-    /// <summary>Payments Mollie has not settled yet, made before the time given: the worker asks after them</summary>
+    /// <summary>
+    /// Payments Mollie has not settled yet, made before the time given: the worker asks after them. A card saved with a
+    /// $0 payment is done once authorized, which it may stay
+    /// </summary>
     public Task<List<CardPayment>> InFlightAsync(long before) =>
-        SelectAsync(" WHERE mollie_id IS NOT NULL AND session_id IS NULL AND status IN ('open', 'pending', 'authorized') AND created_at < @before " +
-                    "ORDER BY id", ("@before", before));
+        SelectAsync(" WHERE mollie_id IS NOT NULL AND session_id IS NULL AND status IN ('open', 'pending', 'authorized') " +
+                    "AND applied_at IS NULL AND created_at < @before ORDER BY id", ("@before", before));
 
     /// <summary>Payments that were paid but could not be applied: someone must refund or apply them by hand</summary>
     public Task<List<CardPayment>> UnappliedPaidAsync() =>
@@ -277,6 +373,18 @@ public class PaymentStore
                         );
                         CREATE INDEX IF NOT EXISTS ix_card_payments_invoice ON card_payments(invoice_id);
                         CREATE INDEX IF NOT EXISTS ix_card_payments_status ON card_payments(status);
+                        CREATE TABLE IF NOT EXISTS saved_cards (
+                            identity TEXT PRIMARY KEY,
+                            customer_id TEXT NOT NULL,
+                            mandate_id TEXT NULL,
+                            label TEXT NULL,
+                            last_digits TEXT NULL,
+                            expires TEXT NULL,
+                            how TEXT NULL,
+                            test_mode INTEGER NOT NULL,
+                            updated_at INTEGER NOT NULL,
+                            removed_at INTEGER NULL
+                        );
                         """;
                     await command.ExecuteNonQueryAsync();
 

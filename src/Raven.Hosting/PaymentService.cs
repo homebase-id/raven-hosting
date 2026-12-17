@@ -26,6 +26,7 @@ public class PaymentService(
     SubscriptionService subscriptions,
     PlanStore planStore,
     VerificationService verifications,
+    SavedCards savedCards,
     UpgradeOptions site,
     TimeProvider time,
     ILogger<PaymentService> logger)
@@ -35,6 +36,16 @@ public class PaymentService(
 
     /// <summary>How many times a due invoice is charged to the saved card before it is left to run out</summary>
     public const int MostTries = 3;
+
+    /// <summary>
+    /// Tries with a new card an owner may make on Your plan in a day, as many as verifying allows: more would make it a
+    /// way to test stolen cards
+    /// </summary>
+    public const int NewCardsPerDay = 10;
+
+    /// <summary>Whether the owner has used up their tries with a new card for today</summary>
+    public async Task<bool> TooManyNewCardsAsync(string identity) =>
+        await store.NewCardTriesSinceAsync(identity, Now - (long)TimeSpan.FromDays(1).TotalMilliseconds) >= NewCardsPerDay;
 
     private static readonly TimeSpan BetweenTries = TimeSpan.FromDays(1);
 
@@ -159,6 +170,48 @@ public class PaymentService(
     }
 
     /// <summary>
+    /// Saves a new card for the owner (Your plan, "Add a new card"): a $0 first payment on their own customer, with the
+    /// token from the card fields. Once it works the card is their saved card, and the one before it is taken off.
+    /// Returns the payment and where they confirm it with their bank, if anywhere.
+    /// </summary>
+    /// <param name="returnUrl">Where they come back to, given the payment's Id here</param>
+    public Task<(CardPayment Payment, string? CheckoutUrl)> StartSavingCardAsync(string identity, string cardToken,
+        Func<long, string> returnUrl) =>
+        StartFirstPaymentAsync(PaymentKind.Card, identity, "", new PlanPrice(0, 0), null,
+            "Raven Hosting card check, nothing is charged", cardToken, returnUrl);
+
+    /// <summary>
+    /// Pays an open invoice with a new card, with the token from the card fields: a first payment, so the card is saved
+    /// for the renewals after it. Null when the invoice is not the owner's to pay, or a payment for it is under way.
+    /// </summary>
+    /// <param name="returnUrl">Where they come back to, given the payment's Id here</param>
+    public async Task<(CardPayment Payment, string? CheckoutUrl)?> StartPayingInvoiceAsync(string identity, long invoiceId,
+        string cardToken, Func<long, string> returnUrl)
+    {
+        var invoice = await subscriptionStore.GetInvoiceAsync(invoiceId);
+        var subscription = invoice == null ? null : await subscriptionStore.GetAsync(invoice.SubscriptionId);
+        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
+            subscription.Owner != identity ||
+            (await store.ForInvoiceAsync(invoice.Id)).Any(p => p.IsInFlight || p.Status == "paid"))
+        {
+            return null;
+        }
+        var planName = (await planStore.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
+        return await StartFirstPaymentAsync(PaymentKind.Invoice, identity, invoice.PlanId, invoice.Price, invoice.Id,
+            $"Raven Hosting {planName}, {invoice.Price.Text}, invoice {invoice.Id}", cardToken, returnUrl);
+    }
+
+    /// <summary>
+    /// Whether the renewal charge to the saved card for an open invoice was declined, for Your plan: what to say, or
+    /// null when the latest charge was not declined, none was made yet, or Mollie could not be asked (that is tried
+    /// again, and is not theirs to fix). The owner's own tries with a new card are not renewal charges.
+    /// </summary>
+    public async Task<string?> DeclinedForAsync(long invoiceId) =>
+        (await store.ForInvoiceAsync(invoiceId)).LastOrDefault(p => p.SavedCard) is { Status: "failed" }
+            ? "the card was declined"
+            : null;
+
+    /// <summary>
     /// Charges an open invoice to the card saved with the owner's first payment. Null when they have no saved card,
     /// or a charge for it is already under way or paid.
     /// </summary>
@@ -277,7 +330,8 @@ public class PaymentService(
             {
                 continue;
             }
-            var tries = await store.ForInvoiceAsync(invoice.Id);
+            // The worker's own charges to the saved card; the owner's tries with a new card are not counted
+            var tries = (await store.ForInvoiceAsync(invoice.Id)).Where(p => p.SavedCard).ToList();
             if (tries.Count >= MostTries ||
                 tries.Count > 0 && tries[^1].CreatedAt > Now - (long)BetweenTries.TotalMilliseconds)
             {
@@ -337,11 +391,22 @@ public class PaymentService(
 
     private async Task<CardPayment> SettleAsync(MolliePayment remote, CardPayment payment)
     {
+        if (payment.Kind == PaymentKind.Card)
+        {
+            return await SettleCardAsync(remote, payment);
+        }
+        var appliedBefore = payment.AppliedAt != null;
         payment = await ApplyAsync(remote, payment);
         // Outside the lock: it waits on Mollie and the buyer's host
         if (payment is { Kind: PaymentKind.Purchase, AppliedAt: not null } && payment.MollieId == remote.Id)
         {
             await verifications.BoughtAsync(payment.Identity, remote);
+        }
+        // A new card it was paid with is the saved card now (a saved card's own charge changes nothing)
+        if (!payment.SavedCard && !appliedBefore && payment.AppliedAt != null && payment.MollieId == remote.Id)
+        {
+            await savedCards.KeepNewestAsync(payment.Identity,
+                payment.Kind == PaymentKind.Purchase ? SavedCards.HowPurchase : SavedCards.HowInvoice);
         }
         return payment;
     }
@@ -409,6 +474,45 @@ public class PaymentService(
         {
             _lock.Release();
         }
+    }
+
+    // A first payment by card on the owner's customer, which saves the card: an invoice, or only the card ($0)
+    private async Task<(CardPayment Payment, string? CheckoutUrl)> StartFirstPaymentAsync(string kind, string identity,
+        string planId, PlanPrice price, long? invoiceId, string description, string cardToken, Func<long, string> returnUrl)
+    {
+        var customerId = await CustomerAsync(identity);
+        var payment = await store.AddAsync(kind, identity, planId, price, invoiceId, null, Now);
+        try
+        {
+            var made = await mollie.CreateFirstPaymentAsync(customerId, price.AmountCents, description, cardToken,
+                returnUrl(payment.Id), WebhookUrl, new { payment = payment.Id, invoice = invoiceId, identity });
+            await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
+            logger.LogInformation("Payment {id} ({mollieId}) started: {identity}, {kind} with a new card", payment.Id,
+                made.Id, identity, kind);
+            return ((await store.GetAsync(payment.Id))!, made.CheckoutUrl);
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            await store.SetStatusAsync(payment.Id, "error", e.Message);
+            throw;
+        }
+    }
+
+    // Saving a card: nothing to apply. Done once the card works (a $0 payment may only be authorized)
+    private async Task<CardPayment> SettleCardAsync(MolliePayment remote, CardPayment payment)
+    {
+        if (remote.Status != payment.Status)
+        {
+            await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);
+        }
+        if (payment.AppliedAt == null && remote.Status is "paid" or "authorized")
+        {
+            await store.MarkAppliedAsync(payment.Id, null, Now);
+            await savedCards.KeepNewestAsync(payment.Identity, SavedCards.HowAccount);
+            logger.LogInformation("Payment {id} ({mollieId}): {identity} saved a new card", payment.Id, remote.Id,
+                payment.Identity);
+        }
+        return (await store.GetAsync(payment.Id))!;
     }
 
     // The identity's Mollie customer, made the first time they pay

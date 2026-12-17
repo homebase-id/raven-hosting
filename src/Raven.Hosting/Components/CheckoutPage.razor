@@ -73,6 +73,8 @@
                   MollieProfileId="@MollieProfileId" MollieTestMode="MollieTestMode" Antiforgery="Antiforgery">
             <input type="hidden" name="planId" value="@Plan.Id">
             <input type="hidden" name="months" value="@Price.Months">
+            @* A first payment saves the card on their customer, for the renewals: said, as when verifying *@
+            <p class="hint kept-note">@SavedCards.Kept</p>
         </CardForm>
     }
 </SitePage>

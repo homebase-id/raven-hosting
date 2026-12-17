@@ -146,6 +146,22 @@
         @* Kept by Mollie, asked of it with the page: only what tells which card it is *@
         <section class="panel mt-6">
             <h2 class="panel-title">Saved card</h2>
+            @if (SavedCard?.CustomerId is { } customer)
+            {
+                @* Their customer in Mollie's dashboard (payments, refunds, disputes), linked as Mollie gives it *@
+                <p class="mb-2 flex flex-wrap items-center gap-2 text-sm">
+                    <span class="text-muted">Mollie customer</span>
+                    @if (SavedCard.DashboardUrl is { } dashboard)
+                    {
+                        <a class="link font-mono text-xs" href="@dashboard" target="_blank" rel="noopener">@customer</a>
+                    }
+                    else
+                    {
+                        <span class="font-mono text-xs">@customer</span>
+                    }
+                    <CopyButton Text="@customer" Label="Mollie customer" />
+                </p>
+            }
             @if (SavedCard is not { Answered: true } lookup)
             {
                 <p class="text-sm text-muted">Mollie didn't answer just now. Load the page again to see it.</p>
@@ -158,7 +174,11 @@
             {
                 <p class="mb-4 flex flex-wrap items-center gap-2 text-sm">
                     @card.Name@(card.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")
-                    <span class="text-muted">· saved @(lookup.WhenVerifying ? "when verifying" : "with a purchase")@(Owned?.Subscription is { IsActive: true, AutoRenew: true } ? "; its plan renews with it" : "")</span>
+                    <span class="text-muted">· @(string.Join("; ", new[]
+                    {
+                        SavedCards.HowText(lookup.How) is { Length: > 0 } how ? $"saved {how}" : "",
+                        Owned?.Subscription is { IsActive: true, AutoRenew: true } ? "its plan renews with it" : "",
+                    }.Where(part => part != "")))</span>
                 </p>
                 <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/card/remove")"
                       onsubmit="return confirm('Remove their saved card at Mollie? It can never be charged again, renewals included.')">
