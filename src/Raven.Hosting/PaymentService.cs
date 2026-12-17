@@ -41,6 +41,9 @@ public class PaymentService(
     // One payment applied at a time, so a return and a webhook at once cannot both buy the plan
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    // One charge on a saved card started at a time, so two clicks at once cannot both charge it
+    private readonly SemaphoreSlim _savedCardLock = new(1, 1);
+
     private long Now => time.GetUtcNow().ToUnixTimeMilliseconds();
 
     public bool Enabled => options.Enabled;
@@ -67,6 +70,47 @@ public class PaymentService(
             logger.LogInformation("Payment {id} ({mollieId}) started: {identity} buying {planId} for {price}", payment.Id,
                 made.Id, identity, plan.Id, price.Text);
             return ((await store.GetAsync(payment.Id))!, made.CheckoutUrl);
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            await store.SetStatusAsync(payment.Id, "error", e.Message);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Pays for a plan with the owner's saved card: no card form, and no bank page (should their bank want one, the
+    /// charge is declined, and they pay with the card form instead). Returns the payment as it is now, usually settled;
+    /// a second click within a few minutes returns the first one's payment rather than charging again.
+    /// </summary>
+    public async Task<CardPayment> PayWithSavedCardAsync(string identity, Plan plan, PlanPrice price, string? host,
+        SavedCard card)
+    {
+        await _savedCardLock.WaitAsync();
+        CardPayment payment;
+        try
+        {
+            if (await store.RecentCardPurchaseAsync(identity, plan.Id, price, Now - (long)TimeSpan.FromMinutes(5).TotalMilliseconds)
+                is { } recent)
+            {
+                return recent;
+            }
+            payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now);
+        }
+        finally
+        {
+            _savedCardLock.Release();
+        }
+
+        try
+        {
+            var made = await mollie.CreateRecurringPaymentAsync(card.CustomerId, price.AmountCents,
+                $"Raven Hosting {plan.Name}, {price.Text}", WebhookUrl, new { payment = payment.Id, identity },
+                card.Card.MandateId);
+            await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
+            logger.LogInformation("Payment {id} ({mollieId}) started: {identity} buying {planId} for {price} with their saved card",
+                payment.Id, made.Id, identity, plan.Id, price.Text);
+            return await SettleAsync(made, (await store.GetAsync(payment.Id))!);
         }
         catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
         {

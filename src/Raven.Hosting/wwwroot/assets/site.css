@@ -1874,3 +1874,50 @@ td .link-button {
 .out-link {
   font-weight: 600;
 }
+
+/* "Save this card for later", on the card form for verifying: a box, then what saving means, in small type */
+.checkout .keep-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--page);
+  color: var(--night);
+  font-size: 1rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.checkout .keep-card input {
+  display: inline-block;
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0.15rem 0 0;
+  padding: 0;
+  accent-color: var(--ember-deep);
+}
+
+.keep-card > span {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.keep-card > span > span {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+/* The saved card, on the checkout and Your plan */
+.saved-card-name {
+  font-size: 1.0625rem;
+}
+
+.other-card {
+  margin: 2rem 0 1rem;
+  font-size: 1.125rem;
+}

@@ -264,6 +264,22 @@
             </div>
         </div>
     }
+
+    @if (SavedCard != null)
+    {
+        @* Kept by Mollie; here only what tells the owner which card it is *@
+        var renews = Owned?.Subscription is { IsActive: true, AutoRenew: true };
+        <section class="card saved-card" aria-labelledby="card-heading">
+            <h2 id="card-heading">Saved card</h2>
+            <p class="saved-card-name"><strong>@SavedCard.Name</strong>@(SavedCard.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</p>
+            <p class="muted">Kept safely by Mollie, our payment provider; we never see the card number. It is offered when you choose a plan@(renews ? ", and your plan renews with it" : "").</p>
+            <form method="post" action="@($"{AccountPages.Root}/card/remove")" class="actions"
+                  onsubmit="return confirm('@(renews ? "Remove your saved card? Your plan can no longer renew by itself." : "Remove your saved card?")')">
+                <AntiforgeryField Token="Antiforgery" />
+                <button type="submit" class="button secondary-outline">Remove</button>
+            </form>
+        </section>
+    }
 </SitePage>
 
 @code {
@@ -293,6 +309,9 @@
 
     /// <summary>Whether they may pay an invoice here: the test checkout, for those who may buy</summary>
     [Parameter] public bool CanPay { get; set; }
+
+    /// <summary>The card they keep on file; null when none, or Mollie could not say</summary>
+    [Parameter] public MollieCard? SavedCard { get; set; }
 
     [Parameter] public UpgradeOptions Options { get; set; } = null!;
     [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;

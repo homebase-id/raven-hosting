@@ -50,6 +50,23 @@
     }
     else
     {
+        @if (SavedCard != null)
+        {
+            @* The saved card: charged at once, with no card form. A second click goes on with the first charge *@
+            <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card saved-card">
+                <AntiforgeryField Token="Antiforgery" />
+                <input type="hidden" name="planId" value="@Plan.Id">
+                <input type="hidden" name="months" value="@Price.Months">
+                <input type="hidden" name="useSaved" value="true">
+                <h2>Your saved card</h2>
+                <p class="saved-card-name"><strong>@SavedCard.Name</strong>@(SavedCard.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</p>
+                <p class="muted">Kept safely by Mollie, our payment provider. If your bank wants to confirm the payment, use a card below instead.</p>
+                <div class="actions">
+                    <button type="submit">Pay @Price.Amount with @SavedCard.Name</button>
+                </div>
+            </form>
+            <h2 class="other-card">Or use a different card</h2>
+        }
         <CardForm Action="@($"{UpgradePage.Root}/checkout")" SessionUrl="@($"{UpgradePage.Root}/checkout/session")"
                   FieldsUrl="@UpgradePage.FieldsUrl(Plan.Id, Price.Months)"
                   BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)" Submit="@($"Pay {Price.Amount}")" Embedded="Embedded"
@@ -82,6 +99,9 @@
 
     /// <summary>Whether buying also verifies them: they are not yet</summary>
     [Parameter] public bool AlsoVerifies { get; set; }
+
+    /// <summary>The owner's saved card, offered first; null when they have none, or it is the test checkout</summary>
+    [Parameter] public MollieCard? SavedCard { get; set; }
 
     /// <summary>Why the last try did not go through: declined, not confirmed with the bank</summary>
     [Parameter] public string? Problem { get; set; }

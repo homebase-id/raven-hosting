@@ -140,6 +140,18 @@ public class PaymentStore
         SelectAsync(" WHERE session_id IS NOT NULL AND applied_at IS NULL AND status NOT IN ('paid', 'expired', 'error') " +
                     "AND created_at > @after AND created_at < @before ORDER BY id", ("@after", after), ("@before", before));
 
+    /// <summary>
+    /// The identity's latest purchase of this at this price on a card (not a checkout session), made after the time
+    /// given and not failed: a second click on "Pay" with the saved card goes on with it rather than charging again
+    /// </summary>
+    public async Task<CardPayment?> RecentCardPurchaseAsync(string identity, string planId, PlanPrice price, long after) =>
+        (await SelectAsync(" WHERE kind = 'purchase' AND session_id IS NULL AND identity = @identity AND plan_id = @planId " +
+                           "AND term_months = @months AND amount_cents = @cents AND created_at > @after " +
+                           "AND status IN ('new', 'open', 'pending', 'authorized', 'paid') ORDER BY id DESC LIMIT 1",
+            ("@identity", identity), ("@planId", planId), ("@months", price.Months), ("@cents", price.AmountCents),
+            ("@after", after)))
+        .FirstOrDefault();
+
     /// <summary>The payments made for an invoice, oldest first</summary>
     public Task<List<CardPayment>> ForInvoiceAsync(long invoiceId) =>
         SelectAsync(" WHERE invoice_id = @invoice ORDER BY id", ("@invoice", invoiceId));

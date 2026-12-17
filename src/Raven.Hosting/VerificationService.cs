@@ -50,6 +50,7 @@ public class VerificationService(
     PlanService plans,
     PlanGrantStore grants,
     PurchaseAccessStore access,
+    SavedCards savedCards,
     UpgradeOptions site,
     TimeProvider time,
     ILogger<VerificationService> logger)
@@ -182,21 +183,25 @@ public class VerificationService(
     //
 
     /// <summary>Starts a check with the token from the card fields; where they go to confirm it with their bank, if anywhere</summary>
+    /// <param name="keepCard">Whether to keep the card as their saved card, once it verifies them</param>
     /// <param name="returnUrl">Where they come back to, given the check's Id</param>
-    public async Task<(CardCheck Check, string? ConfirmUrl)> StartAsync(string identity, string cardToken,
+    public async Task<(CardCheck Check, string? ConfirmUrl)> StartAsync(string identity, string cardToken, bool keepCard,
         Func<long, string> returnUrl)
     {
         // Counted first: one Mollie refuses is a try too
         var check = await CheckAsync(identity, countTry: true);
+        await store.SetKeepCardAsync(check.Id, keepCard);
         var payment = await mollie.CreateFirstPaymentAsync(check.CustomerId, 0, Description, cardToken,
             returnUrl(check.Id), WebhookUrl(check), Metadata(check));
         return (check, payment.CheckoutUrl);
     }
 
     /// <summary>Starts a check with Mollie's new card form, or goes on with the one under way: what opens the form</summary>
-    public async Task<string> StartSessionAsync(string identity, Func<long, string> returnUrl)
+    /// <param name="keepCard">Whether to keep the card as their saved card, once it verifies them</param>
+    public async Task<string> StartSessionAsync(string identity, bool keepCard, Func<long, string> returnUrl)
     {
         var check = await CheckAsync(identity, countTry: false);
+        await store.SetKeepCardAsync(check.Id, keepCard);
         if (check.SessionId != null && await mollie.GetSessionAsync(check.SessionId) is { Status: "open" } existing)
         {
             return existing.ClientAccessToken;
@@ -208,6 +213,20 @@ public class VerificationService(
         await store.AddTryAsync(check.Id);
         await store.SetSessionAsync(check.Id, session.Id);
         return session.ClientAccessToken;
+    }
+
+    /// <summary>
+    /// "Save this card for later", ticked or not on Mollie's new card form, which takes the card in frames of its own:
+    /// told to the check under way. False when there is none
+    /// </summary>
+    public async Task<bool> SetKeepCardAsync(string identity, bool keepCard)
+    {
+        if (await store.OpenCheckAsync(identity, options.TestMode, Ago(CheckReusedFor)) is not { } check)
+        {
+            return false;
+        }
+        await store.SetKeepCardAsync(check.Id, keepCard);
+        return true;
     }
 
     /// <summary>The owner's own check; null when there is no such one</summary>
@@ -278,7 +297,14 @@ public class VerificationService(
             _lock.Release();
         }
 
-        await ForgetCardAsync(check);
+        if (outcome == CardCheckOutcome.Verified && check.KeepCard)
+        {
+            await KeepCardAsync(check);
+        }
+        else
+        {
+            await ForgetCardAsync(check);
+        }
         if (outcome == CardCheckOutcome.Verified)
         {
             await SetOnHostAsync(check.Identity);
@@ -512,6 +538,22 @@ public class VerificationService(
         CardCheckStatus.Open when check.TestMode == options.TestMode => null,
         _ => CardCheckOutcome.Declined,
     };
+
+    // They asked to keep the card: the check's customer becomes theirs, for buying and renewals, and is never deleted
+    private async Task KeepCardAsync(CardCheck check)
+    {
+        try
+        {
+            await savedCards.AdoptAsync(check.Identity, check.CustomerId);
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning("Card check {id}: kept, but could not take off the cards {identity} saved before: {error}",
+                check.Id, check.Identity, e.Message);
+        }
+        await store.SetKeptAsync(check.Id, Now);
+        logger.LogInformation("Card check {id}: {identity} kept the card", check.Id, check.Identity);
+    }
 
     // Deletes the check's customer at Mollie, and with it the card saved on it, so it can never be charged
     private async Task ForgetCardAsync(CardCheck check)

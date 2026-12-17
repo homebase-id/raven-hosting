@@ -17,6 +17,9 @@ public static class VerifyPages
     public const string Later = Root + "/later";
     public const string On = Root + "/on";
 
+    /// <summary>Where Mollie's new card form tells whether "Save this card for later" is ticked</summary>
+    public const string Keep = Root + "/keep";
+
     private const string ProblemDeclined = "declined";
     private const string ProblemUnreachable = "unreachable";
     private const string ProblemTries = "tries";
@@ -100,7 +103,8 @@ public static class VerifyPages
         });
 
         // The card fields' token. There is no amount to choose: the check is always for $0
-        app.MapPost(Card, async (HttpContext context, [FromForm] string? cardToken, VerificationService verifications) =>
+        app.MapPost(Card, async (HttpContext context, [FromForm] string? cardToken, [FromForm] bool? keepCard,
+            VerificationService verifications) =>
         {
             var (who, refusal) = await GateAsync(context);
             if (who is not { } signedIn)
@@ -114,7 +118,7 @@ public static class VerifyPages
             }
             try
             {
-                var (check, confirmUrl) = await verifications.StartAsync(signedIn.Identity, cardToken!,
+                var (check, confirmUrl) = await verifications.StartAsync(signedIn.Identity, cardToken!, keepCard == true,
                     id => DoneUrl(context, id));
                 return Results.Redirect(confirmUrl ?? $"{Root}/done?check={check.Id}");
             }
@@ -141,7 +145,8 @@ public static class VerifyPages
 
             try
             {
-                var token = await verifications.StartSessionAsync(signedIn.Identity, id => DoneUrl(context, id));
+                var token = await verifications.StartSessionAsync(signedIn.Identity, form["keepCard"] == "true",
+                    id => DoneUrl(context, id));
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.Json(new { clientAccessToken = token });
             }
@@ -155,6 +160,19 @@ public static class VerifyPages
                     e.Message);
                 return UpgradePage.Refused(StatusCodes.Status503ServiceUnavailable, "We could not reach our payment provider just now.");
             }
+        });
+
+        // "Save this card for later" ticked or not, while Mollie's new card form is open (checkout-embedded.js)
+        app.MapPost(Keep, async (HttpContext context, IFormCollection form, VerificationService verifications) =>
+        {
+            var (who, _) = await GateAsync(context);
+            if (who is not { } signedIn)
+            {
+                return UpgradePage.Refused(StatusCodes.Status403Forbidden, "Load this page again to see where you stand.");
+            }
+            return await verifications.SetKeepCardAsync(signedIn.Identity, form["keepCard"] == "true")
+                ? Results.NoContent()
+                : UpgradePage.Refused(StatusCodes.Status409Conflict, "Load this page again to save the card.");
         });
 
         // Back from the card form, or from confirming with the bank

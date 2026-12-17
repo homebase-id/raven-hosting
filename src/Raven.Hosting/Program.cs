@@ -76,6 +76,7 @@ builder.Services.AddHttpClient(ReportMailer.HttpClientName, client => client.Tim
 var mollieOptions = MollieOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(mollieOptions);
 builder.Services.AddSingleton<MollieClient>();
+builder.Services.AddSingleton<SavedCards>();
 builder.Services.AddSingleton<PaymentService>();
 builder.Services.AddSingleton<VerificationService>();
 builder.Services.AddHttpClient(MollieClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(30));

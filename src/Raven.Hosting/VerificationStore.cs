@@ -28,9 +28,10 @@ public static class VerificationMethod
 
 /// <summary>
 /// An owner's try at verifying with a card: $0 payments on a Mollie customer of its own, deleted afterwards so the
-/// card is not kept
+/// card is not kept, unless they asked to keep it and it verified them: then it is their saved card (SavedCards)
 /// </summary>
 /// <param name="SessionId">The checkout session of Mollie's new card form, if it was opened</param>
+/// <param name="KeepCard">They ticked "Save this card for later"</param>
 public record CardCheck(
     long Id,
     string Identity,
@@ -38,7 +39,8 @@ public record CardCheck(
     string? SessionId,
     string Status,
     bool TestMode,
-    long CreatedAt);
+    long CreatedAt,
+    bool KeepCard);
 
 public static class CardCheckStatus
 {
@@ -143,9 +145,13 @@ public class VerificationStore
         ChecksAsync("status = 'open' AND test_mode = @test AND created_at < @before ORDER BY id",
             ("@test", testMode), ("@before", before));
 
-    /// <summary>Checks that are over, whose customer at Mollie is yet to be deleted</summary>
+    /// <summary>
+    /// Checks that are over, whose customer at Mollie is yet to be deleted; not one that verified with the card kept,
+    /// even before it is marked kept
+    /// </summary>
     public Task<List<CardCheck>> UncleanedChecksAsync(bool testMode) =>
-        ChecksAsync("status <> 'open' AND test_mode = @test AND customer_deleted_at IS NULL ORDER BY id", ("@test", testMode));
+        ChecksAsync("status <> 'open' AND test_mode = @test AND customer_deleted_at IS NULL AND kept_at IS NULL " +
+                    "AND NOT (keep_card = 1 AND status = 'verified') ORDER BY id", ("@test", testMode));
 
     /// <summary>How often the identity has tried since the time given</summary>
     public async Task<long> TriesSinceAsync(string identity, long since) =>
@@ -167,6 +173,13 @@ public class VerificationStore
 
     public Task SetCustomerDeletedAsync(long id, long now) =>
         ScalarAsync("UPDATE card_checks SET customer_deleted_at = @now WHERE id = @id;", ("@id", id), ("@now", now));
+
+    public Task SetKeepCardAsync(long id, bool keep) =>
+        ScalarAsync("UPDATE card_checks SET keep_card = @keep WHERE id = @id;", ("@id", id), ("@keep", keep));
+
+    /// <summary>Its customer, and the card on it, became the owner's saved card: never to be deleted as a check's</summary>
+    public Task SetKeptAsync(long id, long now) =>
+        ScalarAsync("UPDATE card_checks SET kept_at = @now WHERE id = @id;", ("@id", id), ("@now", now));
 
     //
     // Not now
@@ -197,10 +210,10 @@ public class VerificationStore
 
     private Task<List<CardCheck>> ChecksAsync(string where, params (string Name, object? Value)[] parameters) =>
         ReadAsync(
-            "SELECT id, identity, customer_id, session_id, status, test_mode, created_at " +
+            "SELECT id, identity, customer_id, session_id, status, test_mode, created_at, keep_card " +
             $"FROM card_checks WHERE {where};",
             reader => new CardCheck(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), Text(reader, 3),
-                reader.GetString(4), reader.GetBoolean(5), reader.GetInt64(6)),
+                reader.GetString(4), reader.GetBoolean(5), reader.GetInt64(6), reader.GetBoolean(7)),
             parameters);
 
     private static string? Text(SqliteDataReader reader, int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
@@ -284,7 +297,9 @@ public class VerificationStore
                             tries INTEGER NOT NULL,
                             test_mode INTEGER NOT NULL,
                             created_at INTEGER NOT NULL,
-                            customer_deleted_at INTEGER NULL
+                            customer_deleted_at INTEGER NULL,
+                            keep_card INTEGER NOT NULL DEFAULT 0,
+                            kept_at INTEGER NULL
                         );
                         CREATE INDEX IF NOT EXISTS ix_card_checks_identity ON card_checks(identity);
                         CREATE TABLE IF NOT EXISTS verification_dismissals (
@@ -293,6 +308,18 @@ public class VerificationStore
                         );
                         """;
                     await command.ExecuteNonQueryAsync();
+
+                    // Databases from before saved cards
+                    command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('card_checks') WHERE name = 'keep_card';";
+                    if ((long)(await command.ExecuteScalarAsync())! == 0)
+                    {
+                        command.CommandText =
+                            """
+                            ALTER TABLE card_checks ADD COLUMN keep_card INTEGER NOT NULL DEFAULT 0;
+                            ALTER TABLE card_checks ADD COLUMN kept_at INTEGER NULL;
+                            """;
+                        await command.ExecuteNonQueryAsync();
+                    }
                     _initialized = true;
                 }
             }

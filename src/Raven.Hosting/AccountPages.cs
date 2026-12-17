@@ -23,7 +23,8 @@ public static class AccountPages
     {
         app.MapGet(Root, async (HttpContext context, string? done, string? error, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, SubscriptionService subscriptions,
-            PurchaseAccessStore purchaseAccess, VerificationService verifications, IAntiforgery antiforgery) =>
+            PurchaseAccessStore purchaseAccess, VerificationService verifications, SavedCards savedCards,
+            IAntiforgery antiforgery) =>
         {
             if (!options.Enabled)
             {
@@ -56,6 +57,8 @@ public static class AccountPages
                 ["Verified"] = located == null
                     ? null
                     : await verifications.VerifiedAsync(signedIn.Identity, located.Now),
+                // Asked of Mollie once, with the page; the host's answer after it swaps only the plan parts
+                ["SavedCard"] = pending ? (await savedCards.OfAsync(signedIn.Identity))?.Card : null,
                 ["Options"] = options,
                 ["Antiforgery"] = antiforgery.GetAndStoreTokens(context),
                 ["Done"] = Text(done),
@@ -154,6 +157,31 @@ public static class AccountPages
                 var left = await subscriptions.LeaveAsync(identity);
                 return $"You left the plan. You keep it until {Day(left.KeepsUntil!.Value)}, then go to the free plan.";
             }));
+
+        // The owner takes their saved card off, at Mollie: it can never be charged again, renewals included
+        app.MapPost($"{Root}/card/remove", async (HttpContext context, IFormCollection form, UpgradeOptions options,
+            SavedCards savedCards, ILogger<SavedCards> logger) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+            if (Session(context) is not { } signedIn)
+            {
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+            }
+            try
+            {
+                return await savedCards.RemoveAsync(signedIn.Identity)
+                    ? Back(done: "Your saved card is removed. Mollie no longer keeps it for us, and it can't be charged.")
+                    : Back(error: "There is no saved card to remove.");
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                logger.LogWarning("{identity} could not remove their saved card: {error}", signedIn.Identity, e.Message);
+                return Back(error: "We could not reach our payment provider just now. Please try again.");
+            }
+        });
 
         //
         // Join links
