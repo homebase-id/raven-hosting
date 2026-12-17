@@ -387,8 +387,8 @@ An owner whose plan gives no public home page can have one by verifying with a c
 - **The offer** is a banner on `/`, `/pricing`, `/upgrade` and `/account`, and a page of its own after signing in, unless
   they came to buy, join or administer, or said **Not now** in the last 30 days.
 - **Coming to verify** (the banner's button, or the public page button in the Homebase app, which adds `&next=verify`
-  to its upgrade link) goes straight to the card form after signing in. That page says in short what they get, with
-  links out to homebase.id/blog and homebase.id/mail.
+  to its upgrade link) lands on that page after signing in, so they see why: a public profile, a blog and email, with
+  links out to homebase.id/blog and homebase.id/mail. Its button goes on to the card form.
 - **Someone verified** sees a "Verified" badge on their plan there instead, with a link to their page. If their host says
   the page is off when it should be on (changed by hand with `odin-admin`, say), a button sets it again
   (`/account/verify/on`), with no card; the reconcile does too. To keep a page off, revoke, or turn it off on the admin

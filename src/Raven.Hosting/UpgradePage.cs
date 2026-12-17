@@ -107,8 +107,8 @@ public static class UpgradePage
     /// <summary>The value of next that goes on to the owner's own page, /account</summary>
     public const string NextAccount = "account";
 
-    /// <summary>The value of next that goes on to verifying with a card: straight to the card form, as they
-    /// came to verify (from the offer, or the public page button on their Homebase: upgradeUrl + &amp;next=verify)</summary>
+    /// <summary>The value of next that goes on to verifying with a card: the offer page first, so
+    /// they see why (the public page button on their Homebase adds &amp;next=verify to its upgrade link)</summary>
     public const string NextVerify = "verify";
 
     /// <summary>The value of next that goes back to a join link: join/&lt;token&gt;</summary>
@@ -122,7 +122,7 @@ public static class UpgradePage
     {
         NextAdmin => AdminPages.Root,
         NextAccount => AccountPages.Root,
-        NextVerify => VerifyPages.Card,
+        NextVerify => VerifyPages.Root,
         _ when next != null && next.StartsWith("join/", StringComparison.Ordinal) &&
                System.Text.RegularExpressions.Regex.IsMatch(next[5..], "^[A-Za-z0-9_-]{20,64}$") => "/" + next,
         _ => null,

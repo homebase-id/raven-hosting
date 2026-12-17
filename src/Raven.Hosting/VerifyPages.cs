@@ -80,10 +80,9 @@ public static class VerifyPages
         app.MapGet(Card, async (HttpContext context, string? form, string? problem, MollieOptions mollie,
             IAntiforgery antiforgery) =>
         {
-            var (who, refusal) = await GateAsync(context);
+            var (_, refusal) = await GateAsync(context);
             return refusal ?? UpgradePage.Show<VerifyCardPage>(new
             {
-                who!.Identity,
                 Mollie = mollie,
                 Embedded = form != UpgradePage.FormFields,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
