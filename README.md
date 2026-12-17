@@ -348,6 +348,23 @@ Renewals: once an invoice is due, the worker charges it to the saved card (a **r
 a day apart; owners can also pay an open invoice on `/account`, which charges the saved card the same way. Never paid,
 the subscription runs out through its grace as before.
 
+### Saved cards
+
+An owner's saved card is the newest valid card mandate on their customer in `mollie_customers` (`SavedCards`). Mollie
+keeps the card; Mollie's mandate gives only the brand, last four digits and expiry, shown as "Visa ending 4242,
+expires 08/2028". One that has expired, or was made with the other key (test or live), is not offered.
+
+- **Saved** by buying a plan with a card (above), or by ticking **Save this card for later** when verifying: the
+  check's customer then becomes the owner's, and the cards on the one they had before are taken off.
+- **The checkout** offers it first: **Pay $5 with Visa ending 4242** makes a recurring payment on it, with no card form
+  and no bank page (`useSaved` on `POST /upgrade/checkout`). A bank that wants to confirm declines it, and the owner
+  pays with the card form below it instead. A second click within 5 minutes goes on with the first charge.
+- **Your plan** (`/account`) shows it, with **Remove** (`POST /account/card/remove`), which takes every card off their
+  customer at Mollie. Renewals then have no card to charge.
+- **Admins** see it on the identity's page (`/admin/subscriptions/<identity>`), asked of Mollie with the page (5 seconds at
+  most): the card, whether it was saved when verifying or with a purchase, and **Remove saved card**
+  (`POST /admin/subscriptions/<identity>/card/remove`), which does the same as the owner's.
+
 ### Embedded checkout (trial)
 
 The checkout shows Mollie's new card form (`card-component`, Mollie.js v2, **beta**:
@@ -391,7 +408,9 @@ An owner whose plan gives no public home page can have one by verifying with a c
 (`VerificationService`, `/account/verify`). Only with Mollie on, and only for those who may buy (`/api/v1/purchases`).
 
 - **The check** is a $0 first payment by card, in either of Mollie's card forms, on a Mollie customer of its own. Paid
-  (or authorized), the customer is deleted, and the saved card with it, so it can never be charged. A check is given up
+  (or authorized), the customer is deleted, and the saved card with it, so it can never be charged; unless they ticked
+  **Save this card for later**, when it becomes their [saved card](#saved-cards). With Mollie's new card form the box is
+  sent as it changes (`POST /account/verify/keep`), as Mollie's own button sends nothing of the page's. A check is given up
   on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
   card fingerprint.
 - **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an

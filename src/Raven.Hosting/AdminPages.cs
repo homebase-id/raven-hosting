@@ -326,7 +326,7 @@ public static class AdminPages
 
         admin.MapGet("/subscriptions/{identity}", async (HttpContext context, string identity, PlanGrantStore grants,
             AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, VerificationService verifications,
-            PlanHosts hosts, TimeProvider time, PlanService planService) =>
+            PlanHosts hosts, TimeProvider time, PlanService planService, SavedCards savedCards) =>
         {
             if (DomainNames.Normalize(identity) is not { } found)
             {
@@ -334,7 +334,27 @@ public static class AdminPages
             }
             return await Show<AdminSubscription>(context,
                 await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time,
-                    planService));
+                    planService, savedCards));
+        });
+
+        // Take the identity's saved card off at Mollie, as its owner can on Your plan
+        admin.MapPost("/subscriptions/{identity}/card/remove", async (HttpContext context, string identity,
+            IFormCollection form, SavedCards savedCards) =>
+        {
+            var found = DomainNames.Normalize(identity) ?? "";
+            try
+            {
+                if (!await savedCards.RemoveAsync(found))
+                {
+                    return Back(SubscriptionUrl(found), error: "It has no saved card.");
+                }
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                return Back(SubscriptionUrl(found), error: $"Mollie did not take it off: {e.Message}");
+            }
+            Log(context, "Removed {Identity}'s saved card", found);
+            return Back(SubscriptionUrl(found), done: "Saved card removed: Mollie no longer keeps it, and it can't be charged.");
         });
 
         // Add months to the paid subscription the identity owns, free of charge
@@ -830,8 +850,10 @@ public static class AdminPages
 
     private static async Task<object> SubscriptionPageAsync(string identity, PlanGrantStore grants, AddOnStore addOns,
         PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
-        TimeProvider time, PlanService planService)
+        TimeProvider time, PlanService planService, SavedCards savedCards)
     {
+        // Asked of Mollie while the rest is gathered
+        var savedCard = savedCards.LookUpAsync(identity, HostPatience);
         var history = await grants.ListAsync(identity, null);
         var all = await addOns.ListAsync(identity);
         var active = all.Where(a => a.IsActive).ToList();
@@ -866,6 +888,7 @@ public static class AdminPages
                     time.GetUtcNow().ToUnixTimeMilliseconds(), paid?.View.Subscription, paid?.Member),
             Owned = await subscriptions.OwnedByAsync(identity),
             Verification = await verifications.ForAsync(identity),
+            SavedCard = await savedCard,
             History = history,
             AddOns = all,
             Plans = planList,

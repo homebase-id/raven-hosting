@@ -324,7 +324,7 @@ public static class UpgradePage
         page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem, string? form,
             UpgradeOptions options, UpgradeSession session, PlanStore planStore, IAntiforgery antiforgery,
             PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions, MollieOptions mollie,
-            VerificationService verifications, TimeProvider time) =>
+            VerificationService verifications, SavedCards savedCards, TimeProvider time) =>
         {
             if (!options.Enabled)
             {
@@ -369,12 +369,15 @@ public static class UpgradePage
                 MollieTestMode = mollie.TestMode,
                 Embedded = form != FormFields,
                 AlsoVerifies = price.AmountCents > 0 && await verifications.BuyingVerifiesAsync(signedIn.Identity),
+                SavedCard = mollie.Enabled && price.AmountCents > 0 ? (await savedCards.OfAsync(signedIn.Identity))?.Card : null,
                 Problem = problem switch
                 {
                     ProblemDeclined => "Your card was not charged: the payment was declined, or not confirmed with your " +
                                        "bank. Try again, or use another card.",
                     ProblemUnreachable => "We could not reach our payment provider just now. Nothing was charged; " +
                                           "please try again.",
+                    ProblemNoSavedCard => "Your saved card can no longer be charged. Nothing was charged; use a card " +
+                                          "below.",
                     _ => null,
                 },
             });
@@ -383,11 +386,12 @@ public static class UpgradePage
         // Completing the checkout buys the plan for the term: a subscription the owner pays for and is on, its first
         // invoice paid, which sets the plan on their host. With Mollie on, the card token from its card fields starts a
         // payment, and the plan is bought once it is paid (/paid, the webhook); otherwise it is the test checkout, and
-        // bought at once. Only planId, months and cardToken are read; anything else in the form is ignored
+        // bought at once. Or, with useSaved, the owner's saved card is charged, with no card form. Only planId, months,
+        // cardToken and useSaved are read; anything else in the form is ignored
         page.MapPost("/checkout", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
-            [FromForm] string? cardToken, UpgradeOptions options, UpgradeSession session, PlanService plans,
-            PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions,
-            PaymentService payments, ILogger<PaymentService> logger) =>
+            [FromForm] string? cardToken, [FromForm] bool? useSaved, UpgradeOptions options, UpgradeSession session,
+            PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions,
+            PaymentService payments, SavedCards savedCards, ILogger<PaymentService> logger) =>
         {
             if (!options.Enabled)
             {
@@ -428,6 +432,24 @@ public static class UpgradePage
 
             if (payments.Enabled && price.AmountCents > 0)
             {
+                if (useSaved == true)
+                {
+                    if (await savedCards.OfAsync(signedIn.Identity) is not { } saved)
+                    {
+                        return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemNoSavedCard));
+                    }
+                    try
+                    {
+                        var paid = await payments.PayWithSavedCardAsync(signedIn.Identity, plan, price, signedIn.Host, saved);
+                        return Results.Redirect($"{Root}/paid?payment={paid.Id}");
+                    }
+                    catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+                    {
+                        logger.LogWarning("{identity} could not pay for {planId} with their saved card: {error}",
+                            signedIn.Identity, plan.Id, e.Message);
+                        return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemUnreachable));
+                    }
+                }
                 if (!MollieClient.IsCardToken(cardToken))
                 {
                     return Results.Redirect(FieldsUrl(plan.Id, price.Months, ProblemDeclined));
@@ -686,6 +708,7 @@ public static class UpgradePage
 
     private const string ProblemDeclined = "declined";
     private const string ProblemUnreachable = "unreachable";
+    private const string ProblemNoSavedCard = "no-saved-card";
 
     internal static string FieldsUrl(string planId, int months, string? problem = null) =>
         $"{CheckoutUrl(planId, months, problem)}&form={FormFields}";

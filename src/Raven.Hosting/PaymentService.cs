@@ -41,6 +41,9 @@ public class PaymentService(
     // One payment applied at a time, so a return and a webhook at once cannot both buy the plan
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    // One charge on a saved card started at a time, so two clicks at once cannot both charge it
+    private readonly SemaphoreSlim _savedCardLock = new(1, 1);
+
     private long Now => time.GetUtcNow().ToUnixTimeMilliseconds();
 
     public bool Enabled => options.Enabled;
@@ -57,7 +60,7 @@ public class PaymentService(
         PlanPrice price, string? host, string cardToken, Func<long, string> returnUrl)
     {
         var customerId = await CustomerAsync(identity);
-        var payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now);
+        var payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now, customerId);
         try
         {
             var made = await mollie.CreateFirstPaymentAsync(customerId, price.AmountCents,
@@ -76,6 +79,48 @@ public class PaymentService(
     }
 
     /// <summary>
+    /// Pays for a plan with the owner's saved card: no card form, and no bank page (should their bank want one, the
+    /// charge is declined, and they pay with the card form instead). Returns the payment as it is now, usually settled;
+    /// a second click within a few minutes returns the first one's payment rather than charging again.
+    /// </summary>
+    public async Task<CardPayment> PayWithSavedCardAsync(string identity, Plan plan, PlanPrice price, string? host,
+        SavedCard card)
+    {
+        await _savedCardLock.WaitAsync();
+        CardPayment payment;
+        try
+        {
+            if (await store.RecentCardPurchaseAsync(identity, plan.Id, price, Now - (long)TimeSpan.FromMinutes(5).TotalMilliseconds)
+                is { } recent)
+            {
+                return recent;
+            }
+            payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now, card.CustomerId,
+                savedCard: true);
+        }
+        finally
+        {
+            _savedCardLock.Release();
+        }
+
+        try
+        {
+            var made = await mollie.CreateRecurringPaymentAsync(card.CustomerId, price.AmountCents,
+                $"Raven Hosting {plan.Name}, {price.Text}", WebhookUrl, new { payment = payment.Id, identity },
+                card.Card.MandateId);
+            await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
+            logger.LogInformation("Payment {id} ({mollieId}) started: {identity} buying {planId} for {price} with their saved card",
+                payment.Id, made.Id, identity, plan.Id, price.Text);
+            return await SettleAsync(made, (await store.GetAsync(payment.Id))!);
+        }
+        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        {
+            await store.SetStatusAsync(payment.Id, "error", e.Message);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Starts paying for a plan with Mollie's new card form: a checkout session, whose token opens the form in the
     /// buyer's browser. Loading the checkout again goes on with the session there is, so two tabs do not pay twice.
     /// </summary>
@@ -83,7 +128,10 @@ public class PaymentService(
     public async Task<string> StartSessionAsync(string identity, Plan plan, PlanPrice price, string? host,
         Func<long, string> returnUrl)
     {
-        if (await store.UnusedSessionAsync(identity, plan.Id, price) is { } unused)
+        // Not one made on a customer they no longer pay as: the card it saves would not be the one renewals charge
+        var customerId = await CustomerAsync(identity);
+        if (await store.UnusedSessionAsync(identity, plan.Id, price) is { } unused &&
+            (unused.CustomerId == null || unused.CustomerId == customerId))
         {
             var existing = await mollie.GetSessionAsync(unused.SessionId!);
             if (existing.Status == "open")
@@ -92,8 +140,7 @@ public class PaymentService(
             }
         }
 
-        var customerId = await CustomerAsync(identity);
-        var payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now);
+        var payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now, customerId);
         try
         {
             var session = await mollie.CreateSessionAsync(customerId, price.AmountCents,
@@ -128,7 +175,7 @@ public class PaymentService(
         }
 
         var payment = await store.AddAsync(PaymentKind.Invoice, subscription.Owner, invoice.PlanId, invoice.Price,
-            invoice.Id, null, Now);
+            invoice.Id, null, Now, customerId, savedCard: true);
         try
         {
             var planName = (await planStore.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
@@ -245,8 +292,9 @@ public class PaymentService(
     // A purchase on a checkout session: the paid one of the payments Mollie made for it, or the latest
     private async Task<CardPayment> SettleSessionAsync(CardPayment payment)
     {
+        // On the customer it was made on: the owner's may have changed since, by saving a card when verifying
         if (payment.AppliedAt != null || payment.Status == "error" ||
-            await store.CustomerOfAsync(payment.Identity) is not { } customerId)
+            (payment.CustomerId ?? await store.CustomerOfAsync(payment.Identity)) is not { } customerId)
         {
             return payment;
         }
@@ -274,10 +322,11 @@ public class PaymentService(
         return payment;
     }
 
-    // Whether Mollie's payment is for this purchase: by its buyer, for its price
+    // Whether Mollie's payment is for this purchase: by the customer it was made on, for its price
     private async Task<bool> IsForAsync(MolliePayment remote, CardPayment purchase)
     {
-        if (remote.CustomerId == await store.CustomerOfAsync(purchase.Identity) && remote.AmountCents == purchase.AmountCents)
+        if (remote.CustomerId == (purchase.CustomerId ?? await store.CustomerOfAsync(purchase.Identity)) &&
+            remote.AmountCents == purchase.AmountCents)
         {
             return true;
         }

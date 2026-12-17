@@ -10,11 +10,14 @@
     }
     <div class="card">
         <p class="price">$0.00</p>
-        <p class="muted">We only check that the card works. Nothing is charged, and the card is not kept.</p>
+        <p class="muted">We only check that the card works. Nothing is charged, and the card is not kept unless you save it.</p>
     </div>
     <CardForm Action="@VerifyPages.Card" SessionUrl="@VerifyPages.Session"
               FieldsUrl="@VerifyPages.CardFields" BackUrl="@VerifyPages.Root" Submit="Verify" Embedded="Embedded"
-              MollieProfileId="@Mollie.ProfileId" MollieTestMode="Mollie.TestMode" Antiforgery="Antiforgery" />
+              MollieProfileId="@Mollie.ProfileId" MollieTestMode="Mollie.TestMode" Antiforgery="Antiforgery"
+              KeepUrl="@VerifyPages.Keep">
+        <KeepCardBox />
+    </CardForm>
 </SitePage>
 
 @code {

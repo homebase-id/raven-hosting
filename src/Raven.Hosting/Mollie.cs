@@ -65,6 +65,17 @@ public record MolliePayment(string Id, string Status, string? CheckoutUrl, strin
     public bool IsFinal => Status is "paid" or "canceled" or "expired" or "failed";
 }
 
+/// <summary>A card saved on a Mollie customer, as much of it as Mollie shows: never the number</summary>
+/// <param name="MandateId">What it is charged by</param>
+/// <param name="Label">Its brand, like Visa or Mastercard; null when Mollie does not say</param>
+/// <param name="LastDigits">The last four digits of its number; null when Mollie does not say</param>
+/// <param name="Expires">The last day it can be charged; null when Mollie does not say</param>
+public record MollieCard(string MandateId, string? Label, string? LastDigits, DateOnly? Expires)
+{
+    /// <summary>"Visa ending 4242", as much as is known</summary>
+    public string Name => (Label ?? "Card") + (LastDigits != null ? $" ending {LastDigits}" : "");
+}
+
 /// <summary>One try at a checkout with Mollie's new card form (beta)</summary>
 /// <param name="ClientAccessToken">What the buyer's browser opens the card form with; only for the buyer</param>
 /// <param name="Status">open, completed or expired</param>
@@ -108,6 +119,32 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
         }
     }
 
+    /// <summary>
+    /// The cards saved on the customer that can be charged (valid card mandates), newest first. Mollie keeps the card;
+    /// what comes back is only its brand, last four digits and expiry, to show the owner which it is
+    /// </summary>
+    public async Task<List<MollieCard>> CardsOfAsync(string customerId) =>
+        (await SendAsync<MandateList>(HttpMethod.Get, $"/customers/{Uri.EscapeDataString(customerId)}/mandates?limit=50", null))
+        .Embedded.Mandates
+        .Where(m => m is { Status: "valid", Method: "creditcard" })
+        .OrderByDescending(m => m.CreatedAt)
+        .Select(m => new MollieCard(m.Id, m.Details?.CardLabel, m.Details?.CardNumber,
+            DateOnly.TryParseExact(m.Details?.CardExpiryDate, "yyyy-MM-dd", out var expires) ? expires : null))
+        .ToList();
+
+    /// <summary>Takes a saved card off the customer, so it can never be charged again; one already gone is fine</summary>
+    public async Task RevokeCardAsync(string customerId, string mandateId)
+    {
+        try
+        {
+            await SendAsync(HttpMethod.Delete,
+                $"/customers/{Uri.EscapeDataString(customerId)}/mandates/{Uri.EscapeDataString(mandateId)}", null);
+        }
+        catch (MollieException e) when (e.NotFound)
+        {
+        }
+    }
+
     /// <summary>What tells the saved card from others, the same each time it is used; null when Mollie does not say</summary>
     public async Task<string?> CardFingerprintAsync(string customerId, string mandateId) =>
         (await SendAsync<MandateResponse>(HttpMethod.Get,
@@ -132,14 +169,17 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
             metadata,
         });
 
-    /// <summary>A charge on the card the customer saved with its first payment; no one has to be there</summary>
+    /// <summary>
+    /// A charge on a card saved on the customer: the one given, or else one Mollie picks. No one has to be there
+    /// </summary>
     public Task<MolliePayment> CreateRecurringPaymentAsync(string customerId, long amountCents, string description,
-        string? webhookUrl, object metadata) =>
+        string? webhookUrl, object metadata, string? mandateId = null) =>
         CreatePaymentAsync(new
         {
             amount = Amount(amountCents),
             description,
             customerId,
+            mandateId,
             sequenceType = "recurring",
             webhookUrl,
             metadata,
@@ -266,7 +306,13 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
 
     private record MandateResponse(MandateDetails? Details);
 
-    private record MandateDetails(string? CardFingerprint);
+    private record MandateList([property: JsonPropertyName("_embedded")] EmbeddedMandates Embedded);
+
+    private record EmbeddedMandates(List<Mandate> Mandates);
+
+    private record Mandate(string Id, string Status, string Method, DateTimeOffset CreatedAt, MandateDetails? Details);
+
+    private record MandateDetails(string? CardFingerprint, string? CardLabel, string? CardNumber, string? CardExpiryDate);
 
     private record Details(string? FailureReason, string? FailureMessage);
 }

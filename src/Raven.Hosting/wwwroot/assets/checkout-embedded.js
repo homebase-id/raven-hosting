@@ -8,6 +8,28 @@
   const problem = document.getElementById("card-problem");
   const fallback = document.getElementById("card-fallback");
 
+  // "Save this card for later", where there is one: Mollie's button sends nothing of this page's, so the server is told as
+  // it changes (the box is off while it is being told, so it reads as sent)
+  const keep = form.elements.keepCard;
+  if (keep && form.dataset.keep) {
+    keep.addEventListener("change", async () => {
+      keep.disabled = true;
+      try {
+        const response = await fetch(form.dataset.keep, {
+          method: "POST",
+          body: new URLSearchParams([...new FormData(form)].concat(keep.checked ? [["keepCard", "true"]] : [])),
+        });
+        if (!response.ok) throw new Error();
+      } catch {
+        keep.checked = !keep.checked;
+        problem.textContent = "We could not save that choice. Load the page again to try once more.";
+        problem.hidden = false;
+      } finally {
+        keep.disabled = false;
+      }
+    });
+  }
+
   // Nothing has been paid yet wherever this is used: it only runs before the card form is there
   const useFields = () => location.replace(form.dataset.fallback);
 
