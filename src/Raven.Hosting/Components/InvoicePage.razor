@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Invoice @View.Number - @Seller.Name</title>
+<title>Invoice @View.Number - Raven Hosting</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/invoice.css">
 </head>
@@ -20,7 +20,7 @@
     <header class="top">
         <div class="seller">
             <img src="/assets/brand/mark-ember.svg" alt="" width="40" height="40">
-            <strong>@Seller.Name</strong>
+            <strong>Raven Hosting</strong>
         </div>
         <div class="title">
             <h1>Invoice</h1>
@@ -48,21 +48,7 @@
     <div class="parties">
         <section>
             <h2>From</h2>
-            <p>
-                <strong>@Seller.Name</strong>
-                @foreach (var line in Seller.Address)
-                {
-                    <br><span>@line</span>
-                }
-                @if (Seller.TaxId != null)
-                {
-                    <br><span>Tax ID: @Seller.TaxId</span>
-                }
-                @if (Seller.Email != null)
-                {
-                    <br><span>@Seller.Email</span>
-                }
-            </p>
+            <p><strong>Raven Hosting</strong><br><span>ravenhosting.cloud</span></p>
         </section>
         <section>
             <h2>Bill to</h2>
@@ -117,17 +103,12 @@
     </table>
 
     <p class="paid-by">@PaidBy</p>
-    @if (Seller.Note != null)
-    {
-        <p class="note">@Seller.Note</p>
-    }
 </main>
 </body>
 </html>
 
 @code {
     [Parameter, EditorRequired] public InvoiceView View { get; set; } = null!;
-    [Parameter, EditorRequired] public SellerDetails Seller { get; set; } = null!;
 
     /// <summary>Where the link at the top goes: Your plan, or for an admin the identity's page</summary>
     [Parameter] public string BackUrl { get; set; } = AccountPages.Root;

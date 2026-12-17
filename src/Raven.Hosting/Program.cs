@@ -62,8 +62,6 @@ var loginStore = new YouAuthLoginStore(databasePath);
 builder.Services.AddSingleton(loginStore);
 var upgradeOptions = UpgradeOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(upgradeOptions);
-// Who issues the invoices; RavenHosting:Billing (README, "Invoices")
-builder.Services.AddSingleton(SellerDetails.FromConfiguration(builder.Configuration, upgradeOptions));
 builder.Services.AddDataProtection().SetApplicationName("raven-hosting");
 builder.Services.Configure<KeyManagementOptions>(options => options.XmlRepository = loginStore);
 builder.Services.AddSingleton<YouAuthLogin>();

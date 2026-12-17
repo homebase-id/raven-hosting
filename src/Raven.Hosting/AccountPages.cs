@@ -160,7 +160,7 @@ public static class AccountPages
 
         // One of the owner's invoices, as a page to print or save as a PDF; ended subscriptions' too
         app.MapGet($"{Root}/invoices/{{id:long}}", async (HttpContext context, long id, UpgradeOptions options,
-            UpgradeSession session, SubscriptionStore store, PlanStore plans, BillingStore billing, SellerDetails seller) =>
+            UpgradeSession session, SubscriptionStore store, PlanStore plans, BillingStore billing) =>
         {
             if (!options.Enabled)
             {
@@ -171,7 +171,7 @@ public static class AccountPages
                 return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
             }
             return await InvoiceViewAsync(store, plans, billing, id, signedIn.Identity) is { } view
-                ? UpgradePage.Show<InvoicePage>(new { View = view, Seller = seller })
+                ? UpgradePage.Show<InvoicePage>(new { View = view })
                 : UpgradePage.Message(StatusCodes.Status404NotFound, "Not found", "We could not find that invoice.",
                     "Your plan", Root);
         });

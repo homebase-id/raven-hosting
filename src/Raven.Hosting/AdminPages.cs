@@ -446,14 +446,13 @@ public static class AdminPages
 
         // One of the identity's invoices, as its owner sees it, to print or send them
         admin.MapGet("/subscriptions/{identity}/invoices/{id:long}", async (HttpContext context, string identity, long id,
-            SubscriptionStore store, PlanStore plans, BillingStore billing, SellerDetails seller) =>
+            SubscriptionStore store, PlanStore plans, BillingStore billing) =>
         {
             var found = DomainNames.Normalize(identity) ?? "";
             return await AccountPages.InvoiceViewAsync(store, plans, billing, id, found) is { } view
                 ? UpgradePage.Show<InvoicePage>(new
                 {
                     View = view,
-                    Seller = seller,
                     BackUrl = SubscriptionUrl(found),
                     BackText = found,
                 })

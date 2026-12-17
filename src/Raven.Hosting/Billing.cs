@@ -3,25 +3,6 @@ using Microsoft.Data.Sqlite;
 
 namespace Raven.Hosting;
 
-/// <summary>
-/// Who issues the invoices, at the top of each (RavenHosting__Billing__*). Only what is configured is printed; with
-/// nothing, the invoice names only <see cref="UpgradeOptions.DisplayName"/>.
-/// </summary>
-/// <param name="Address">Its lines; configured with | between them</param>
-/// <param name="Note">A line under the total, like how tax is handled</param>
-public record SellerDetails(string Name, IReadOnlyList<string> Address, string? TaxId, string? Email, string? Note)
-{
-    public static SellerDetails FromConfiguration(IConfiguration configuration, UpgradeOptions site)
-    {
-        string? Text(string key) => configuration[$"RavenHosting:Billing:{key}"] is { } value && value.Trim() != ""
-            ? value.Trim()
-            : null;
-        return new SellerDetails(Text("Name") ?? site.DisplayName,
-            Text("Address")?.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [],
-            Text("TaxId"), Text("Email"), Text("Note"));
-    }
-}
-
 /// <summary>The name and address an owner wants on their invoices; all optional, the identity is always printed</summary>
 /// <param name="Address">As they typed it, lines and all</param>
 /// <param name="TaxId">Their VAT or tax number, for a business</param>

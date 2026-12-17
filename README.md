@@ -369,9 +369,7 @@ the number (`RH-` and the Id, six digits), dates, who issued it, who it is for, 
 and how it was paid (by card, with Mollie's payment Id). Void invoices are not shown. Admins open the same page from the
 identity's Invoices (`/admin/subscriptions/<identity>/invoices/<id>`).
 
-- **Who issues it**: `RavenHosting__Billing__Name` (else `RavenHosting__DisplayName`), `__Address` (lines with `|`
-  between them), `__TaxId`, `__Email`, and `__Note`, a line under the total (how tax is handled, say). Only those set
-  are printed.
+- **Who issues it**: Raven Hosting, ravenhosting.cloud, written into the page.
 - **Who it is for**: the identity, and the name, company, address, country and VAT or tax number the owner may fill in
   under **Name and address on your invoices** on `/account` (`billing_details`). Their details as they are now are
   printed on every invoice, older ones too.

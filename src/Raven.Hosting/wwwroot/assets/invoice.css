@@ -219,12 +219,6 @@ h2 {
   margin: 2rem 0 0;
 }
 
-.note {
-  margin: 0.5rem 0 0;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
 @media (max-width: 40rem) {
   .invoice {
     margin: 0 0.75rem 2rem;
