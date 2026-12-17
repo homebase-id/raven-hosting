@@ -683,10 +683,14 @@ main.frame {
   min-width: 0;
 }
 
-/* The little browser window; on a phone, where there is no room beside the words, it is left out */
-.offer-window {
+/* The little browser window, and a new email beside it; on a phone, where there is no room beside the words, left out */
+.offer-picture {
+  position: relative;
   flex: 0 1 17rem;
   min-width: 0;
+}
+
+.offer-window {
   overflow: hidden;
   border-radius: var(--radius);
   background: var(--paper);
@@ -732,12 +736,44 @@ main.frame {
   width: 60%;
 }
 
+.offer-mail {
+  position: absolute;
+  bottom: -1.25rem;
+  left: -1.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: calc(100% + 1rem);
+  padding: 0.6rem 0.9rem;
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: 0 10px 24px rgb(42 15 31 / 0.3);
+  color: var(--night);
+  font-size: 0.8125rem;
+  transform: rotate(-3deg);
+}
+
+.offer-mail svg {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: var(--ember-deep);
+  stroke-width: 1.75;
+}
+
+.offer-mail span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 40rem) {
   .offer {
     padding: 1.5rem;
   }
 
-  .offer-window {
+  .offer-picture {
     display: none;
   }
 }
@@ -748,30 +784,56 @@ main.frame {
   }
 }
 
-/* The offer's page: what they get, four cards side by side where there is room, then how, as numbered steps */
+/* The offer's page: what they get, three cards side by side where there is room, then how, as numbered steps */
 
-.perks,
+.gets,
 .how {
   margin-top: 3rem;
 }
 
-.perks ul {
+.gets ul {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
   gap: 1rem;
   margin: 1rem 0 0;
   padding: 0;
   list-style: none;
 }
 
-.perks .card {
+.gets .card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
   margin: 0;
   border-top: 3px solid var(--ember);
 }
 
-.perks .card p {
+.gets h3 {
+  margin: 0.4rem 0 0;
+}
+
+.gets .card p {
   margin: 0;
   color: var(--ink);
+}
+
+.gets .out-link {
+  margin-top: auto;
+  padding-top: 0.4rem;
+}
+
+.get-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0.6rem;
+  border-radius: 50%;
+  background: var(--ember-tint);
+  fill: none;
+  stroke: var(--ember-deep);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .how ol {
@@ -1808,20 +1870,6 @@ td .link-button {
   display: contents;
 }
 
-/* The card page for verifying: what they get, in short, with links out to homebase.id */
-.why-verify {
-  margin-bottom: 1.5rem;
-}
-
-.why-verify p {
-  max-width: 38rem;
-}
-
-.out-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
-}
 
 .out-link {
   font-weight: 600;

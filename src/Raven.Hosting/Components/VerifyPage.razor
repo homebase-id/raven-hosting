@@ -1,49 +1,50 @@
-@* The offer as a page of its own: shown after signing in to someone who is not verified, until they say "Not now".
-   What they get (a public profile and a blog, said as homebase.id/blog says it), then how: a $0 card check *@
-<SitePage Title="Your profile and blog are waiting" Wide="true">
+@* The offer as a page of its own: shown after signing in to someone who is not verified (until they say "Not now"),
+   and where they come to verify from the offer banner or their Homebase app. A little marketing: what they get (a
+   public profile, a blog and email, said as homebase.id says it, with links out for the rest), then how: a $0 card
+   check *@
+<SitePage Title="Get verified" Wide="true">
     <section class="card offer" aria-labelledby="claim-heading">
         <div class="offer-words">
-            <p class="offer-kicker">Free with your Homebase</p>
-            <h2 id="claim-heading">Your words, out in the world.</h2>
-            <p>A public profile page and your own blog, at <strong>@Identity</strong>. Anyone on the web can read it, no sign-in needed. No ads, and no algorithm deciding who sees it.</p>
+            <p class="offer-kicker">Free when you verify</p>
+            <h2 id="claim-heading">Your page, your blog, your email.</h2>
+            <p>A public profile and your own blog at <strong>@Identity</strong>, and email at your own name. No ads, no algorithm, and no platform in between.</p>
             <div class="actions">
                 <a class="button" href="@VerifyPages.Card">Verify and claim mine</a>
-                <HomebaseLink Path="blog" Text="See what your blog can do" />
             </div>
             <p class="offer-note">Takes a minute. You won't be charged.</p>
         </div>
-        <OfferWindow Identity="@Identity" />
+        <OfferWindow Identity="@Identity" Mail="true" />
     </section>
 
-    <section class="perks" aria-labelledby="perks-heading">
-        <h2 id="perks-heading">What you get</h2>
+    <section class="gets" aria-labelledby="gets-heading">
+        <h2 id="gets-heading">What you get</h2>
         <ul>
             <li class="card">
-                <h3>Post in seconds</h3>
-                <p>A quick thought, a photo or a video from your phone, like on any social network. Or a full article when you have more to say.</p>
+                <svg class="get-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" /></svg>
+                <h3>A public profile</h3>
+                <p>Your name, your photo and what you're about, at @Identity. Anyone on the web can find you, no sign-in needed.</p>
             </li>
             <li class="card">
-                <h3>Build your following</h3>
-                <p>People follow you from their own Homebase, and what you post lands in their feed. Readers without one can follow your articles by RSS.</p>
+                <svg class="get-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></svg>
+                <h3>Your own blog</h3>
+                <p>Post a quick thought, a photo or a full article. People follow you from their own Homebase, or by RSS, and comment with their real names.</p>
+                <HomebaseLink Path="blog" Text="See what your blog can do" />
             </li>
             <li class="card">
-                <h3>Talk with your readers</h3>
-                <p>Reactions and comments under your posts, with a real name behind every comment.</p>
-            </li>
-            <li class="card">
-                <h3>Yours, at your address</h3>
-                <p>It lives on your own identity, at @Identity. Your followers are your audience, not a platform's.</p>
+                <svg class="get-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>
+                <h3>Email at your name</h3>
+                <p>Your name is your address. Read it in any mail app, or encrypted with OpenPGP, with a key only you can open.</p>
+                <HomebaseLink Path="mail" Text="About Homebase Mail" />
             </li>
         </ul>
-        <p class="out-links"><span>Your Homebase gives you email at your own name, too.</span> <HomebaseLink Path="mail" Text="About Homebase Mail" /></p>
     </section>
 
     <section class="how" aria-labelledby="how-heading">
         <h2 id="how-heading">How it works</h2>
         <ol>
             <li><strong>Verify with a card.</strong> A $0 check: nothing is charged, and we don't keep your card. It keeps spammers out.</li>
-            <li><strong>Pick a theme</strong> in your Homebase.</li>
-            <li><strong>Start posting.</strong> Your page is live at @Identity.</li>
+            <li><strong>Pick a theme</strong> for your page in your Homebase, and start posting.</li>
+            <li><strong>Open Email</strong> in the Homebase app to start sending and receiving.</li>
         </ol>
         <form method="post" action="@VerifyPages.Later" class="actions">
             <AntiforgeryField Token="Antiforgery" />
