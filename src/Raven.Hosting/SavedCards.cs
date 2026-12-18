@@ -181,7 +181,23 @@ public class SavedCards(
         try
         {
             var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
-            card = (await mollie.CardsOfAsync(customer)).FirstOrDefault(c => c.Expires == null || c.Expires >= today);
+            var cards = await mollie.CardsOfAsync(customer);
+            card = cards.FirstOrDefault(c => c.Expires == null || c.Expires >= today);
+            // Only the newest is kept. A card paid with may only be chargeable at Mollie a little after the payment, when
+            // the one before it was not yet taken off
+            foreach (var older in cards.Where(c => c.MandateId != (card ?? cards[0]).MandateId))
+            {
+                try
+                {
+                    await mollie.RevokeCardAsync(customer, older.MandateId);
+                    logger.LogInformation("{identity}'s older saved card {mandateId} was taken off", identity, older.MandateId);
+                }
+                catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+                {
+                    // Asked again the next time the card is looked up
+                    logger.LogWarning("Could not take {identity}'s older saved card off: {error}", identity, e.Message);
+                }
+            }
         }
         catch (MollieException e) when (e.NotFound)
         {
