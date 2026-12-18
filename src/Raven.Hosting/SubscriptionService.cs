@@ -632,8 +632,13 @@ public class SubscriptionService(
         {
             return (0, 0);
         }
-        var left = (decimal)(from.PeriodEnd - now) / (from.PeriodEnd - from.PeriodStart);
-        var value = from.PriceCents * left;
+        // At the rate paid for its term, over all the time left: time carried over onto it counts too
+        var term = PlanGrantStore.TermEnd(from.PeriodStart, from.TermMonths) - from.PeriodStart;
+        if (term <= 0)
+        {
+            return (0, 0);
+        }
+        var value = from.PriceCents * (decimal)(from.PeriodEnd - now) / term;
         var newTerm = PlanGrantStore.TermEnd(now, to.Months) - now;
         return ((long)decimal.Round(value), (long)decimal.Round(value / to.AmountCents * newTerm));
     }

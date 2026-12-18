@@ -217,9 +217,12 @@ public class PaymentService(
         try
         {
             var planName = (await planStore.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
+            // The newest card, by name: should an older one still be on the customer, Mollie would pick either
+            var saved = (await savedCards.AskAsync(subscription.Owner)).Saved;
             var made = await mollie.CreateRecurringPaymentAsync(customerId, invoice.AmountCents,
                 $"Raven Hosting {planName}, {invoice.Price.Text}, invoice {invoice.Id}", WebhookUrl,
-                new { payment = payment.Id, invoice = invoice.Id, identity = subscription.Owner });
+                new { payment = payment.Id, invoice = invoice.Id, identity = subscription.Owner },
+                saved?.CustomerId == customerId ? saved.Card.MandateId : null);
             await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
             logger.LogInformation("Payment {id} ({mollieId}) started: invoice {invoice} charged to {owner}'s saved card",
                 payment.Id, made.Id, invoice.Id, subscription.Owner);
