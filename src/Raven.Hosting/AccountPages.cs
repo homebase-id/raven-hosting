@@ -168,19 +168,20 @@ public static class AccountPages
                 return $"You left the plan. You keep it until {Day(left.KeepsUntil!.Value)}, then go to the free plan.";
             }));
 
-        // A new card: saved with a $0 check ("Add a new card"), or paying an open invoice with it. Mollie's card fields,
-        // then the bank, then back to /account/card/back
+        // A new card: saved with a $0 check ("Add a new card"), or paying an open invoice with it. Mollie's card form,
+        // which confirms with the bank on the page, then back to /account/card/back
         app.MapGet($"{Root}/card", (HttpContext context, string? problem, IAntiforgery antiforgery) =>
             ShowCardPage(context, antiforgery, problem, null));
         app.MapGet($"{Root}/invoices/{{id:long}}/card", (HttpContext context, long id, string? problem,
                 IAntiforgery antiforgery) => ShowCardPage(context, antiforgery, problem, id));
 
-        app.MapPost($"{Root}/card", (HttpContext context, [FromForm] string? cardToken) =>
-            StartNewCardAsync(context, cardToken, null));
-        app.MapPost($"{Root}/invoices/{{id:long}}/card", (HttpContext context, long id, [FromForm] string? cardToken) =>
-            StartNewCardAsync(context, cardToken, id));
+        // The card form's checkout session (checkout-embedded.js), as JSON
+        app.MapPost($"{Root}/card/session", (HttpContext context, IFormCollection form) =>
+            StartCardSessionAsync(context, null));
+        app.MapPost($"{Root}/invoices/{{id:long}}/card/session", (HttpContext context, long id, IFormCollection form) =>
+            StartCardSessionAsync(context, id));
 
-        // Back from the bank, or straight from the card fields: how the payment went, on Your plan
+        // Back from Mollie's card form: how the payment went, on Your plan
         app.MapGet($"{Root}/card/back", async (HttpContext context, long? payment, PaymentStore store,
             PaymentService payments, ILogger<PaymentService> logger) =>
         {
@@ -405,10 +406,8 @@ public static class AccountPages
     }
 
     private const string ProblemDeclined = "declined";
-    private const string ProblemUnreachable = "unreachable";
-    private const string ProblemTooMany = "too-many";
 
-    // The card fields for a new card: to save it, or to pay the owner's open invoice with it
+    // The card form for a new card: to save it, or to pay the owner's open invoice with it
     private static async Task<IResult> ShowCardPage(HttpContext context, IAntiforgery antiforgery, string? problem,
         long? invoiceId)
     {
@@ -440,24 +439,21 @@ public static class AccountPages
             What = invoice == null
                 ? "We only check that the card works: nothing is charged. It replaces the card you saved before."
                 : $"Your {planName} plan, {Day(invoice.PeriodStart)} to {Day(invoice.PeriodEnd)}.",
-            Action = invoice == null ? $"{Root}/card" : $"{Root}/invoices/{invoice.Id}/card",
-            Submit = invoice == null ? "Save card" : $"Pay {invoice.Price.Amount}",
+            SessionUrl = invoice == null ? $"{Root}/card/session" : $"{Root}/invoices/{invoice.Id}/card/session",
             Mollie = services.GetRequiredService<MollieOptions>(),
             Problem = problem switch
             {
                 ProblemDeclined => "That did not work: the card was declined, or not confirmed with your bank. Try again, " +
                                    "or use another card.",
-                ProblemUnreachable => "We could not reach our payment provider just now. Nothing was charged; please try again.",
-                ProblemTooMany => "That is as many cards as can be tried in a day. Nothing was charged; please try again " +
-                                  "tomorrow, or contact us.",
                 _ => null,
             },
             Antiforgery = antiforgery.GetAndStoreTokens(context),
         });
     }
 
-    // The token from the card fields: a $0 payment that saves the card, or the invoice paid with it
-    private static async Task<IResult> StartNewCardAsync(HttpContext context, string? cardToken, long? invoiceId)
+    // The card form's checkout session, as JSON: a $0 payment that saves the card, or the invoice paid with it. Refused,
+    // the page says why
+    private static async Task<IResult> StartCardSessionAsync(HttpContext context, long? invoiceId)
     {
         var services = context.RequestServices;
         var payments = services.GetRequiredService<PaymentService>();
@@ -467,36 +463,35 @@ public static class AccountPages
         }
         if (Session(context) is not { } signedIn)
         {
-            return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
-        }
-
-        var page = invoiceId == null ? $"{Root}/card" : $"{Root}/invoices/{invoiceId}/card";
-        if (!MollieClient.IsCardToken(cardToken))
-        {
-            return Results.Redirect($"{page}?problem={ProblemDeclined}");
+            return UpgradePage.Refused(StatusCodes.Status401Unauthorized, "Your session has ended. Sign in again.");
         }
         if (await payments.TooManyNewCardsAsync(signedIn.Identity))
         {
-            return Results.Redirect($"{page}?problem={ProblemTooMany}");
+            return UpgradePage.Refused(StatusCodes.Status429TooManyRequests, "That is as many cards as can be tried in a " +
+                                                                              "day. Nothing was charged; please try again tomorrow, or contact us.");
         }
+
         var request = context.Request;
         string ReturnUrl(long id) => $"{request.Scheme}://{request.Host}{Root}/card/back?payment={id}";
         try
         {
-            var started = invoiceId == null
-                ? await payments.StartSavingCardAsync(signedIn.Identity, cardToken!, ReturnUrl)
-                : await payments.StartPayingInvoiceAsync(signedIn.Identity, invoiceId.Value, cardToken!, ReturnUrl);
-            if (started is not var (payment, checkoutUrl))
+            var token = invoiceId == null
+                ? await payments.StartSavingCardSessionAsync(signedIn.Identity, ReturnUrl)
+                : await payments.StartPayingInvoiceSessionAsync(signedIn.Identity, invoiceId.Value, ReturnUrl);
+            if (token == null)
             {
-                return Back(error: "That invoice is not open, or a payment for it is already under way.");
+                return UpgradePage.Refused(StatusCodes.Status409Conflict,
+                    "That invoice is not open, or a payment for it is already under way.");
             }
-            return Results.Redirect(checkoutUrl ?? ReturnUrl(payment.Id));
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Json(new { clientAccessToken = token });
         }
         catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
         {
             services.GetRequiredService<ILogger<PaymentService>>().LogWarning(
-                "{identity} could not start a payment with a new card: {error}", signedIn.Identity, e.Message);
-            return Results.Redirect($"{page}?problem={ProblemUnreachable}");
+                "{identity} could not start a card session: {error}", signedIn.Identity, e.Message);
+            return UpgradePage.Refused(StatusCodes.Status503ServiceUnavailable,
+                "We could not reach our payment provider just now. Nothing was charged; please try again.");
         }
     }
 

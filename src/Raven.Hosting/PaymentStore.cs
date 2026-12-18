@@ -219,11 +219,17 @@ public class PaymentStore
     public async Task<CardPayment?> ByMollieIdAsync(string mollieId) =>
         (await SelectAsync(" WHERE mollie_id = @mollie", ("@mollie", mollieId))).FirstOrDefault();
 
-    /// <summary>The identity's latest purchase of this at this price that is on a checkout session, not yet paid for</summary>
-    public async Task<CardPayment?> UnusedSessionAsync(string identity, string planId, PlanPrice price) =>
-        (await SelectAsync(" WHERE kind = 'purchase' AND session_id IS NOT NULL AND status = 'new' AND identity = @identity " +
-                           "AND plan_id = @planId AND term_months = @months AND amount_cents = @cents ORDER BY id DESC LIMIT 1",
-            ("@identity", identity), ("@planId", planId), ("@months", price.Months), ("@cents", price.AmountCents)))
+    /// <summary>
+    /// The identity's latest payment of this kind, for this at this price (and this invoice, if any), that is on a checkout
+    /// session, not yet paid for
+    /// </summary>
+    public async Task<CardPayment?> UnusedSessionAsync(string kind, string identity, string planId, PlanPrice price,
+        long? invoiceId) =>
+        (await SelectAsync(" WHERE kind = @kind AND session_id IS NOT NULL AND status = 'new' AND identity = @identity " +
+                           "AND plan_id = @planId AND term_months = @months AND amount_cents = @cents " +
+                           "AND invoice_id IS @invoice ORDER BY id DESC LIMIT 1",
+            ("@kind", kind), ("@identity", identity), ("@planId", planId), ("@months", price.Months),
+            ("@cents", price.AmountCents), ("@invoice", (object?)invoiceId ?? DBNull.Value)))
         .FirstOrDefault();
 
     /// <summary>

@@ -1,4 +1,4 @@
-@* A new card from Your plan, in Mollie's card fields: to save it ($0), or to pay an open invoice with it. Either way it
+@* A new card from Your plan, in Mollie's card form: to save it ($0), or to pay an open invoice with it. Either way it
    becomes their saved card, and the one before it is taken off *@
 <SitePage Title="@Title">
     @if (Mollie.TestMode)
@@ -14,8 +14,7 @@
         <p class="muted">@What</p>
         <p class="muted">@SavedCards.Kept</p>
     </div>
-    <CardForm Action="@Action" SessionUrl="@Action" FieldsUrl="@Action" BackUrl="@AccountPages.Root" Submit="@Submit"
-              MollieProfileId="@Mollie.ProfileId" MollieTestMode="Mollie.TestMode" Antiforgery="Antiforgery" />
+    <CardForm SessionUrl="@SessionUrl" BackUrl="@AccountPages.Root" Antiforgery="Antiforgery" />
 </SitePage>
 
 @code {
@@ -27,9 +26,8 @@
     /// <summary>What it is for, in a sentence</summary>
     [Parameter, EditorRequired] public string What { get; set; } = "";
 
-    /// <summary>Where the card fields' token is posted</summary>
-    [Parameter, EditorRequired] public string Action { get; set; } = "";
-    [Parameter, EditorRequired] public string Submit { get; set; } = "";
+    /// <summary>Where the card form's checkout session is asked for</summary>
+    [Parameter, EditorRequired] public string SessionUrl { get; set; } = "";
     [Parameter] public MollieOptions Mollie { get; set; } = null!;
     [Parameter] public string? Problem { get; set; }
     [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;

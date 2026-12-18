@@ -9,7 +9,7 @@ namespace Raven.Hosting;
 
 /// <summary>
 /// Card payments through Mollie (README, "Payments"): RavenHosting:Mollie:ApiKey, a <c>test_</c> or <c>live_</c> API
-/// key, kept secret; :ProfileId, the website profile's <c>pfl_</c> Id, which is public (the card fields need it). Off
+/// key, kept secret; :ProfileId, the website profile's <c>pfl_</c> Id, which is public. Off
 /// with neither, and the checkout stays the test one; startup fails with only one.
 /// </summary>
 public class MollieOptions
@@ -40,7 +40,7 @@ public class MollieOptions
 
     public bool Enabled => ApiKey != "";
 
-    /// <summary>A test key: no money moves, and the card fields take Mollie's test cards</summary>
+    /// <summary>A test key: no money moves, and the card form takes Mollie's test cards</summary>
     public bool TestMode => ApiKey.StartsWith("test_", StringComparison.Ordinal);
 
     public static MollieOptions FromConfiguration(IConfiguration configuration)
@@ -83,8 +83,7 @@ public record MollieSession(string Id, string ClientAccessToken, string Status);
 
 /// <summary>
 /// The few calls to Mollie's API this service makes: customers, so renewals can charge the card saved with the first
-/// payment, and payments. Card numbers never come here: the card fields on the checkout are Mollie's, and give a
-/// single-use token instead.
+/// payment, and payments. Card numbers never come here: the card form on the page is Mollie's, in its own frames.
 /// </summary>
 public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFactory)
 {
@@ -108,9 +107,6 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
     public async Task<string?> CustomerDashboardAsync(string customerId) =>
         (await SendAsync<CustomerResponse>(HttpMethod.Get, $"/customers/{Uri.EscapeDataString(customerId)}", null))
         .Links?.Dashboard?.Href;
-
-    /// <summary>Whether it looks like a token from the card fields</summary>
-    public static bool IsCardToken(string? token) => token?.StartsWith("tkn_", StringComparison.Ordinal) == true;
 
     /// <summary>Deletes the customer, and any card saved on it; one already gone is fine</summary>
     public async Task DeleteCustomerAsync(string id)
@@ -156,25 +152,6 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
             $"/customers/{Uri.EscapeDataString(customerId)}/mandates/{Uri.EscapeDataString(mandateId)}", null)).Details?.CardFingerprint;
 
     /// <summary>
-    /// The first payment by card, with the token from the card fields. It saves the card on the customer for renewals
-    /// (sequenceType first). Usually the payer must still confirm it with their bank: go to its CheckoutUrl.
-    /// </summary>
-    public Task<MolliePayment> CreateFirstPaymentAsync(string customerId, long amountCents, string description,
-        string cardToken, string redirectUrl, string? webhookUrl, object metadata) =>
-        CreatePaymentAsync(new
-        {
-            amount = Amount(amountCents),
-            description,
-            method = "creditcard",
-            cardToken,
-            customerId,
-            sequenceType = "first",
-            redirectUrl,
-            webhookUrl,
-            metadata,
-        });
-
-    /// <summary>
     /// A charge on a card saved on the customer: the one given, or else one Mollie picks. No one has to be there
     /// </summary>
     public Task<MolliePayment> CreateRecurringPaymentAsync(string customerId, long amountCents, string description,
@@ -191,8 +168,8 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
         });
 
     /// <summary>
-    /// A checkout session for a first payment, which saves the card on the customer like
-    /// <see cref="CreateFirstPaymentAsync"/>. Mollie makes the payment itself once the buyer submits the card form, with
+    /// A checkout session for a first payment, which saves the card on the customer for renewals (sequenceType first),
+    /// for Mollie's card form on the page. Mollie makes the payment itself once the buyer submits the card form, with
     /// this description, webhook and metadata; the session does not say which payment that is.
     /// </summary>
     public Task<MollieSession> CreateSessionAsync(string customerId, long amountCents, string description,

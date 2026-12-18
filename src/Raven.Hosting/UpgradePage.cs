@@ -318,10 +318,9 @@ public static class UpgradePage
             });
         });
 
-        // Step 3, the checkout of the term chosen: Mollie's card fields, or a test checkout while Mollie is off.
+        // Step 3, the checkout of the term chosen: Mollie's card form, or a test checkout while Mollie is off.
         // problem says why the last try did not go through, as one of a few fixed words
-        // form is which of Mollie's card forms the buyer chose on the page: its new one, unless it is fields
-        page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem, string? form,
+        page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem,
             UpgradeOptions options, UpgradeSession session, PlanStore planStore, IAntiforgery antiforgery,
             PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions, MollieOptions mollie,
             VerificationService verifications, SavedCards savedCards, TimeProvider time) =>
@@ -367,7 +366,6 @@ public static class UpgradePage
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
                 MollieProfileId = mollie.Enabled && price.AmountCents > 0 ? mollie.ProfileId : null,
                 MollieTestMode = mollie.TestMode,
-                Embedded = form != FormFields,
                 AlsoVerifies = price.AmountCents > 0 && await verifications.BuyingVerifiesAsync(signedIn.Identity),
                 SavedCard = mollie.Enabled && price.AmountCents > 0 ? (await savedCards.OfAsync(signedIn.Identity))?.Card : null,
                 Problem = problem switch
@@ -384,12 +382,12 @@ public static class UpgradePage
         });
 
         // Completing the checkout buys the plan for the term: a subscription the owner pays for and is on, its first
-        // invoice paid, which sets the plan on their host. With Mollie on, the card token from its card fields starts a
-        // payment, and the plan is bought once it is paid (/paid, the webhook); otherwise it is the test checkout, and
-        // bought at once. Or, with useSaved, the owner's saved card is charged, with no card form. Only planId, months,
-        // cardToken and useSaved are read; anything else in the form is ignored
+        // invoice paid, which sets the plan on their host. With Mollie on, this is only for the owner's saved card
+        // (useSaved), charged with no card form; a new card goes through Mollie's card form (/checkout/session), and the
+        // plan is bought once it is paid (/paid, the webhook). With Mollie off it is the test checkout, bought at once.
+        // Only planId, months and useSaved are read; anything else in the form is ignored
         page.MapPost("/checkout", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
-            [FromForm] string? cardToken, [FromForm] bool? useSaved, UpgradeOptions options, UpgradeSession session,
+            [FromForm] bool? useSaved, UpgradeOptions options, UpgradeSession session,
             PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions,
             PaymentService payments, SavedCards savedCards, ILogger<PaymentService> logger) =>
         {
@@ -450,23 +448,8 @@ public static class UpgradePage
                         return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemUnreachable));
                     }
                 }
-                if (!MollieClient.IsCardToken(cardToken))
-                {
-                    return Results.Redirect(FieldsUrl(plan.Id, price.Months, ProblemDeclined));
-                }
-                try
-                {
-                    var request = context.Request;
-                    var (payment, checkoutUrl) = await payments.StartPurchaseAsync(signedIn.Identity, plan, price,
-                        signedIn.Host, cardToken!, id => $"{request.Scheme}://{request.Host}{Root}/paid?payment={id}");
-                    return Results.Redirect(checkoutUrl ?? $"{Root}/paid?payment={payment.Id}");
-                }
-                catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
-                {
-                    logger.LogWarning("{identity} could not start paying for {planId}: {error}", signedIn.Identity,
-                        plan.Id, e.Message);
-                    return Results.Redirect(FieldsUrl(plan.Id, price.Months, ProblemUnreachable));
-                }
+                // A new card is taken by Mollie's card form on the checkout page
+                return Results.Redirect(CheckoutUrl(plan.Id, price.Months));
             }
 
             try
@@ -482,8 +465,8 @@ public static class UpgradePage
             }
         });
 
-        // The embedded checkout (checkout-embedded.js): a checkout session to open Mollie's card form with, as JSON. The
-        // same checks as buying; refused, the page says so, or goes back to the card fields if Mollie refused
+        // The card form (checkout-embedded.js): a checkout session to open Mollie's card form with, as JSON. The same
+        // checks as buying; refused, the page says why
         page.MapPost("/checkout/session", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
             UpgradeOptions options, UpgradeSession session, PlanService plans, PlanStore planStore,
             PurchaseAccessStore purchaseAccess, PaymentService payments, ILogger<PaymentService> logger) =>
@@ -581,9 +564,7 @@ public static class UpgradePage
                     "Your payment is still being processed. Your plan changes as soon as it goes through, usually " +
                     "within a few minutes.", "Manage your plan", AccountPages.Root);
             }
-            return Results.Redirect(found.SessionId != null
-                ? CheckoutUrl(found.PlanId, found.TermMonths, ProblemDeclined)
-                : FieldsUrl(found.PlanId, found.TermMonths, ProblemDeclined));
+            return Results.Redirect(CheckoutUrl(found.PlanId, found.TermMonths, ProblemDeclined));
         });
 
         // Mollie's webhook: id names a payment that changed, and nothing else is believed (it is asked of Mollie).
@@ -703,15 +684,9 @@ public static class UpgradePage
         return new Located(signedIn, located.Identity is { } now ? now with { ExtraBytes = extra } : null, null);
     }
 
-    /// <summary>The value of form, on the checkout, for Mollie's card fields rather than its new card form</summary>
-    internal const string FormFields = "fields";
-
     private const string ProblemDeclined = "declined";
     private const string ProblemUnreachable = "unreachable";
     private const string ProblemNoSavedCard = "no-saved-card";
-
-    internal static string FieldsUrl(string planId, int months, string? problem = null) =>
-        $"{CheckoutUrl(planId, months, problem)}&form={FormFields}";
 
     internal static string CheckoutUrl(string planId, int months, string? problem = null) =>
         $"{Root}/checkout?plan={Uri.EscapeDataString(planId)}&months={months}" +

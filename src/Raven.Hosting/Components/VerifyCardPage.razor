@@ -12,9 +12,7 @@
         <p class="price">$0.00</p>
         <p class="muted">We only check that the card works. Nothing is charged, and the card is not kept unless you save it.</p>
     </div>
-    <CardForm Action="@VerifyPages.Card" SessionUrl="@VerifyPages.Session"
-              FieldsUrl="@VerifyPages.CardFields" BackUrl="@VerifyPages.Root" Submit="Verify" Embedded="Embedded"
-              MollieProfileId="@Mollie.ProfileId" MollieTestMode="Mollie.TestMode" Antiforgery="Antiforgery"
+    <CardForm SessionUrl="@VerifyPages.Session" BackUrl="@VerifyPages.Root" Antiforgery="Antiforgery"
               KeepUrl="@VerifyPages.Keep">
         <KeepCardBox />
     </CardForm>
@@ -22,7 +20,6 @@
 
 @code {
     [Parameter] public MollieOptions Mollie { get; set; } = null!;
-    [Parameter] public bool Embedded { get; set; }
     [Parameter] public string? Problem { get; set; }
     [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
 }

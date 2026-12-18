@@ -12,7 +12,6 @@ public static class VerifyPages
 {
     public const string Root = AccountPages.Root + "/verify";
     public const string Card = Root + "/card";
-    public const string CardFields = $"{Card}?form={UpgradePage.FormFields}";
     public const string Session = Root + "/session";
     public const string Later = Root + "/later";
     public const string On = Root + "/on";
@@ -21,8 +20,6 @@ public static class VerifyPages
     public const string Keep = Root + "/keep";
 
     private const string ProblemDeclined = "declined";
-    private const string ProblemUnreachable = "unreachable";
-    private const string ProblemTries = "tries";
     private const string ProblemCardUsed = "card-used";
 
     private const string TooManyTries = "You have tried too many times today. Please try again tomorrow.";
@@ -79,22 +76,19 @@ public static class VerifyPages
                                                    "Please try again in a few minutes.")));
         });
 
-        // Mollie's card forms, as on the checkout: form is which. problem says why the last try did not go through
-        app.MapGet(Card, async (HttpContext context, string? form, string? problem, MollieOptions mollie,
+        // Mollie's card form, as on the checkout. problem says why the last try did not go through
+        app.MapGet(Card, async (HttpContext context, string? problem, MollieOptions mollie,
             IAntiforgery antiforgery) =>
         {
             var (_, refusal) = await GateAsync(context);
             return refusal ?? UpgradePage.Show<VerifyCardPage>(new
             {
                 Mollie = mollie,
-                Embedded = form != UpgradePage.FormFields,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
                 Problem = problem switch
                 {
                     ProblemDeclined => "That did not work: the card was declined, or not confirmed with your bank. Try " +
                                        "again, or use another card.",
-                    ProblemUnreachable => "We could not reach our payment provider just now. Please try again.",
-                    ProblemTries => TooManyTries,
                     ProblemCardUsed => $"That card has already verified {VerificationService.IdentitiesPerCard} identities. " +
                                        "Use another card.",
                     _ => null,
@@ -102,39 +96,8 @@ public static class VerifyPages
             });
         });
 
-        // The card fields' token. There is no amount to choose: the check is always for $0
-        app.MapPost(Card, async (HttpContext context, [FromForm] string? cardToken, [FromForm] bool? keepCard,
-            VerificationService verifications) =>
-        {
-            var (who, refusal) = await GateAsync(context);
-            if (who is not { } signedIn)
-            {
-                return refusal!;
-            }
-
-            if (!MollieClient.IsCardToken(cardToken))
-            {
-                return Results.Redirect($"{CardFields}&problem={ProblemDeclined}");
-            }
-            try
-            {
-                var (check, confirmUrl) = await verifications.StartAsync(signedIn.Identity, cardToken!, keepCard == true,
-                    id => DoneUrl(context, id));
-                return Results.Redirect(confirmUrl ?? $"{Root}/done?check={check.Id}");
-            }
-            catch (TooManyTriesException)
-            {
-                return Results.Redirect($"{CardFields}&problem={ProblemTries}");
-            }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
-            {
-                Logger(context).LogWarning("{identity} could not start a card check: {error}", signedIn.Identity, e.Message);
-                return Results.Redirect($"{CardFields}&problem={ProblemUnreachable}");
-            }
-        });
-
-        // The new card form (checkout-embedded.js): a checkout session to open it with, as JSON. 503 makes the page fall
-        // back to the card fields
+        // The card form (checkout-embedded.js): a checkout session to open it with, as JSON. There is no amount to
+        // choose: the check is always for $0
         app.MapPost(Session, async (HttpContext context, IFormCollection form, VerificationService verifications) =>
         {
             var (who, _) = await GateAsync(context);
@@ -203,15 +166,14 @@ public static class VerifyPages
                 Logger(context).LogWarning("Card check {id}: could not ask Mollie how it stands: {error}", found.Id, e.Message);
             }
 
-            var form = found.SessionId == null ? $"{CardFields}&" : $"{Card}?";
             return outcome switch
             {
                 CardCheckOutcome.Verified => Results.Redirect(Root),
                 CardCheckOutcome.Waiting => UpgradePage.Message(StatusCodes.Status202Accepted, "Checking your card",
                     "Your bank has yet to answer, which usually takes a minute. Nothing is charged.", "Check again",
                     $"{Root}/done?check={found.Id}"),
-                CardCheckOutcome.CardUsed => Results.Redirect($"{form}problem={ProblemCardUsed}"),
-                _ => Results.Redirect($"{form}problem={ProblemDeclined}"),
+                CardCheckOutcome.CardUsed => Results.Redirect($"{Card}?problem={ProblemCardUsed}"),
+                _ => Results.Redirect($"{Card}?problem={ProblemDeclined}"),
             };
         });
     }
