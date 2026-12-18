@@ -6,7 +6,6 @@
 
   const loading = document.getElementById("card-loading");
   const problem = document.getElementById("card-problem");
-  const fallback = document.getElementById("card-fallback");
 
   // "Save this card for later", where there is one: Mollie's button sends nothing of this page's, so the server is told as
   // it changes (the box is off while it is being told, so it reads as sent)
@@ -60,16 +59,11 @@
     return;
   }
 
-  // A form that never says it is ready: offer the other one, but leave this one be, in case it is only slow
-  const slow = setTimeout(() => { fallback.hidden = false; }, 12000);
   try {
     const checkout = window.Mollie.Checkout(token, { locale: "en-US" });
     await checkout.create("card-component").mount(document.getElementById("mollie-card"));
-    clearTimeout(slow);
     loading.hidden = true;
-    fallback.hidden = true;
   } catch (error) {
-    clearTimeout(slow);
     console.error(error);
     useFields();
   }
