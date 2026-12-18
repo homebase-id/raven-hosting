@@ -1,5 +1,5 @@
-// The embedded checkout: Mollie's new card form (beta), which takes the card, confirms it with the bank and sends the
-// buyer on to /upgrade/paid, all from frames on this page. The server makes the checkout session it opens with.
+// Mollie's card form, which takes the card, confirms it with the bank and sends the buyer on to the page the session
+// names, all from frames on this page. The server makes the checkout session it opens with.
 (async () => {
   const form = document.getElementById("embedded-checkout");
   if (!form) return;
@@ -30,10 +30,14 @@
   }
 
   // Nothing has been paid yet wherever this is used: it only runs before the card form is there
-  const useFields = () => location.replace(form.dataset.fallback);
+  const cannotLoad = (message) => {
+    loading.hidden = true;
+    problem.textContent = message || "We couldn't load the card form. Please try again in a moment.";
+    problem.hidden = false;
+  };
 
   if (!window.Mollie || typeof window.Mollie.Checkout !== "function") {
-    useFields();
+    cannotLoad();
     return;
   }
 
@@ -44,18 +48,11 @@
       body: new URLSearchParams(new FormData(form)),
       headers: { Accept: "application/json" },
     });
-    if (response.status === 503) {
-      useFields();
-      return;
-    }
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error);
     token = answer.clientAccessToken;
   } catch (error) {
-    loading.hidden = true;
-    problem.textContent = (error instanceof TypeError || error instanceof SyntaxError ? "" : error.message) ||
-      "The card form could not be loaded. Nothing was charged; please load the page again.";
-    problem.hidden = false;
+    cannotLoad(error instanceof TypeError || error instanceof SyntaxError ? "" : error.message);
     return;
   }
 
@@ -65,6 +62,6 @@
     loading.hidden = true;
   } catch (error) {
     console.error(error);
-    useFields();
+    cannotLoad();
   }
 })();

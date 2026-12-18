@@ -3,12 +3,10 @@ namespace Raven.Hosting;
 /// <summary>
 /// Card payments by Mollie (README, "Payments"), on top of the subscriptions tracked here:
 /// <list type="bullet">
-/// <item>Buying: the checkout's card fields are Mollie's and give a card token; with it a first payment is made, which
-/// saves the card on the buyer's Mollie customer. The buyer confirms it with their bank on Mollie's page and comes back
-/// to <c>/upgrade/paid</c>. Paid, it buys the plan (<see cref="SubscriptionService.BuyAsync"/>).</item>
-/// <item>Or, if the buyer chooses to pay on our page (a trial), Mollie's new card form on a checkout session: the bank's
-/// confirmation is on our page too. Mollie makes the payments, so they are found by the Id here in their metadata
-/// (<see cref="StartSessionAsync"/>).</item>
+/// <item>Buying, saving a card, or paying an invoice with a new card: Mollie's card form on a checkout session, for a
+/// first payment, which saves the card on the buyer's Mollie customer. The card and the bank's confirmation are in
+/// Mollie's frames on our page; Mollie makes the payments, so they are found by the Id here in their metadata
+/// (<see cref="StartSessionAsync"/>). Paid, it buys the plan (<see cref="SubscriptionService.BuyAsync"/>).</item>
 /// <item>Renewing: once an invoice is due, the saved card is charged, up to <see cref="MostTries"/> times a day apart.
 /// Paid, it pays the invoice (<see cref="SubscriptionService.PayAsync"/>). Never paid, the subscription runs out
 /// through its grace as before.</item>
@@ -63,33 +61,6 @@ public class PaymentService(
     private string? WebhookUrl => site.UrlOf(WebhookPath);
 
     /// <summary>
-    /// Starts paying for a plan with the token from the card fields. Returns the payment and where the buyer goes to
-    /// confirm it with their bank; with no such page, they go straight to <paramref name="returnUrl"/>'s page.
-    /// </summary>
-    /// <param name="returnUrl">Where they come back to, given the payment's Id here</param>
-    public async Task<(CardPayment Payment, string? CheckoutUrl)> StartPurchaseAsync(string identity, Plan plan,
-        PlanPrice price, string? host, string cardToken, Func<long, string> returnUrl)
-    {
-        var customerId = await CustomerAsync(identity);
-        var payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now, customerId);
-        try
-        {
-            var made = await mollie.CreateFirstPaymentAsync(customerId, price.AmountCents,
-                $"Raven Hosting {plan.Name}, {price.Text}", cardToken, returnUrl(payment.Id),
-                WebhookUrl, new { payment = payment.Id, identity });
-            await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
-            logger.LogInformation("Payment {id} ({mollieId}) started: {identity} buying {planId} for {price}", payment.Id,
-                made.Id, identity, plan.Id, price.Text);
-            return ((await store.GetAsync(payment.Id))!, made.CheckoutUrl);
-        }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
-        {
-            await store.SetStatusAsync(payment.Id, "error", e.Message);
-            throw;
-        }
-    }
-
-    /// <summary>
     /// Pays for a plan with the owner's saved card: no card form, and no bank page (should their bank want one, the
     /// charge is declined, and they pay with the card form instead). Returns the payment as it is now, usually settled;
     /// a second click within a few minutes returns the first one's payment rather than charging again.
@@ -136,12 +107,58 @@ public class PaymentService(
     /// buyer's browser. Loading the checkout again goes on with the session there is, so two tabs do not pay twice.
     /// </summary>
     /// <param name="returnUrl">Where Mollie sends them once paid, given the payment's Id here</param>
-    public async Task<string> StartSessionAsync(string identity, Plan plan, PlanPrice price, string? host,
-        Func<long, string> returnUrl)
+    public Task<string> StartSessionAsync(string identity, Plan plan, PlanPrice price, string? host,
+        Func<long, string> returnUrl) =>
+        SessionAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host,
+            $"Raven Hosting {plan.Name}, {price.Text}", returnUrl);
+
+    /// <summary>
+    /// Saves a new card for the owner (Your plan, "Add a new card"): a checkout session for a $0 first payment on their own
+    /// customer. Once it works the card is their saved card, and the one before it is taken off.
+    /// </summary>
+    /// <param name="returnUrl">Where Mollie sends them back to, given the payment's Id here</param>
+    public Task<string> StartSavingCardSessionAsync(string identity, Func<long, string> returnUrl) =>
+        SessionAsync(PaymentKind.Card, identity, "", new PlanPrice(0, 0), null, null,
+            "Raven Hosting card check, nothing is charged", returnUrl);
+
+    /// <summary>
+    /// Pays an open invoice with a new card: a checkout session for a first payment, so the card is saved for the renewals
+    /// after it. Null when the invoice is not the owner's to pay, or a payment for it is under way.
+    /// </summary>
+    /// <param name="returnUrl">Where Mollie sends them back to, given the payment's Id here</param>
+    public async Task<string?> StartPayingInvoiceSessionAsync(string identity, long invoiceId, Func<long, string> returnUrl)
+    {
+        var invoice = await subscriptionStore.GetInvoiceAsync(invoiceId);
+        var subscription = invoice == null ? null : await subscriptionStore.GetAsync(invoice.SubscriptionId);
+        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
+            subscription.Owner != identity)
+        {
+            return null;
+        }
+
+        // Earlier sessions for it are asked after first, as the card may have gone through on one; one still unused is
+        // not a payment under way, and is gone on with if it is open
+        foreach (var payment in await store.ForInvoiceAsync(invoice.Id))
+        {
+            var now = payment is { SessionId: not null, Status: "new" } ? await SettleAsync(payment) : payment;
+            if (now.Status == "paid" || now.IsInFlight && !(now.SessionId != null && now.Status == "new"))
+            {
+                return null;
+            }
+        }
+        var planName = (await planStore.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
+        return await SessionAsync(PaymentKind.Invoice, identity, invoice.PlanId, invoice.Price, invoice.Id, null,
+            $"Raven Hosting {planName}, {invoice.Price.Text}, invoice {invoice.Id}", returnUrl);
+    }
+
+    // A checkout session for a first payment on the owner's customer, which saves the card: a purchase, an invoice, or only
+    // the card ($0). Loading the page again goes on with the open session there is, so two tabs do not pay twice
+    private async Task<string> SessionAsync(string kind, string identity, string planId, PlanPrice price, long? invoiceId,
+        string? host, string description, Func<long, string> returnUrl)
     {
         // Not one made on a customer they no longer pay as: the card it saves would not be the one renewals charge
         var customerId = await CustomerAsync(identity);
-        if (await store.UnusedSessionAsync(identity, plan.Id, price) is { } unused &&
+        if (await store.UnusedSessionAsync(kind, identity, planId, price, invoiceId) is { } unused &&
             (unused.CustomerId == null || unused.CustomerId == customerId))
         {
             var existing = await mollie.GetSessionAsync(unused.SessionId!);
@@ -151,15 +168,14 @@ public class PaymentService(
             }
         }
 
-        var payment = await store.AddAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host, Now, customerId);
+        var payment = await store.AddAsync(kind, identity, planId, price, invoiceId, host, Now, customerId);
         try
         {
-            var session = await mollie.CreateSessionAsync(customerId, price.AmountCents,
-                $"Raven Hosting {plan.Name}, {price.Text}", returnUrl(payment.Id), WebhookUrl,
-                new { payment = payment.Id, identity });
+            var session = await mollie.CreateSessionAsync(customerId, price.AmountCents, description, returnUrl(payment.Id),
+                WebhookUrl, new { payment = payment.Id, invoice = invoiceId, identity });
             await store.SetSessionIdAsync(payment.Id, session.Id);
-            logger.LogInformation("Payment {id} (checkout session {session}) started: {identity} buying {planId} for {price}",
-                payment.Id, session.Id, identity, plan.Id, price.Text);
+            logger.LogInformation("Payment {id} (checkout session {session}) started: {identity}, {kind} {planId} for {price}",
+                payment.Id, session.Id, identity, kind, planId, price.Text);
             return session.ClientAccessToken;
         }
         catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
@@ -167,38 +183,6 @@ public class PaymentService(
             await store.SetStatusAsync(payment.Id, "error", e.Message);
             throw;
         }
-    }
-
-    /// <summary>
-    /// Saves a new card for the owner (Your plan, "Add a new card"): a $0 first payment on their own customer, with the
-    /// token from the card fields. Once it works the card is their saved card, and the one before it is taken off.
-    /// Returns the payment and where they confirm it with their bank, if anywhere.
-    /// </summary>
-    /// <param name="returnUrl">Where they come back to, given the payment's Id here</param>
-    public Task<(CardPayment Payment, string? CheckoutUrl)> StartSavingCardAsync(string identity, string cardToken,
-        Func<long, string> returnUrl) =>
-        StartFirstPaymentAsync(PaymentKind.Card, identity, "", new PlanPrice(0, 0), null,
-            "Raven Hosting card check, nothing is charged", cardToken, returnUrl);
-
-    /// <summary>
-    /// Pays an open invoice with a new card, with the token from the card fields: a first payment, so the card is saved
-    /// for the renewals after it. Null when the invoice is not the owner's to pay, or a payment for it is under way.
-    /// </summary>
-    /// <param name="returnUrl">Where they come back to, given the payment's Id here</param>
-    public async Task<(CardPayment Payment, string? CheckoutUrl)?> StartPayingInvoiceAsync(string identity, long invoiceId,
-        string cardToken, Func<long, string> returnUrl)
-    {
-        var invoice = await subscriptionStore.GetInvoiceAsync(invoiceId);
-        var subscription = invoice == null ? null : await subscriptionStore.GetAsync(invoice.SubscriptionId);
-        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
-            subscription.Owner != identity ||
-            (await store.ForInvoiceAsync(invoice.Id)).Any(p => p.IsInFlight || p.Status == "paid"))
-        {
-            return null;
-        }
-        var planName = (await planStore.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
-        return await StartFirstPaymentAsync(PaymentKind.Invoice, identity, invoice.PlanId, invoice.Price, invoice.Id,
-            $"Raven Hosting {planName}, {invoice.Price.Text}, invoice {invoice.Id}", cardToken, returnUrl);
     }
 
     /// <summary>
@@ -476,31 +460,18 @@ public class PaymentService(
         }
     }
 
-    // A first payment by card on the owner's customer, which saves the card: an invoice, or only the card ($0)
-    private async Task<(CardPayment Payment, string? CheckoutUrl)> StartFirstPaymentAsync(string kind, string identity,
-        string planId, PlanPrice price, long? invoiceId, string description, string cardToken, Func<long, string> returnUrl)
-    {
-        var customerId = await CustomerAsync(identity);
-        var payment = await store.AddAsync(kind, identity, planId, price, invoiceId, null, Now);
-        try
-        {
-            var made = await mollie.CreateFirstPaymentAsync(customerId, price.AmountCents, description, cardToken,
-                returnUrl(payment.Id), WebhookUrl, new { payment = payment.Id, invoice = invoiceId, identity });
-            await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
-            logger.LogInformation("Payment {id} ({mollieId}) started: {identity}, {kind} with a new card", payment.Id,
-                made.Id, identity, kind);
-            return ((await store.GetAsync(payment.Id))!, made.CheckoutUrl);
-        }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
-        {
-            await store.SetStatusAsync(payment.Id, "error", e.Message);
-            throw;
-        }
-    }
-
     // Saving a card: nothing to apply. Done once the card works (a $0 payment may only be authorized)
     private async Task<CardPayment> SettleCardAsync(MolliePayment remote, CardPayment payment)
     {
+        // On a checkout session: the try it is now, unless one has already saved the card
+        if (payment.AppliedAt != null)
+        {
+            return payment;
+        }
+        if (payment.SessionId != null && payment.MollieId != remote.Id)
+        {
+            await store.SetMollieIdAsync(payment.Id, remote.Id, payment.Status);
+        }
         if (remote.Status != payment.Status)
         {
             await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);

@@ -182,21 +182,7 @@ public class VerificationService(
     // The $0 check
     //
 
-    /// <summary>Starts a check with the token from the card fields; where they go to confirm it with their bank, if anywhere</summary>
-    /// <param name="keepCard">Whether to keep the card as their saved card, once it verifies them</param>
-    /// <param name="returnUrl">Where they come back to, given the check's Id</param>
-    public async Task<(CardCheck Check, string? ConfirmUrl)> StartAsync(string identity, string cardToken, bool keepCard,
-        Func<long, string> returnUrl)
-    {
-        // Counted first: one Mollie refuses is a try too
-        var check = await CheckAsync(identity, countTry: true);
-        await store.SetKeepCardAsync(check.Id, keepCard);
-        var payment = await mollie.CreateFirstPaymentAsync(check.CustomerId, 0, Description, cardToken,
-            returnUrl(check.Id), WebhookUrl(check), Metadata(check));
-        return (check, payment.CheckoutUrl);
-    }
-
-    /// <summary>Starts a check with Mollie's new card form, or goes on with the one under way: what opens the form</summary>
+    /// <summary>Starts a check with Mollie's card form, or goes on with the one under way: what opens the form</summary>
     /// <param name="keepCard">Whether to keep the card as their saved card, once it verifies them</param>
     public async Task<string> StartSessionAsync(string identity, bool keepCard, Func<long, string> returnUrl)
     {
@@ -209,7 +195,7 @@ public class VerificationService(
 
         var session = await mollie.CreateSessionAsync(check.CustomerId, 0, Description, returnUrl(check.Id),
             WebhookUrl(check), Metadata(check));
-        // Counted after: the page falls back to the card fields when Mollie refuses
+        // Counted after: a session Mollie refuses is no try of a card
         await store.AddTryAsync(check.Id);
         await store.SetSessionAsync(check.Id, session.Id);
         return session.ClientAccessToken;

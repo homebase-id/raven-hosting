@@ -1,79 +1,39 @@
-@* Mollie's card form, in frames from js.mollie.com: the card never reaches this service. Its new one, which confirms
-   with the bank without leaving the page (checkout-embedded.js); only when that cannot load, its card fields, which
-   give a single-use token (checkout.js) *@
-@if (Embedded)
-{
-    @* Mollie's form has its own button, in its frame. This one only asks for the checkout session, and is never submitted *@
-    <div class="card checkout">
-        <form id="embedded-checkout" data-session="@SessionUrl" data-fallback="@FieldsUrl" data-keep="@KeepUrl">
-            <AntiforgeryField Token="Antiforgery" />
-            @* Above the card: the form's own button is at its foot, in its frame *@
-            @ChildContent
-            <p class="muted" id="card-loading" role="status">Loading the card form…</p>
-            <div id="mollie-card"></div>
-        </form>
-        <p class="problem" role="alert" id="card-problem" hidden></p>
-        <p class="hint">@Privacy</p>
-        <noscript><p class="problem">This needs JavaScript. Turn it on and load this page again.</p></noscript>
-        <div class="actions">
-            <a class="button secondary" href="@BackUrl">Back</a>
-        </div>
-    </div>
-    <script src="https://js.mollie.com/v2/mollie.js"></script>
-    <script src="/assets/checkout-embedded.js"></script>
-}
-else
-{
-    @* Only ChildContent's fields and cardToken are sent; the fields below are frames the page cannot read *@
-    <form method="post" action="@Action" class="card checkout" id="card-form"
-          data-profile="@MollieProfileId" data-testmode="@(MollieTestMode ? "true" : "false")">
+@* Mollie's card form, in frames from js.mollie.com: it takes the card and confirms it with the bank without leaving the
+   page (checkout-embedded.js), so the card never reaches this service. Mollie's form has its own button, in its frame;
+   this form only asks for the checkout session, and is never submitted *@
+<div class="card checkout">
+    <form id="embedded-checkout" data-session="@SessionUrl" data-keep="@KeepUrl">
         <AntiforgeryField Token="Antiforgery" />
-        <input type="hidden" name="cardToken">
-        <div class="card-field"><span>Name on card</span><div id="card-holder"></div><p class="field-error" id="card-holder-error"></p></div>
-        <div class="card-field"><span>Card number</span><div id="card-number"></div><p class="field-error" id="card-number-error"></p></div>
-        <div class="row">
-            <div class="card-field"><span>Expiry</span><div id="expiry-date"></div><p class="field-error" id="expiry-date-error"></p></div>
-            <div class="card-field"><span>CVC</span><div id="verification-code"></div><p class="field-error" id="verification-code-error"></p></div>
-        </div>
+        @* Above the card: the form's own button is at its foot, in its frame *@
         @ChildContent
-        <p class="problem" role="alert" id="card-problem" hidden></p>
-        <p class="hint">@Privacy</p>
-        <div class="actions">
-            <button type="submit">@Submit</button>
-            <a class="button secondary" href="@BackUrl">Back</a>
-        </div>
+        <p class="muted" id="card-loading" role="status">Loading the card form…</p>
+        <div id="mollie-card"></div>
     </form>
-    <script src="https://js.mollie.com/v1/mollie.js"></script>
-    <script src="/assets/checkout.js"></script>
-}
+    <p class="problem" role="alert" id="card-problem" hidden></p>
+    <p class="hint">@Privacy</p>
+    <noscript><p class="problem">This needs JavaScript. Turn it on and load this page again.</p></noscript>
+    <div class="actions">
+        <a class="button secondary" href="@BackUrl">Back</a>
+    </div>
+</div>
+<script src="https://js.mollie.com/v2/mollie.js"></script>
+<script src="/assets/checkout-embedded.js"></script>
 
 @code {
     private const string Privacy = "Your card details go straight to our payment provider, Mollie; we never see them. " +
                                    "Your bank may ask you to confirm.";
 
-    /// <summary>Where the card fields' token is posted</summary>
-    [Parameter, EditorRequired] public string Action { get; set; } = "";
-
-    /// <summary>Where the new card form's checkout session is asked for</summary>
+    /// <summary>Where the card form's checkout session is asked for</summary>
     [Parameter, EditorRequired] public string SessionUrl { get; set; } = "";
-
-    /// <summary>This page with the card fields, for when the new card form cannot load</summary>
-    [Parameter, EditorRequired] public string FieldsUrl { get; set; } = "";
     [Parameter, EditorRequired] public string BackUrl { get; set; } = "";
-
-    /// <summary>The card fields' button</summary>
-    [Parameter, EditorRequired] public string Submit { get; set; } = "";
-    [Parameter] public bool Embedded { get; set; }
-    [Parameter, EditorRequired] public string MollieProfileId { get; set; } = "";
-    [Parameter] public bool MollieTestMode { get; set; }
     [Parameter, EditorRequired] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
 
     /// <summary>
-    /// With a "Save this card for later" box in ChildContent: where the new card form tells whether it is ticked, as
+    /// With a "Save this card for later" box in ChildContent: where the card form tells whether it is ticked, as
     /// Mollie's own button sends nothing of this page's
     /// </summary>
     [Parameter] public string? KeepUrl { get; set; }
 
-    /// <summary>Fields sent along: hidden ones, or the box to keep the card</summary>
+    /// <summary>Fields sent with the session request: hidden ones, or the box to keep the card</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
 }

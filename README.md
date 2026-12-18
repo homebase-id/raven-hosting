@@ -332,17 +332,27 @@ and a recipient (see [Configuration](#configuration)); the startup log says whic
 
 ## Payments
 
-Cards are taken through Mollie, and the card never reaches this service. The checkout's card fields are Mollie
-Components: frames from `js.mollie.com` (`wwwroot/assets/checkout.js`) that hand the page a single-use card token
-(`tkn_…`), which is all the form posts. With it the service (`PaymentService`, `MollieClient`):
+Cards are taken through Mollie, and the card never reaches this service. Every card form (checkout, verifying, Your
+plan) is Mollie's card form (`card-component`, Mollie.js v2: [guide](https://docs.mollie.com/docs/custom-checkout-components)),
+in frames from `js.mollie.com`, which takes the card and shows the bank's confirmation (3-D Secure) on our page
+(`wwwroot/assets/checkout-embedded.js`, `CardForm`). The page asks this service for a Mollie checkout session
+(`POST /upgrade/checkout/session`, `/account/verify/session`, `/account/card/session`), and opens the form with its
+token. The service (`PaymentService`, `MollieClient`):
 
 1. makes the buyer a Mollie customer, once per identity (`mollie_customers`);
-2. makes a **first** payment by card on that customer, which saves the card for renewals, and sends the buyer to
-   Mollie's page to confirm it with their bank (3-D Secure);
+2. makes the session for a **first** payment by card on that customer, which saves the card for renewals. Mollie
+   makes the payment itself, and the session does not say which: the service finds it by the Id here in the
+   payment's `metadata`, from the webhook or among the customer's payments, and checks its buyer and amount. Loading
+   the page again goes on with the session that is open;
 3. hears it is paid, from whichever comes first: the buyer's return to `/upgrade/paid`, Mollie's webhook
    (`POST /payments/mollie-webhook`, which carries only the payment's Id, so its status is asked of Mollie), or the
    worker, which asks after open payments every round. Paid, it buys the plan, `PaidBy` `mollie` and the `tr_` Id as
    the reference, once. Declined, the buyer is back at the checkout to try again.
+
+If Mollie refuses the session or its form cannot load, the page says so ("We couldn't load the card form"); there is
+no other card form. Not yet known: whether accounts may use it live, and whether its first payments save the card in
+USD. Mollie says its test mode is limited: there every card shows as Mastercard (its docs say so), and the expiry
+shown has not matched the one entered.
 
 Renewals: once an invoice is due, the worker charges it to the saved card (a **recurring** payment), up to 3 times,
 a day apart; owners can also pay an open invoice on `/account`, which charges the saved card the same way, or pay it
@@ -359,7 +369,7 @@ expires 08/2028". One that has expired, or was made with the other key (test or 
   verifying (the check's customer then becomes the owner's), or by **Add a card** on Your plan. Only the newest is
   kept: the cards before it are taken off. The checkout says, under the card form, that a new card is kept for
   renewals, by Mollie (PCI DSS Level 1), with only a reference here.
-- **Add a card** (`/account/card`, also **Replace it**): Mollie's card fields, then a $0 first payment on the owner's
+- **Add a card** (`/account/card`, also **Replace it**): Mollie's card form, a $0 first payment on the owner's
   customer (kind `card` in `card_payments`, charging nothing), confirmed with their bank; back at
   `/account/card/back`, once it is paid or authorized, the card is the saved card.
 - **The checkout** offers it first: **Pay $5 with Visa ending 4242** makes a recurring payment on it, with no card form
@@ -377,18 +387,6 @@ expires 08/2028". One that has expired, or was made with the other key (test or 
   Card column and **Won't renew** (auto-renew on, but no saved card, one that expires before the renewal, or a
   declined charge; also in the CSV, `saved_card` and `wont_renew`). A card taken off in Mollie's dashboard shows
   until the owner's card is next asked of Mollie.
-
-### Embedded checkout (trial)
-
-The checkout shows Mollie's new card form (`card-component`, Mollie.js v2, **beta**:
-[guide](https://docs.mollie.com/docs/custom-checkout-components)), which takes the card and
-also shows the bank's confirmation on our page (`wwwroot/assets/checkout-embedded.js`). The page asks
-`POST /upgrade/checkout/session` for a Mollie checkout session, for a first payment on the buyer's customer, and opens
-the form with its token. Mollie makes the payment itself, and the session does not say which: the service finds it by
-the Id here in the payment's `metadata`, from the webhook or among the customer's payments, and checks its buyer and
-amount. Paid, the rest is as above. If Mollie refuses the session or the form cannot load, the buyer gets the card
-fields (`&form=fields`). Not yet known: whether accounts may use it live, whether cards ever leave the page, and
-whether its first payments save the card in USD. Mollie says its test mode is limited.
 
 ### Invoices
 
@@ -410,7 +408,7 @@ Each payment is kept in `card_payments`. One paid but not applied (the plan chan
 longer fit) is logged as an error and keeps its `problem`: refund it in Mollie's dashboard.
 
 Off without `RavenHosting__Mollie__ApiKey` and `__ProfileId`, and the checkout is the test one; the startup log says
-which. A `test_` key puts the card fields in test mode, where only the test cards in Mollie's docs work
+which. A `test_` key puts the card form in test mode, where only the test cards in Mollie's docs work
 (any future expiry and CVC). Mollie can only reach the webhook on the public domain; elsewhere (development) the
 worker and the return page settle payments without it. Prices are charged in USD, so the Mollie profile must have
 cards enabled for USD. Who may buy (`/api/v1/purchases`) still applies.
@@ -591,7 +589,7 @@ more than 10,000 waiting, new ones are dropped and logged; a failed write is log
 | `RavenHosting__ReportMail__From` | required with the key; the sender, on a domain SMTP2GO has verified, e.g. `no-reply@ravenhosting.cloud` |
 | `RavenHosting__ReportMail__To__0`, `__1`, ... | required with the key; who gets the notices, e.g. `info@homebase.id` |
 | `RavenHosting__Mollie__ApiKey` | optional, secret; a Mollie `test_` or `live_` API key. Neither Mollie setting: [payments](#payments) are off and the checkout is a test one; only one: startup fails |
-| `RavenHosting__Mollie__ProfileId` | required with the key; the website profile's `pfl_` Id, public (the card fields use it) |
+| `RavenHosting__Mollie__ProfileId` | required with the key; the website profile's `pfl_` Id, public |
 
 SQLite means **one instance**, and the database file should be backed up (the analytics file need not be).
 

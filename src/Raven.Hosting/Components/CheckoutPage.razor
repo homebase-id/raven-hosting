@@ -67,10 +67,8 @@
             </form>
             <h2 class="other-card">Or use a different card</h2>
         }
-        <CardForm Action="@($"{UpgradePage.Root}/checkout")" SessionUrl="@($"{UpgradePage.Root}/checkout/session")"
-                  FieldsUrl="@UpgradePage.FieldsUrl(Plan.Id, Price.Months)"
-                  BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)" Submit="@($"Pay {Price.Amount}")" Embedded="Embedded"
-                  MollieProfileId="@MollieProfileId" MollieTestMode="MollieTestMode" Antiforgery="Antiforgery">
+        <CardForm SessionUrl="@($"{UpgradePage.Root}/checkout/session")" BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)"
+                  Antiforgery="Antiforgery">
             <input type="hidden" name="planId" value="@Plan.Id">
             <input type="hidden" name="months" value="@Price.Months">
             @* A first payment saves the card on their customer, for the renewals: said, as when verifying *@
@@ -92,12 +90,9 @@
     [Parameter] public long Until { get; set; }
     [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
 
-    /// <summary>Mollie's website profile Id, for its card fields; null for the test checkout</summary>
+    /// <summary>Mollie's website profile Id, when cards are taken by Mollie; null for the test checkout</summary>
     [Parameter] public string? MollieProfileId { get; set; }
     [Parameter] public bool MollieTestMode { get; set; }
-
-    /// <summary>Mollie's new card form rather than its card fields</summary>
-    [Parameter] public bool Embedded { get; set; }
 
     /// <summary>Whether buying also verifies them: they are not yet</summary>
     [Parameter] public bool AlsoVerifies { get; set; }
