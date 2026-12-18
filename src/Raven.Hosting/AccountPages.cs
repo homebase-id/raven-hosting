@@ -71,8 +71,8 @@ public static class AccountPages
                 ["Billing"] = await billing.ForAsync(signedIn.Identity),
                 ["Options"] = options,
                 ["Antiforgery"] = antiforgery.GetAndStoreTokens(context),
-                ["Done"] = Text(done),
-                ["Error"] = Text(error),
+                ["Done"] = Notice.Read(context, done),
+                ["Error"] = Notice.Read(context, error),
             });
         });
 
@@ -250,7 +250,7 @@ public static class AccountPages
             }
             if (session.Read(context) is not { } signedIn)
             {
-                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextInvoice(id)));
             }
             return await InvoiceViewAsync(store, plans, billing, id, signedIn.Identity) is { } view
                 ? UpgradePage.Show<InvoicePage>(new { View = view })
@@ -437,7 +437,7 @@ public static class AccountPages
             Title = invoice == null ? "Add a new card" : "Pay with a new card",
             Amount = invoice == null ? "$0.00" : invoice.Price.Amount,
             What = invoice == null
-                ? "We only check that the card works: nothing is charged. It replaces the card you saved before."
+                ? "We only check that the card works: nothing is charged. If you have a saved card, this one replaces it."
                 : $"Your {planName} plan, {Day(invoice.PeriodStart)} to {Day(invoice.PeriodEnd)}.",
             SessionUrl = invoice == null ? $"{Root}/card/session" : $"{Root}/invoices/{invoice.Id}/card/session",
             Mollie = services.GetRequiredService<MollieOptions>(),
@@ -530,10 +530,7 @@ public static class AccountPages
         await subscriptions.OwnedByAsync(identity) ??
         throw new SubscriptionRefusedException("You do not pay for a plan.");
 
-    private static IResult Back(string? done = null, string? error = null) =>
-        Results.Redirect(done != null ? $"{Root}?done={Uri.EscapeDataString(done)}"
-            : error != null ? $"{Root}?error={Uri.EscapeDataString(error)}"
-            : Root);
+    private static IResult Back(string? done = null, string? error = null) => new Notice(Root, done, error);
 
     private static IResult NoLongerWorks() => UpgradePage.Message(StatusCodes.Status404NotFound, "Cannot join",
         "This link does not work. Ask whoever sent it for a new one.");

@@ -34,7 +34,13 @@ public class UpgradeSession(IDataProtectionProvider dataProtection)
 
         try
         {
-            return JsonSerializer.Deserialize<Data>(_protector.Unprotect(cookie));
+            var data = JsonSerializer.Deserialize<Data>(_protector.Unprotect(cookie, out var expires));
+            // Renewed while in use: an hour from the last visit, not from signing in
+            if (data != null && expires - DateTimeOffset.UtcNow < Lifetime / 2 && !context.Response.HasStarted)
+            {
+                Write(context, data);
+            }
+            return data;
         }
         catch (Exception e) when (e is CryptographicException or JsonException or FormatException)
         {
@@ -111,11 +117,15 @@ public static class UpgradePage
     /// they see why (the public page button on their Homebase adds &amp;next=verify to its upgrade link)</summary>
     public const string NextVerify = "verify";
 
+    /// <summary>The value of next that goes back to one of the owner's invoices: invoices/&lt;id&gt;</summary>
+    public static string NextInvoice(long id) => $"invoices/{id}";
+
     /// <summary>The value of next that goes back to a join link: join/&lt;token&gt;</summary>
     public static string NextJoin(string token) => $"join/{token}";
 
     /// <summary>
-    /// Where a value of next goes after signing in: the admin pages, /account, or a join link; null for anything else
+    /// Where a value of next goes after signing in: the admin pages, /account, an invoice, or a join link; null for
+    /// anything else
     /// (a plan Id, which goes on to confirming it, or nothing)
     /// </summary>
     public static string? NextPath(string? next) => next switch
@@ -125,6 +135,8 @@ public static class UpgradePage
         NextVerify => VerifyPages.Root,
         _ when next != null && next.StartsWith("join/", StringComparison.Ordinal) &&
                System.Text.RegularExpressions.Regex.IsMatch(next[5..], "^[A-Za-z0-9_-]{20,64}$") => "/" + next,
+        _ when next != null && next.StartsWith("invoices/", StringComparison.Ordinal) &&
+               System.Text.RegularExpressions.Regex.IsMatch(next[9..], "^[0-9]{1,18}$") => $"{AccountPages.Root}/{next}",
         _ => null,
     };
 

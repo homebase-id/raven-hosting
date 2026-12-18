@@ -224,12 +224,14 @@ public class PaymentStore
     /// session, not yet paid for
     /// </summary>
     public async Task<CardPayment?> UnusedSessionAsync(string kind, string identity, string planId, PlanPrice price,
-        long? invoiceId) =>
+        long? invoiceId, string customerId, long after) =>
         (await SelectAsync(" WHERE kind = @kind AND session_id IS NOT NULL AND status = 'new' AND identity = @identity " +
                            "AND plan_id = @planId AND term_months = @months AND amount_cents = @cents " +
-                           "AND invoice_id IS @invoice ORDER BY id DESC LIMIT 1",
+                           "AND invoice_id IS @invoice AND customer_id = @customer AND created_at > @after " +
+                           "ORDER BY id DESC LIMIT 1",
             ("@kind", kind), ("@identity", identity), ("@planId", planId), ("@months", price.Months),
-            ("@cents", price.AmountCents), ("@invoice", (object?)invoiceId ?? DBNull.Value)))
+            ("@cents", price.AmountCents), ("@invoice", (object?)invoiceId ?? DBNull.Value), ("@customer", customerId),
+            ("@after", after)))
         .FirstOrDefault();
 
     /// <summary>

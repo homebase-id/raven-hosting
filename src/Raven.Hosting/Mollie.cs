@@ -79,7 +79,7 @@ public record MollieCard(string MandateId, string? Label, string? LastDigits, Da
 /// <summary>One try at a checkout with Mollie's new card form (beta)</summary>
 /// <param name="ClientAccessToken">What the buyer's browser opens the card form with; only for the buyer</param>
 /// <param name="Status">open, completed or expired</param>
-public record MollieSession(string Id, string ClientAccessToken, string Status);
+public record MollieSession(string Id, string ClientAccessToken, string Status, string? CustomerId = null);
 
 /// <summary>
 /// The few calls to Mollie's API this service makes: customers, so renewals can charge the card saved with the first

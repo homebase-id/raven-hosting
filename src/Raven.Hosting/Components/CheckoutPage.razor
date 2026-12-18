@@ -65,7 +65,7 @@
                     <button type="submit">Pay @Price.Amount with @SavedCard.Name</button>
                 </div>
             </form>
-            <h2 class="other-card">Or use a different card</h2>
+            <h2 class="other-card">Pay with a different card</h2>
         }
         <CardForm SessionUrl="@($"{UpgradePage.Root}/checkout/session")" BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)"
                   Antiforgery="Antiforgery">

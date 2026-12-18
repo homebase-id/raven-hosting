@@ -459,7 +459,7 @@ Where an owner gets a bigger plan. Their owner console sends them to
 2. **Callback** (`/upgrade/youauth-callback`): the state is taken once; the service derives the exchange secret,
    trades its digest at `https://<identity>/api/owner/v1/youauth/token`, and opens the token (AES-GCM; an
    identity answering `aes-cbc` is refused as a downgrade). A token that opens is the proof the owner of that
-   identity is here. The session is a data-protected cookie for the whole site, for an hour. It also keeps the
+   identity is here. The session is a data-protected cookie for the whole site, for an hour from the last visit (renewed while in use). It also keeps the
    display name on the identity's public profile card (`GET https://<identity>/pub/profile`, odin-core), fetched once
    here and best effort: none when the card has no name of its own, there is no card, or it cannot be reached. The
    header shows the owner as their public photo (`https://<identity>/pub/image`, loaded by the browser; the identity
