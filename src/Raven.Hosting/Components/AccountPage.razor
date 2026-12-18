@@ -419,7 +419,7 @@
         }
         var renewsOn = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(s.PeriodEnd).UtcDateTime);
         return SavedCard.Expires is { } expires && expires < renewsOn
-            ? ($"Your saved card, {SavedCard.Name}, expires {expires:MM/yyyy}, before your plan renews on {Day(s.PeriodEnd)}.",
+            ? ($"Your saved card ({SavedCard.Name}) expires in {expires.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture)}, before your plan renews on {Day(s.PeriodEnd)}.",
                 addCard, "Add a new card")
             : null;
     }

@@ -156,10 +156,11 @@ public class PaymentService(
     private async Task<string> SessionAsync(string kind, string identity, string planId, PlanPrice price, long? invoiceId,
         string? host, string description, Func<long, string> returnUrl)
     {
-        // Not one made on a customer they no longer pay as: the card it saves would not be the one renewals charge
+        // Only one made today on the customer they pay as now: a payment on another is not theirs any more (it saves the
+        // card where renewals do not look)
         var customerId = await CustomerAsync(identity);
-        if (await store.UnusedSessionAsync(kind, identity, planId, price, invoiceId) is { } unused &&
-            (unused.CustomerId == null || unused.CustomerId == customerId))
+        if (await store.UnusedSessionAsync(kind, identity, planId, price, invoiceId, customerId,
+                Now - (long)TimeSpan.FromDays(1).TotalMilliseconds) is { } unused)
         {
             var existing = await mollie.GetSessionAsync(unused.SessionId!);
             if (existing.Status == "open")
@@ -330,19 +331,21 @@ public class PaymentService(
     // A purchase on a checkout session: the paid one of the payments Mollie made for it, or the latest
     private async Task<CardPayment> SettleSessionAsync(CardPayment payment)
     {
-        // On the customer it was made on: the owner's may have changed since, by saving a card when verifying
-        if (payment.AppliedAt != null || payment.Status == "error" ||
-            (payment.CustomerId ?? await store.CustomerOfAsync(payment.Identity)) is not { } customerId)
+        if (payment.AppliedAt != null || payment.Status == "error")
         {
             return payment;
         }
 
         // The session first: one that has expired makes no more payments, so the list after it is complete
         var session = await mollie.GetSessionAsync(payment.SessionId!);
+        if (await CustomerOfAsync(payment, session) is not { } customerId)
+        {
+            return payment;
+        }
         var made = new List<MolliePayment>();
         foreach (var remote in await mollie.PaymentsOfAsync(customerId))
         {
-            if (remote.OurId == payment.Id && await IsForAsync(remote, payment))
+            if (remote.OurId == payment.Id && await IsForAsync(remote, payment, session))
             {
                 made.Add(remote);
             }
@@ -361,10 +364,9 @@ public class PaymentService(
     }
 
     // Whether Mollie's payment is for this purchase: by the customer it was made on, for its price
-    private async Task<bool> IsForAsync(MolliePayment remote, CardPayment purchase)
+    private async Task<bool> IsForAsync(MolliePayment remote, CardPayment purchase, MollieSession? session = null)
     {
-        if (remote.CustomerId == (purchase.CustomerId ?? await store.CustomerOfAsync(purchase.Identity)) &&
-            remote.AmountCents == purchase.AmountCents)
+        if (remote.CustomerId == await CustomerOfAsync(purchase, session) && remote.AmountCents == purchase.AmountCents)
         {
             return true;
         }
@@ -485,6 +487,13 @@ public class PaymentService(
         }
         return (await store.GetAsync(payment.Id))!;
     }
+
+    // The customer a payment was made on. The owner's may have changed since, by saving a card when verifying, so for a
+    // payment older than the customer kept with it, its session says
+    private async Task<string?> CustomerOfAsync(CardPayment payment, MollieSession? session = null) =>
+        payment.CustomerId ??
+        (payment.SessionId == null ? null : (session ?? await mollie.GetSessionAsync(payment.SessionId)).CustomerId) ??
+        await store.CustomerOfAsync(payment.Identity);
 
     // The identity's Mollie customer, made the first time they pay
     private async Task<string> CustomerAsync(string identity)

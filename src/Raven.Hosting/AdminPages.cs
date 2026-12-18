@@ -1020,8 +1020,8 @@ public static class AdminPages
         var query = context.Request.Query;
         var admin = new AdminContext(signedIn.Identity, signedIn.Name,
             context.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(context),
-            context.Request.Method == HttpMethods.Get ? Text(query["done"]) : null,
-            error ?? (context.Request.Method == HttpMethods.Get ? Text(query["error"]) : null),
+            context.Request.Method == HttpMethods.Get ? Notice.Read(context, query["done"]) : null,
+            error ?? (context.Request.Method == HttpMethods.Get ? Notice.Read(context, query["error"]) : null),
             await context.RequestServices.GetRequiredService<PurchaseAccessStore>().GetAsync());
 
         var values = new Dictionary<string, object?> { ["Admin"] = admin };
@@ -1036,13 +1036,7 @@ public static class AdminPages
         Show<AdminMessage>(context, new { Message = message }, status: StatusCodes.Status404NotFound);
 
     // Back to a page, saying what was done or why not; the page shows it once
-    private static IResult Back(string path, string? done = null, string? error = null)
-    {
-        var separator = path.Contains('?') ? '&' : '?';
-        return done != null ? Results.Redirect($"{path}{separator}done={Uri.EscapeDataString(done)}")
-            : error != null ? Results.Redirect($"{path}{separator}error={Uri.EscapeDataString(error)}")
-            : Results.Redirect(path);
-    }
+    private static IResult Back(string path, string? done = null, string? error = null) => new Notice(path, done, error);
 
     // The signed-in admin
     private static string Who(HttpContext context) => ((UpgradeSession.Data)context.Items[AdminItem]!).Identity;

@@ -70,10 +70,10 @@ public static class VerifyPages
             var isOn = await verifications.TurnPageOnAsync(signedIn.Identity);
             Logger(context).LogInformation("{identity} turned their public page on: {result}", signedIn.Identity,
                 isOn ? "on" : "still off");
-            return Results.Redirect(AccountPages.Root + (isOn
-                ? "?done=" + Uri.EscapeDataString("Your public profile and blog are on.")
-                : "?error=" + Uri.EscapeDataString("We could not turn on your public profile and blog just now. " +
-                                                   "Please try again in a few minutes.")));
+            return isOn
+                ? new Notice(AccountPages.Root, done: "Your public profile and blog are on.")
+                : new Notice(AccountPages.Root, error: "We could not turn on your public profile and blog just now. " +
+                                                       "Please try again in a few minutes.");
         });
 
         // Mollie's card form, as on the checkout. problem says why the last try did not go through

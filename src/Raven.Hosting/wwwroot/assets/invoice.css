@@ -238,7 +238,8 @@ h2 {
     display: block;
   }
 
-  .lines td + td {
+  .lines td + td,
+  .lines th + td {
     padding-left: 1rem;
   }
 }
