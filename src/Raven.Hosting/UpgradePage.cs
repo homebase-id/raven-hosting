@@ -482,7 +482,7 @@ public static class UpgradePage
             try
             {
                 var bought = await subscriptions.BuyAsync(signedIn.Identity, plan, price, signedIn.Host,
-                    price.AmountCents == 0 ? "free" : "test-checkout", $"test-{Guid.NewGuid():N}");
+                    price.AmountCents == 0 ? "free" : InvoicePaidBy.TestCheckout, $"test-{Guid.NewGuid():N}");
                 return Results.Redirect($"{Root}/done?subscription={bought.Id}");
             }
             catch (SubscriptionRefusedException e)

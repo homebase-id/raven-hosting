@@ -204,6 +204,16 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
         (await SendAsync<PaymentList>(HttpMethod.Get, $"/customers/{Uri.EscapeDataString(customerId)}/payments?limit=50",
             null)).Embedded.Payments.Select(p => p.ToPayment()).ToList();
 
+    /// <summary>Gives the amount back to whoever paid, in full: Mollie's <c>re_</c> Id</summary>
+    public async Task<string> RefundAsync(string paymentId, long amountCents, string description) =>
+        (await SendAsync<IdOnly>(HttpMethod.Post, $"/payments/{Uri.EscapeDataString(paymentId)}/refunds",
+            new { amount = Amount(amountCents), description })).Id;
+
+    /// <summary>The refunds Mollie has for a payment that are not canceled or failed: their <c>re_</c> Ids</summary>
+    public async Task<List<string>> RefundsOfAsync(string paymentId) =>
+        (await SendAsync<RefundList>(HttpMethod.Get, $"/payments/{Uri.EscapeDataString(paymentId)}/refunds", null))
+        .Embedded.Refunds.Where(r => r.Status is not ("canceled" or "failed")).Select(r => r.Id).ToList();
+
     public async Task<MolliePayment> GetPaymentAsync(string id) =>
         (await SendAsync<PaymentResponse>(HttpMethod.Get, $"/payments/{Uri.EscapeDataString(id)}", null)).ToPayment();
 
@@ -253,6 +263,12 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
     }
 
     private record IdOnly(string Id);
+
+    private record RefundList([property: JsonPropertyName("_embedded")] EmbeddedRefunds Embedded);
+
+    private record EmbeddedRefunds(List<RefundResponse> Refunds);
+
+    private record RefundResponse(string Id, string Status);
 
     private record Problem(string? Detail);
 

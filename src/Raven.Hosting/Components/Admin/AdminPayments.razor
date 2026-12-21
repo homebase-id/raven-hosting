@@ -1,0 +1,78 @@
+@* Payments that need a person: Mollie took the money, but it was not applied, or it was paid twice. Refund one here
+   (in full; the plan stays as it is), or mark it resolved once dealt with some other way *@
+<AdminLayout Admin="Admin" Title="Payments" Section="payments">
+    <p class="mb-6 text-sm text-muted">A payment lands here when Mollie took the money and the site could not use it: paid but not applied to a plan, or a second payment on the same checkout. Refunding gives it back in full and leaves the plan as it is.</p>
+
+    <section class="panel">
+        <h2 class="panel-title">Needs a person</h2>
+        @if (Open.Count == 0)
+        {
+            <p class="text-sm text-muted">Nothing to look at.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th>When</th><th>Identity</th><th>Amount</th><th>Mollie payment</th><th>Why</th><th></th></tr></thead>
+                    <tbody class="divide-y divide-line">
+                        @foreach (var alert in Open)
+                        {
+                            <tr>
+                                <td class="text-xs whitespace-nowrap">@AdminForm.When(alert.CreatedAt)</td>
+                                <td><a class="link" href="@AdminPages.SubscriptionUrl(alert.Identity)">@alert.Identity</a></td>
+                                <td class="text-xs whitespace-nowrap">@AdminForm.Usd(alert.AmountCents)</td>
+                                <td class="font-mono text-xs">@alert.MollieId</td>
+                                <td class="text-xs">@alert.Reason</td>
+                                <td>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <form method="post" action="@($"{AdminPages.Root}/payments/refund")"
+                                              onsubmit="return confirm('Refund @AdminForm.Usd(alert.AmountCents) to @alert.Identity at Mollie? Their plan is not changed.')">
+                                            <Csrf Admin="Admin" />
+                                            <input type="hidden" name="mollieId" value="@alert.MollieId">
+                                            <button type="submit" class="btn btn-small btn-danger">Refund</button>
+                                        </form>
+                                        <form method="post" action="@($"{AdminPages.Root}/payments/alerts/{alert.Id}/resolve")">
+                                            <Csrf Admin="Admin" />
+                                            <button type="submit" class="btn btn-small btn-secondary">Mark resolved</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    @if (Resolved.Count > 0)
+    {
+        <section class="panel mt-6">
+            <h2 class="panel-title">Resolved lately</h2>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th>Resolved</th><th>Identity</th><th>Amount</th><th>Mollie payment</th><th>Why</th><th>By</th></tr></thead>
+                    <tbody class="divide-y divide-line">
+                        @foreach (var alert in Resolved)
+                        {
+                            <tr>
+                                <td class="text-xs whitespace-nowrap">@AdminForm.When(alert.ResolvedAt!.Value)</td>
+                                <td><a class="link" href="@AdminPages.SubscriptionUrl(alert.Identity)">@alert.Identity</a></td>
+                                <td class="text-xs whitespace-nowrap">@AdminForm.Usd(alert.AmountCents)@(alert.Refunded ? ", refunded" : "")</td>
+                                <td class="font-mono text-xs">@alert.MollieId</td>
+                                <td class="text-xs">@alert.Reason</td>
+                                <td class="text-xs text-muted">@alert.ResolvedBy</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+</AdminLayout>
+
+@code {
+    [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
+    [Parameter] public List<PaymentAlert> Open { get; set; } = [];
+    [Parameter] public List<PaymentAlert> Resolved { get; set; } = [];
+}
