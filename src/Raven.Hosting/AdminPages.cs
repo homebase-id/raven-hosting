@@ -390,6 +390,14 @@ public static class AdminPages
             {
                 return Back(SubscriptionUrl(found), error: e.Message);
             }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or PlanGrantConflictException or
+                                          InvalidOperationException)
+            {
+                // Part way: those moved stay moved, and the rest are moved by ending it again
+                Log(context, "could not finish ending {Identity}'s subscription: {Error}", found, e.Message);
+                return Back(SubscriptionUrl(found),
+                    error: $"Not finished: {e.Message}. Some members may be on the free plan already; End now again to finish.");
+            }
         });
 
         // The name and address on its invoices, as its owner can set them on Your plan
@@ -410,7 +418,7 @@ public static class AdminPages
             CardPayment? charged;
             try
             {
-                charged = await payments.ChargeOpenInvoiceAsync(id, found);
+                charged = await payments.ChargeOpenInvoiceAsync(id, found, $"admin:{Who(context)}");
             }
             catch (InvalidInvitationCodeRequestException)
             {
@@ -427,6 +435,8 @@ public static class AdminPages
                 { AppliedAt: not null } => Back(SubscriptionUrl(found), done: $"Charged {charged.Price.Amount} to the saved card: paid."),
                 { IsInFlight: true } => Back(SubscriptionUrl(found),
                     done: $"Charging {charged.Price.Amount} to the saved card: Mollie is still processing it ({charged.Status})."),
+                { Status: "paid", AppliedAt: null } => Back(SubscriptionUrl(found),
+                    error: $"The card was charged but the payment could not be applied: {charged.Problem}. See Payments."),
                 _ => Back(SubscriptionUrl(found),
                     error: $"The charge did not go through ({charged.Status}){(charged.Problem != null ? $": {charged.Problem}" : "")}."),
             };
@@ -437,12 +447,20 @@ public static class AdminPages
             long id, IFormCollection form, SubscriptionService subscriptions) =>
         {
             var found = DomainNames.Normalize(identity) ?? "";
-            if (!await subscriptions.VoidInvoiceAsync(id, found))
+            try
             {
-                return Back(SubscriptionUrl(found), error: "That is not an open invoice of its.");
+                if (!await subscriptions.VoidInvoiceAsync(id, found))
+                {
+                    return Back(SubscriptionUrl(found), error: "That is not an open invoice of its.");
+                }
+            }
+            catch (InvalidInvitationCodeRequestException e)
+            {
+                return Back(SubscriptionUrl(found), error: e.Message);
             }
             Log(context, "voided invoice {InvoiceId} of {Identity}", id, found);
-            return Back(SubscriptionUrl(found), done: $"{InvoiceView.NumberOf(id)} is void.");
+            return Back(SubscriptionUrl(found),
+                done: $"{InvoiceView.NumberOf(id)} is void, and auto-renew is off: it runs out at the end of its term.");
         });
 
         //
@@ -492,8 +510,12 @@ public static class AdminPages
 
         // Money in: invoices paid and refunds by month, and what the running subscriptions bring in a month
         admin.MapGet("/revenue", async (HttpContext context, SubscriptionStore store, PaymentStore payments,
-            TimeProvider time) =>
-            await Show<AdminRevenue>(context, new { Report = await RevenueReport.BuildAsync(store, payments, time.GetUtcNow()) }));
+            MollieOptions mollie, TimeProvider time) =>
+            await Show<AdminRevenue>(context, new
+            {
+                Report = await RevenueReport.BuildAsync(store, payments, time.GetUtcNow()),
+                MollieTestMode = mollie is { Enabled: true, TestMode: true },
+            }));
 
         // Take the identity's saved card off at Mollie, as its owner can on Your plan
         admin.MapPost("/subscriptions/{identity}/card/remove", async (HttpContext context, string identity,

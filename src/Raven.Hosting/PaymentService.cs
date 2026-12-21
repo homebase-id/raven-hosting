@@ -7,7 +7,8 @@ namespace Raven.Hosting;
 /// first payment, which saves the card on the buyer's Mollie customer. The card and the bank's confirmation are in
 /// Mollie's frames on our page; Mollie makes the payments, so they are found by the Id here in their metadata
 /// (<see cref="StartSessionAsync"/>). Paid, it buys the plan (<see cref="SubscriptionService.BuyAsync"/>).</item>
-/// <item>Renewing: once an invoice is due, the saved card is charged, up to <see cref="MostTries"/> times a day apart.
+/// <item>Renewing: once an invoice is due, the saved card is charged, up to <see cref="MostTries"/> times a day apart
+/// (an admin's "Charge saved card now" is not one of them).
 /// Paid, it pays the invoice (<see cref="SubscriptionService.PayAsync"/>). Never paid, the subscription runs out
 /// through its grace as before.</item>
 /// <item>Whoever hears first that a payment is paid applies it, once: the payer's return, Mollie's webhook, or the
@@ -203,7 +204,9 @@ public class PaymentService(
     /// worker's limits on tries. Refused when it is not an open invoice of a running subscription they pay for; null as
     /// <see cref="ChargeInvoiceAsync"/>.
     /// </summary>
-    public async Task<CardPayment?> ChargeOpenInvoiceAsync(long invoiceId, string owner)
+    /// <param name="madeBy">An admin who asked for it (admin:&lt;identity&gt;), so the worker does not count it as one of
+    /// its tries; null for the owner</param>
+    public async Task<CardPayment?> ChargeOpenInvoiceAsync(long invoiceId, string owner, string? madeBy = null)
     {
         var invoice = await subscriptionStore.GetInvoiceAsync(invoiceId);
         var subscription = invoice == null ? null : await subscriptionStore.GetAsync(invoice.SubscriptionId);
@@ -212,14 +215,14 @@ public class PaymentService(
         {
             throw new SubscriptionRefusedException("That invoice is not open.");
         }
-        return await ChargeInvoiceAsync(invoice, subscription);
+        return await ChargeInvoiceAsync(invoice, subscription, madeBy);
     }
 
     /// <summary>
     /// Charges an open invoice to the card saved with the owner's first payment. Null when they have no saved card,
     /// or a charge for it is already under way or paid.
     /// </summary>
-    public async Task<CardPayment?> ChargeInvoiceAsync(Invoice invoice, Subscription subscription)
+    public async Task<CardPayment?> ChargeInvoiceAsync(Invoice invoice, Subscription subscription, string? madeBy = null)
     {
         var customerId = await store.CustomerOfAsync(subscription.Owner);
         if (customerId == null || invoice.Status != InvoiceStatus.Open)
@@ -232,7 +235,7 @@ public class PaymentService(
         }
 
         var payment = await store.AddAsync(PaymentKind.Invoice, subscription.Owner, invoice.PlanId, invoice.Price,
-            invoice.Id, null, Now, customerId, savedCard: true);
+            invoice.Id, null, Now, customerId, savedCard: true, madeBy: madeBy);
         try
         {
             var planName = (await planStore.GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
@@ -317,10 +320,22 @@ public class PaymentService(
 
     private async Task<CardRefund> RefundLockedAsync(string mollieId, string by)
     {
-        if (await store.RefundForAsync(mollieId) != null)
+        var noted = await store.RefundForAsync(mollieId);
+        if (noted is { IsPending: false })
         {
             throw new SubscriptionRefusedException("That payment was refunded already.");
         }
+        if (noted != null)
+        {
+            // Asked of Mollie before, with no answer heard: Mollie says whether it made it
+            if ((await mollie.RefundsOfAsync(mollieId)).FirstOrDefault() is { } made)
+            {
+                logger.LogWarning("Payment {mollieId}: a refund asked before was made ({refundId}); noted now", mollieId, made);
+                return await store.CompleteRefundAsync(mollieId, made, Now, by);
+            }
+            return await AskRefundAsync(noted, by);
+        }
+
         var (identity, amount) = await store.ByMollieIdAsync(mollieId) is { Status: "paid" } payment
             ? (payment.Identity, payment.AmountCents)
             : await store.AlertForAsync(mollieId) is { } alert
@@ -331,12 +346,31 @@ public class PaymentService(
             throw new SubscriptionRefusedException("Nothing was charged, so there is nothing to refund.");
         }
 
-        var refundId = await mollie.RefundAsync(mollieId, amount, $"Raven Hosting refund for {identity}");
-        var refund = await store.AddRefundAsync(mollieId, refundId, identity, amount, by, Now) ??
-                     throw new SubscriptionRefusedException("That payment was refunded already.");
-        logger.LogInformation("Payment {mollieId}: {price} refunded to {identity} by {by} ({refundId})", mollieId,
-            Money.Format(amount), identity, by, refundId);
-        return refund;
+        // Noted first: should the answer be lost, the next try asks Mollie rather than refunding again
+        var pending = await store.AddPendingRefundAsync(mollieId, identity, amount, by, Now) ??
+                      throw new SubscriptionRefusedException("That payment was refunded already.");
+        return await AskRefundAsync(pending, by);
+    }
+
+    // Asks Mollie for a refund noted as pending. Refused by Mollie, it is forgotten so it can be asked again; not
+    // answered, it stays pending
+    private async Task<CardRefund> AskRefundAsync(CardRefund pending, string by)
+    {
+        string refundId;
+        try
+        {
+            refundId = await mollie.RefundAsync(pending.MolliePaymentId, pending.AmountCents,
+                $"Raven Hosting refund for {pending.Identity}");
+        }
+        catch (MollieException)
+        {
+            await store.DropPendingRefundAsync(pending.MolliePaymentId);
+            throw;
+        }
+        // Said before it is written, so it is never lost
+        logger.LogWarning("Payment {mollieId}: {price} refunded to {identity} by {by} ({refundId})", pending.MolliePaymentId,
+            Money.Format(pending.AmountCents), pending.Identity, by, refundId);
+        return await store.CompleteRefundAsync(pending.MolliePaymentId, refundId, Now, by);
     }
 
     /// <summary>The worker, every round: asks after payments still open, whose webhook may not come</summary>
@@ -378,8 +412,9 @@ public class PaymentService(
             {
                 continue;
             }
-            // The worker's own charges to the saved card; the owner's tries with a new card are not counted
-            var tries = (await store.ForInvoiceAsync(invoice.Id)).Where(p => p.SavedCard).ToList();
+            // The worker's own charges to the saved card (and the owner's "Pay"); tries with a new card, and charges an
+            // admin asked for, are not counted
+            var tries = (await store.ForInvoiceAsync(invoice.Id)).Where(p => p.SavedCard && p.MadeBy == null).ToList();
             if (tries.Count >= MostTries ||
                 tries.Count > 0 && tries[^1].CreatedAt > Now - (long)BetweenTries.TotalMilliseconds)
             {
@@ -394,7 +429,7 @@ public class PaymentService(
     // A purchase on a checkout session: the paid one of the payments Mollie made for it, or the latest
     private async Task<CardPayment> SettleSessionAsync(CardPayment payment)
     {
-        if (payment.AppliedAt != null || payment.Status == "error")
+        if (payment.AppliedAt != null || payment.Status is "error" or CardPayment.Refunded)
         {
             return payment;
         }
@@ -466,6 +501,11 @@ public class PaymentService(
         try
         {
             payment = (await store.GetAsync(payment.Id))!;
+            if (payment.Status == CardPayment.Refunded)
+            {
+                // Its money was given back, by an admin: it is never applied
+                return payment;
+            }
             if (payment.SessionId != null && payment.MollieId != remote.Id)
             {
                 // Another try on the same session; one that did not work never replaces the one that did

@@ -5,7 +5,9 @@ public record RevenueMonth(string Month, long PaidCents, int Paid, long Refunded
 
 /// <summary>
 /// Money in, for the admin revenue page: the last 12 months (this one first), what the running paid subscriptions bring
-/// in a month (each price ÷ its months), and the saved-card renewals that failed this month. UTC months.
+/// in a month (each price ÷ its months), and the saved-card renewals that failed this month. UTC months. Test checkouts
+/// (no real payment) are left out, and so are refunds still being asked of Mollie. While Mollie is in test mode, the card
+/// payments in it are Mollie test payments: the page says so.
 /// </summary>
 public record RevenueReport(List<RevenueMonth> Months, long MonthlyCents, int Running, long FailedRenewals)
 {
@@ -17,13 +19,16 @@ public record RevenueReport(List<RevenueMonth> Months, long MonthlyCents, int Ru
         var paidTask = subscriptions.PaidInvoicesSinceAsync(since);
         var refundsTask = payments.RefundsAsync(since: since);
         var runningTask = subscriptions.ListAsync(activeOnly: true);
+        var testTask = subscriptions.PaidByTestCheckoutAsync();
         var failedTask = payments.FailedRenewalsSinceAsync(first.ToUnixTimeMilliseconds());
-        await Task.WhenAll(paidTask, refundsTask, runningTask, failedTask);
+        await Task.WhenAll(paidTask, refundsTask, runningTask, testTask, failedTask);
 
         static string MonthOf(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).ToString("yyyy-MM");
-        var paid = paidTask.Result.Where(i => i.AmountCents > 0).ToLookup(i => MonthOf(i.PaidAt!.Value));
-        var refunded = refundsTask.Result.Values.ToLookup(r => MonthOf(r.CreatedAt));
-        var running = runningTask.Result.Where(s => s.PriceCents > 0 && s.TermMonths > 0).ToList();
+        var paid = paidTask.Result.Where(i => i.AmountCents > 0 && i.PaidBy != InvoicePaidBy.TestCheckout)
+            .ToLookup(i => MonthOf(i.PaidAt!.Value));
+        var refunded = refundsTask.Result.Values.Where(r => !r.IsPending).ToLookup(r => MonthOf(r.CreatedAt));
+        var running = runningTask.Result
+            .Where(s => s.PriceCents > 0 && s.TermMonths > 0 && !testTask.Result.Contains(s.Id)).ToList();
 
         var months = Enumerable.Range(0, 12)
             .Select(i => first.AddMonths(-i).ToString("yyyy-MM"))

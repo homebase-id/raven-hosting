@@ -157,7 +157,7 @@ public static class AccountPages
                 {
                     throw new SubscriptionRefusedException("Paying here opens soon. Until then, contact us to pay.");
                 }
-                var (_, renewed) = await subscriptions.PayAsync(id, "test-checkout", $"test-{Guid.NewGuid():N}", identity);
+                var (_, renewed) = await subscriptions.PayAsync(id, InvoicePaidBy.TestCheckout, $"test-{Guid.NewGuid():N}", identity);
                 return $"Paid: your plan runs until {Day(renewed.PeriodEnd)}.";
             }));
 

@@ -1,6 +1,10 @@
 @* Money in: what the running subscriptions bring in a month, failed renewals this month, and invoices paid and refunds
    given in each of the last 12 months *@
 <AdminLayout Admin="Admin" Title="Revenue" Section="revenue">
+    @if (MollieTestMode)
+    {
+        <p role="note" class="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">Mollie is in test mode: the card payments counted here are Mollie test payments, and no money moved.</p>
+    }
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Tile Href="@($"{AdminPages.Root}/subscriptions")" Label="Monthly recurring" Value="@AdminForm.Usd(Report.MonthlyCents)"
               Hint="@($"{Report.Running} running paid subscription{(Report.Running == 1 ? "" : "s")}, each price ÷ its months")" />
@@ -12,7 +16,7 @@
 
     <section class="panel mt-6">
         <h2 class="panel-title">By month</h2>
-        <p class="mb-4 text-sm text-muted">Invoices paid any way (card, by hand, test checkouts), by the day they were paid; refunds by the day they were given. UTC.</p>
+        <p class="mb-4 text-sm text-muted">Invoices paid by card or by hand, by the day they were paid; refunds by the day they were given. UTC. Test checkouts (no real payment) are left out, here and in monthly recurring.</p>
         <div class="table-wrap">
             <table class="table">
                 <thead><tr><th>Month</th><th>Paid</th><th>Invoices</th><th>Refunded</th><th>Net</th></tr></thead>
@@ -37,6 +41,9 @@
     [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
 
     [Parameter, EditorRequired] public RevenueReport Report { get; set; } = null!;
+
+    /// <summary>Whether Mollie is in test mode, so its card payments took no money</summary>
+    [Parameter] public bool MollieTestMode { get; set; }
 
     private List<RevenueMonth> Months => Report.Months;
 }

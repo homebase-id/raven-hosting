@@ -280,7 +280,7 @@
                                                     </form>
                                                 }
                                                 <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/void")"
-                                                      onsubmit="return confirm('Void @InvoiceView.NumberOf(invoice.Id)? It is not owed any more; the term is not changed.')">
+                                                      onsubmit="return confirm('Void @InvoiceView.NumberOf(invoice.Id)? It is not owed any more, and auto-renew is turned off so the term is not billed again: the plan runs out at the end of its term.')">
                                                     <Csrf Admin="Admin" />
                                                     <button type="submit" class="btn btn-small btn-secondary">Void</button>
                                                 </form>
@@ -344,12 +344,16 @@
                                     </td>
                                     <td class="font-mono text-xs">@payment.MollieId</td>
                                     <td>
-                                        @if (payment.MollieId is { } mollieId && Refunds.TryGetValue(mollieId, out var refund))
+                                        @if (payment.MollieId is { } mollieId && Refunds.TryGetValue(mollieId, out var refund) && !refund.IsPending)
                                         {
                                             <span class="text-xs">Refunded @AdminForm.Usd(refund.AmountCents) on @AdminForm.Day(refund.CreatedAt)</span>
                                         }
-                                        else if (payment is { Status: "paid", AmountCents: > 0, MollieId: not null })
+                                        else if (payment is { Status: "paid" or CardPayment.Refunded, AmountCents: > 0, MollieId: not null })
                                         {
+                                            @if (Refunds.ContainsKey(payment.MollieId))
+                                            {
+                                                <span class="block text-xs text-muted">A refund was asked of Mollie with no answer heard: Refund again checks with Mollie first.</span>
+                                            }
                                             <form method="post" action="@($"{AdminPages.Root}/payments/refund")"
                                                   onsubmit="return confirm('Refund @AdminForm.Usd(payment.AmountCents) at Mollie? Its plan is not changed: end it or change it separately.')">
                                                 <Csrf Admin="Admin" />

@@ -524,15 +524,20 @@ three groups:
   host not in sync, with add-ons); each one's page with its plan, until when, what it gets with its add-ons, its host (asked as the page opens, so
   "in sync" means the host agrees, and "out of step" says what it has instead; the lists say only "set"),
   whose paid plan it is on, the subscription it pays for (term, auto-renew on or off, members and shares, invoices
-  with **Mark paid** and a reference, **Charge saved card now** (no waiting for the worker, its tries not counted)
-  and **Void**, **Extend**, **End now**: members to free, open invoices voided, nothing refunded), its card payments
+  with **Mark paid** and a reference, **Charge saved card now** (no waiting for the worker; noted with the admin, and
+  not counted among the worker's tries) and **Void** (auto-renew goes off too, so the term is not billed again),
+  **Extend**, **End now**: members to free, open invoices voided, nothing refunded; both refused while a card payment
+  for an open invoice is being processed, and an End now stopped part way can be run again), its card payments
   (each try, what Mollie said, **Refund**), its billing details (as its owner can set them), add-ons, changing its
   plan, and its history. **Plans**, their seats and their prices. **Payments** (`/admin/payments`): payments Mollie
   took that the site could not use, kept in `payment_alerts` (paid but not applied, or paid twice on one checkout),
-  with **Refund** and **Mark resolved**. A refund (`POST /admin/payments/refund`) gives the whole amount back at
-  Mollie, is noted in `card_refunds` so it is never given twice, and leaves the plan as it is. **Revenue**
-  (`/admin/revenue`): monthly recurring revenue (each running paid subscription's price ÷ its months), saved-card
-  renewals that failed this month, and invoices paid and refunds by month for 12 months.
+  with **Refund** and **Mark resolved**; an alert is resolved by itself when its payment is applied after all. A
+  refund (`POST /admin/payments/refund`) gives the whole amount back at Mollie and leaves the plan as it is. It is
+  noted in `card_refunds` before Mollie is asked, so it is never given twice: one with no answer heard is checked
+  with Mollie on the next try. A payment that was paid but not applied becomes `refunded`, and is never applied.
+  **Revenue** (`/admin/revenue`): monthly recurring revenue (each running paid subscription's price ÷ its months),
+  saved-card renewals that failed this month, and invoices paid and refunds by month for 12 months; test checkouts
+  are left out, and while Mollie is in test mode the page says its card payments are test ones.
 - **Marketing:** invitation codes (make, change, disable, take or give back a use as a signup would, copy the code
   or its sign-up link); **Channels**, the code stats by source, each channel opening to who signed up with it, with which code, and
   the subscription each has now; **Renewals**, paid subscriptions running out in 7, 30

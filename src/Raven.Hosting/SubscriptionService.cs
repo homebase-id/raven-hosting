@@ -53,6 +53,7 @@ public class SubscriptionService(
     PlanGrantStore grants,
     PlanService plans,
     PlanStore planStore,
+    PaymentStore payments,
     TimeProvider time,
     ILogger<SubscriptionService> logger)
 {
@@ -617,6 +618,10 @@ public class SubscriptionService(
             {
                 throw new SubscriptionRefusedException("That subscription is not running.");
             }
+            foreach (var invoice in (await store.InvoicesAsync(subscription.Id)).Where(i => i.Status == InvoiceStatus.Open))
+            {
+                await RefuseWhileChargingAsync(invoice.Id);
+            }
             var moved = await EndLockedAsync(subscription, $"{subscription.PlanId} ended by {by}", by, $"ended by {by}");
             logger.LogInformation("Subscription {id} ({owner}'s {planId}) was ended by {by}", subscription.Id,
                 subscription.Owner, subscription.PlanId, by);
@@ -630,24 +635,56 @@ public class SubscriptionService(
 
     /// <summary>
     /// Voids one of the owner's open invoices, from the admin pages: it is not owed any more, and the term it was for is
-    /// not changed. False when it is not an open invoice of theirs
+    /// not changed. An open invoice is the next term's, so auto-renew is turned off too: otherwise the worker would bill
+    /// the same term again. False when it is not an open invoice of theirs; refused while a card payment for it is
+    /// being processed
     /// </summary>
     public async Task<bool> VoidInvoiceAsync(long invoiceId, string owner)
     {
-        var invoice = await store.GetInvoiceAsync(invoiceId);
-        if (invoice == null || (await store.GetAsync(invoice.SubscriptionId))?.Owner != owner ||
-            !await store.VoidInvoiceAsync(invoiceId))
+        await _lock.WaitAsync();
+        try
         {
-            return false;
+            var invoice = await store.GetInvoiceAsync(invoiceId);
+            var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
+            if (invoice is not { Status: InvoiceStatus.Open } || subscription?.Owner != owner)
+            {
+                return false;
+            }
+            await RefuseWhileChargingAsync(invoiceId);
+            if (!await store.VoidInvoiceAsync(invoiceId))
+            {
+                return false;
+            }
+            if (subscription.AutoRenew)
+            {
+                await store.SetAutoRenewAsync(subscription.Id, false, Now);
+            }
+            logger.LogInformation("Invoice {invoice} of subscription {id} ({owner}) was voided, and auto-renew is off",
+                invoiceId, invoice.SubscriptionId, owner);
+            return true;
         }
-        logger.LogInformation("Invoice {invoice} of subscription {id} ({owner}) was voided", invoiceId,
-            invoice.SubscriptionId, owner);
-        return true;
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    // A card payment for the invoice Mollie may still make paid (one still being processed; not a card form opened
+    // and left): ending or voiding now could take money for nothing
+    private async Task RefuseWhileChargingAsync(long invoiceId)
+    {
+        if ((await payments.ForInvoiceAsync(invoiceId)).Any(p => p.IsInFlight && !(p.SessionId != null && p.Status == "new")))
+        {
+            throw new SubscriptionRefusedException(
+                "A card payment for its open invoice is still being processed. Try again once it has gone through or failed.");
+        }
     }
 
     //
 
-    // Ends a subscription, under the lock: its members to the free plan, its seats ended, its open invoices voided
+    // Ends a subscription, under the lock: its members to the free plan, its seats ended, its open invoices voided. Safe
+    // to run again after a failure part way: members already ended are skipped, and the subscription is only ended once
+    // every member is moved
     private async Task<List<string>> EndLockedAsync(Subscription subscription, string note, string by, string reason)
     {
         var moved = new List<string>();

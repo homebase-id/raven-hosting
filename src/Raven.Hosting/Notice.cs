@@ -14,10 +14,16 @@ public sealed class Notice(string path, string? done = null, string? error = nul
     public Task ExecuteAsync(HttpContext context)
     {
         var (key, text) = done != null ? ("done", done) : ("error", error);
-        var url = text == null
-            ? path
-            : $"{path}{(path.Contains('?') ? '&' : '?')}{key}={Uri.EscapeDataString(Protector(context).Protect(text, Lifetime))}";
-        return Results.Redirect(url).ExecuteAsync(context);
+        if (text == null)
+        {
+            return Results.Redirect(path).ExecuteAsync(context);
+        }
+        // The message goes in the query, before any #anchor, which stays at the end
+        var hash = path.IndexOf('#');
+        var (address, anchor) = hash < 0 ? (path, "") : (path[..hash], path[hash..]);
+        var sealedText = Uri.EscapeDataString(Protector(context).Protect(text, Lifetime));
+        return Results.Redirect($"{address}{(address.Contains('?') ? '&' : '?')}{key}={sealedText}{anchor}")
+            .ExecuteAsync(context);
     }
 
     /// <summary>The text of a ?done= or ?error= we sealed; null for none, or one made elsewhere or too old</summary>
