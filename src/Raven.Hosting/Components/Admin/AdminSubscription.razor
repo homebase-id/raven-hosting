@@ -1,19 +1,296 @@
-@* One identity's subscription: what it is on and until when, what it gets with its add-ons, whether its host has it;
-   extending it, add-ons, changing its plan; and its history *@
+@* One identity's subscription. At the top, what it is on and whether all is well; below, only what needs a look, then
+   tabs: the plan and its members, billing, add-ons, history. Forms open when asked for; what can't be undone is in a
+   danger zone at the foot of its tab *@
 <AdminLayout Admin="Admin" Title="@Identity" Section="subscriptions">
     <Actions>
         <a class="btn btn-secondary" href="@($"{AdminPages.Root}/subscriptions")">All subscriptions</a>
     </Actions>
     <ChildContent>
-        <div class="mb-6 flex items-center gap-3">
-            <img src="@PublicProfiles.ImageUrl(Identity)" alt="" width="48" height="48" referrerpolicy="no-referrer"
-                 class="size-12 rounded-full bg-line object-cover">
-            <a class="link text-sm" href="@($"https://{Identity}")" target="_blank" rel="noopener">https://@Identity</a>
-        </div>
+        @* Summary: is this one OK? *@
+        <section class="panel mb-6" aria-label="Summary">
+            <div class="flex flex-wrap items-center gap-4">
+                <img src="@PublicProfiles.ImageUrl(Identity)" alt="" width="48" height="48" referrerpolicy="no-referrer"
+                     class="size-12 rounded-full bg-line object-cover">
+                <div class="min-w-0">
+                    <a class="link text-sm" href="@($"https://{Identity}")" target="_blank" rel="noopener">https://@Identity</a>
+                    <p class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+                        <span class="font-semibold">@(Row?.PlanName ?? "No subscription")</span>
+                        <StatusTag Text="@StatusText" Tone="@StatusTone" />
+                    </p>
+                </div>
+            </div>
+            <dl class="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3 lg:grid-cols-5">
+                <div><dt class="text-xs font-semibold tracking-wide text-muted uppercase">@RenewsLabel</dt><dd class="mt-1">@RenewsValue</dd></div>
+                <div><dt class="text-xs font-semibold tracking-wide text-muted uppercase">Card</dt><dd class="mt-1">@CardSummary</dd></div>
+                <div><dt class="text-xs font-semibold tracking-wide text-muted uppercase">Verified</dt><dd class="mt-1">@VerifiedSummary</dd></div>
+                <div><dt class="text-xs font-semibold tracking-wide text-muted uppercase">Host</dt><dd class="mt-1"><StatusTag Text="@HostSummary" Tone="@HostTone" /></dd></div>
+                <div><dt class="text-xs font-semibold tracking-wide text-muted uppercase">Storage</dt><dd class="mt-1">@(Row?.Entitlement.QuotaBytes is { } q ? StorageSize.Format(q) : "the host's own")</dd></div>
+            </dl>
+        </section>
 
+        @* Only what needs a person, each with its fix *@
+        @if (HasAttention)
+        {
+            <section class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4" aria-labelledby="attention-heading">
+                <h2 id="attention-heading" class="mb-3 text-sm font-semibold text-amber-900">Needs a look</h2>
+                <ul class="space-y-3 text-sm">
+                    @if (HostNeedsLook)
+                    {
+                        <li class="flex flex-wrap items-center justify-between gap-2">
+                            <span>Its host @(Row!.Grant.Status != PlanGrantStatus.Applied ? $"doesn't have this plan yet ({Row.Grant.Status})" : $"has {HostDrift}"), not what the subscription says.</span>
+                            <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/apply")">
+                                <Csrf Admin="Admin" />
+                                <button type="submit" class="btn btn-small">@(Row.Grant.Status != PlanGrantStatus.Applied ? "Try its host now" : "Set it again")</button>
+                            </form>
+                        </li>
+                    }
+                    @foreach (var invoice in OpenInvoices)
+                    {
+                        <li class="flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                                @if (IsDeclined(invoice))
+                                {
+                                    <text>The renewal charge for @InvoiceView.NumberOf(invoice.Id) (@invoice.Price.Amount) was declined.</text>
+                                }
+                                else
+                                {
+                                    <text>@InvoiceView.NumberOf(invoice.Id) (@invoice.Price.Amount) is open, due @AdminForm.Day(invoice.DueAt).</text>
+                                }
+                            </span>
+                            <a class="btn btn-small btn-secondary" href="@($"{TabUrl(AdminSubscriptionTabs.Billing)}#invoices")">See invoices</a>
+                        </li>
+                    }
+                    @if (OpenAlerts > 0)
+                    {
+                        <li class="flex flex-wrap items-center justify-between gap-2">
+                            <span>@(OpenAlerts == 1 ? "A payment of its needs" : $"{OpenAlerts} payments of its need") a person: paid but not applied, or paid twice.</span>
+                            <a class="btn btn-small btn-secondary" href="@($"{AdminPages.Root}/payments")">Payments</a>
+                        </li>
+                    }
+                    @if (CardExpiresFirst)
+                    {
+                        <li class="flex flex-wrap items-center justify-between gap-2">
+                            <span>Its saved card expires @SavedCard!.Card!.Expires?.ToString("MM/yyyy"), before the plan renews on @AdminForm.Day(Owned!.Subscription.PeriodEnd).</span>
+                            <a class="btn btn-small btn-secondary" href="@($"{TabUrl(AdminSubscriptionTabs.Billing)}#card")">Saved card</a>
+                        </li>
+                    }
+                    @if (NoCardToRenew)
+                    {
+                        <li class="flex flex-wrap items-center justify-between gap-2">
+                            <span>Auto-renew is on, but there is no saved card to charge.</span>
+                            <a class="btn btn-small btn-secondary" href="@($"{TabUrl(AdminSubscriptionTabs.Billing)}#card")">Saved card</a>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+
+        <nav class="mb-6 flex flex-wrap gap-1 border-b border-line" aria-label="Sections">
+            @foreach (var (tab, label) in Tabs)
+            {
+                <a href="@TabUrl(tab)" aria-current="@(tab == Tab ? "page" : null)"
+                   class="@(tab == Tab ? "border-brand text-brand" : "border-transparent text-muted hover:text-ink") -mb-px border-b-2 px-3 py-2 text-sm font-semibold no-underline">@label</a>
+            }
+        </nav>
+
+        @switch (Tab)
+        {
+            case AdminSubscriptionTabs.Billing:
+                @BillingTab
+                break;
+            case AdminSubscriptionTabs.AddOns:
+                @AddOnsTab
+                break;
+            case AdminSubscriptionTabs.History:
+                @HistoryTab
+                break;
+            default:
+                @OverviewTab
+                break;
+        }
+    </ChildContent>
+</AdminLayout>
+
+@code {
+    [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
+    [Parameter, EditorRequired] public string Identity { get; set; } = "";
+
+    /// <summary>What its host says it has, asked as the page was made; null when it did not answer</summary>
+    [Parameter] public IdentityOnHost? HostNow { get; set; }
+
+    /// <summary>What its host has that differs from the subscription with its add-ons; null when nothing does</summary>
+    [Parameter] public string? HostDrift { get; set; }
+
+    /// <summary>Its subscription; null when it has none here</summary>
+    [Parameter] public SubscriptionRow? Row { get; set; }
+
+    /// <summary>Its grants, newest (the subscription) first</summary>
+    [Parameter] public List<PlanGrant> History { get; set; } = [];
+
+    /// <summary>Its add-ons, active and removed, newest first</summary>
+    [Parameter] public List<AddOn> AddOns { get; set; } = [];
+
+    [Parameter] public List<Plan> Plans { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Hosts { get; set; } = [];
+
+    /// <summary>The paid subscription it owns, with its members and invoices; null when it pays for none</summary>
+    [Parameter] public SubscriptionView? Owned { get; set; }
+
+    /// <summary>Its verification, revoked or not; null when it never had one</summary>
+    [Parameter] public Verification? Verification { get; set; }
+
+    /// <summary>Its saved card, as Mollie said with the page</summary>
+    [Parameter] public SavedCardLookup? SavedCard { get; set; }
+
+    /// <summary>Its card payments, newest first</summary>
+    [Parameter] public List<CardPayment> Payments { get; set; } = [];
+
+    /// <summary>Refunds given for its payments, by Mollie payment Id</summary>
+    [Parameter] public Dictionary<string, CardRefund> Refunds { get; set; } = [];
+
+    [Parameter] public BillingDetails Billing { get; set; } = BillingDetails.None("");
+
+    /// <summary>Its payments that need a person (paid but not applied, or paid twice)</summary>
+    [Parameter] public int OpenAlerts { get; set; }
+
+    /// <summary>The tab shown (<see cref="AdminSubscriptionTabs"/>)</summary>
+    [Parameter] public string Tab { get; set; } = AdminSubscriptionTabs.Overview;
+
+    /// <summary>The list shown in full rather than its latest few: invoices, payments, addons or history</summary>
+    [Parameter] public string? ShowAll { get; set; }
+
+    // Tables show this many rows, newest first, until "Show all"
+    private const int Few = 5;
+
+    private static readonly (string Tab, string Label)[] Tabs =
+    [
+        (AdminSubscriptionTabs.Overview, "Overview"),
+        (AdminSubscriptionTabs.Billing, "Billing"),
+        (AdminSubscriptionTabs.AddOns, "Add-ons"),
+        (AdminSubscriptionTabs.History, "History"),
+    ];
+
+    private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private string TabUrl(string tab) => AdminPages.SubscriptionUrl(Identity, tab);
+
+    private string AllUrl(string tab, string list) =>
+        $"{AdminPages.SubscriptionUrl(Identity)}?tab={tab}&all={list}#{list}";
+
+    private IEnumerable<T> Some<T>(IReadOnlyList<T> items, string list) => ShowAll == list ? items : items.Take(Few);
+
+    // The summary
+
+    private string StatusText => Owned?.Subscription is { } s
+        ? s.State(Now) switch { "grace" => "in grace", SubscriptionStatus.Active => "paid, running", _ => "ended" }
+        : Row?.Paid is { } paid && paid.Owner != Identity ? $"on {paid.Owner}'s plan"
+        : Row != null ? "free, no end"
+        : "none";
+
+    private string StatusTone => Owned?.Subscription.State(Now) switch
+    {
+        "grace" => "bad",
+        SubscriptionStatus.Active => "good",
+        _ => "plain",
+    };
+
+    private string RenewsLabel => Owned?.Subscription is { } s
+        ? s.State(Now) == "grace" ? "Grace ends" : s.AutoRenew ? "Renews" : "Ends"
+        : "Until";
+
+    private string RenewsValue => Owned?.Subscription is { } s
+        ? AdminForm.Day(s.State(Now) == "grace" ? s.GraceEndsAt : s.PeriodEnd)
+        : Row?.EndsAt is { } ends ? AdminForm.Day(ends)
+        : Row != null ? "no end"
+        : "—";
+
+    private string CardSummary => SavedCard is not { Answered: true } lookup ? "Mollie didn't answer"
+        : lookup.Card is { } card ? $"ending {card.LastDigits ?? "?"}"
+        : "none";
+
+    private string VerifiedSummary => Verification switch
+    {
+        null => "no",
+        { RevokedAt: not null } => "revoked",
+        { DisputedAt: not null } => "yes, charged back",
+        _ => "yes",
+    };
+
+    private string HostSummary => Row == null ? "no subscription"
+        : Row.Grant.Status != PlanGrantStatus.Applied ? Row.Grant.Status
+        : HostDrift != null ? "out of step"
+        : HostNow == null ? "didn't answer"
+        : "in sync";
+
+    private string HostTone => HostSummary switch
+    {
+        "in sync" => "good",
+        PlanGrantStatus.Failed => "bad",
+        "out of step" or PlanGrantStatus.Pending => "warn",
+        _ => "plain",
+    };
+
+    // What needs a look
+
+    private bool HostNeedsLook => Row != null && (Row.Grant.Status != PlanGrantStatus.Applied || HostDrift != null);
+
+    private List<Invoice> OpenInvoices => Owned?.Invoices.Where(i => i.Status == InvoiceStatus.Open).ToList() ?? [];
+
+    // As Your plan says it: the latest charge to the saved card for it failed
+    private bool IsDeclined(Invoice invoice) =>
+        Payments.FirstOrDefault(p => p.InvoiceId == invoice.Id && p.SavedCard) is { Status: "failed" };
+
+    private bool Renews => Owned?.Subscription is { IsActive: true, AutoRenew: true };
+
+    private bool CardExpiresFirst => Renews && SavedCard?.Card?.Expires is { } expires &&
+                                     expires < DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(Owned!.Subscription.PeriodEnd).UtcDateTime);
+
+    private bool NoCardToRenew => Renews && SavedCard is { Answered: true, Card: null };
+
+    private bool HasAttention => HostNeedsLook || OpenInvoices.Count > 0 || OpenAlerts > 0 || CardExpiresFirst || NoCardToRenew;
+
+    // Words
+
+    private string MemberState(SubscriptionMember m) => m.Status switch
+    {
+        MemberStatus.Invited => m.InviteExpired(Now) ? "invited, link expired" : "invited",
+        MemberStatus.Active => m.Identity == Owned?.Subscription.Owner ? "joined (owner)" : "joined",
+        MemberStatus.Removed or MemberStatus.Left when m.IsLeaving => $"{m.Status}, keeps it until {AdminForm.Day(m.KeepsUntil)}",
+        _ => m.Status,
+    };
+
+    private static string Source(PlanGrant grant) => grant.Source switch
+    {
+        PlanGrantSource.Purchase => "Bought",
+        PlanGrantSource.Group => "Joined a group plan",
+        PlanGrantSource.Code => "Code signup",
+        PlanGrantSource.Expiry => "Paid term ran out",
+        _ => "Admin",
+    };
+
+    // What a payment was for: a plan bought, an invoice, or a card saved
+    private static string PaymentFor(CardPayment payment) => payment.Kind switch
+    {
+        PaymentKind.Card => "saving a card",
+        PaymentKind.Invoice => $"invoice {InvoiceView.NumberOf(payment.InvoiceId ?? 0)}",
+        _ => $"{payment.PlanId}, {BillingTerm.Name(payment.TermMonths)}",
+    };
+
+    private RenderFragment ShowAllLink(int count, string tab, string list) => __builder =>
+    {
+        if (count > Few && ShowAll != list)
+        {
+            <p class="mt-3 text-sm"><a class="link" href="@AllUrl(tab, list)">Show all (@count)</a></p>
+        }
+    };
+
+    // Overview: the plan, what it pays for and its members, verification; changing the plan; the danger zone
+
+    private RenderFragment OverviewTab => __builder =>
+    {
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <section class="panel lg:col-span-2">
-                <h2 class="panel-title">Subscription</h2>
+                <h2 class="panel-title">Plan</h2>
                 @if (Row == null)
                 {
                     <p class="text-sm text-muted">No subscription here yet: its host has whatever plan it was given at signup. Change its plan below to start one.</p>
@@ -76,117 +353,59 @@
                             <dd class="text-xs break-words text-red-800">@g.LastError</dd>
                         }
                     </dl>
-                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/apply")" class="mt-5">
-                        <Csrf Admin="Admin" />
-                        <button type="submit" class="btn btn-secondary">@(g.Status != PlanGrantStatus.Applied ? "Try its host now" : HostDrift != null ? "Set it again" : "Set on its host again")</button>
-                    </form>
+                    @if (!HostNeedsLook)
+                    {
+                        <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/apply")" class="mt-5">
+                            <Csrf Admin="Admin" />
+                            <button type="submit" class="btn btn-small btn-secondary">Set on its host again</button>
+                        </form>
+                    }
                 }
             </section>
 
             <section class="panel">
-                <h2 class="panel-title">Paid plan</h2>
-                @if (Row?.Paid is { } paid && paid.Owner != Identity)
+                <h2 class="panel-title">Verified</h2>
+                @if (Verification is not { } v)
                 {
-                    <p class="text-sm">On <a class="link" href="@AdminPages.SubscriptionUrl(paid.Owner)">@paid.Owner</a>'s plan, which they pay for and manage.</p>
-                    @if (Row.Member is { } member)
-                    {
-                        <p class="mt-2 text-sm text-muted">Its share: @StorageSize.Format(member.QuotaBytes)@(member.IsLeaving ? $"; leaving, keeps it until {AdminForm.Day(member.KeepsUntil)}" : "")</p>
-                    }
-                }
-                else if (Owned == null)
-                {
-                    <p class="text-sm text-muted">Pays for nothing: its plan has no end.</p>
+                    <p class="text-sm text-muted">Not verified with a card.</p>
                 }
                 else
                 {
-                    <p class="text-sm">Pays for <a class="link" href="#paid">@Owned.PlanName</a>, below.</p>
+                    <p class="flex flex-wrap items-center gap-2 text-sm">
+                        @(v.RevokedAt is { } revoked ? $"Revoked {AdminForm.Day(revoked)} by {v.RevokedBy}" : "Yes")
+                        @if (v.TestMode)
+                        {
+                            <StatusTag Text="test mode" Tone="plain" />
+                        }
+                        @if (v.DisputedAt is { } disputed)
+                        {
+                            <StatusTag Text="@($"payment charged back {AdminForm.Day(disputed)}")" Tone="bad" />
+                        }
+                    </p>
+                    <p class="mt-1 text-xs text-muted">By @(v.Method == VerificationMethod.Purchase ? "buying a plan" : "a $0 card check"), @AdminForm.Day(v.VerifiedAt), @v.MollieId</p>
+                    @if (v.RevokedAt != null)
+                    {
+                        <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")" class="mt-4">
+                            <Csrf Admin="Admin" />
+                            <input type="hidden" name="action" value="restore">
+                            <button type="submit" class="btn btn-small btn-secondary">Restore</button>
+                        </form>
+                    }
                 }
             </section>
         </div>
 
-        <section class="panel mt-6">
-            <h2 class="panel-title">Verified</h2>
-            @if (Verification is not { } v)
-            {
-                <p class="text-sm text-muted">Not verified with a card.</p>
-            }
-            else
-            {
-                <p class="mb-4 flex flex-wrap items-center gap-2 text-sm">
-                    @(v.RevokedAt is { } revoked ? $"Revoked {AdminForm.Day(revoked)} by {v.RevokedBy}" : "Yes")
-                    <span class="text-muted">· by @(v.Method == VerificationMethod.Purchase ? "buying a plan" : "a $0 card check"), @AdminForm.Day(v.VerifiedAt), @v.MollieId</span>
-                    @if (v.TestMode)
-                    {
-                        <StatusTag Text="test mode" Tone="plain" />
-                    }
-                    @if (v.DisputedAt is { } disputed)
-                    {
-                        <StatusTag Text="@($"payment charged back {AdminForm.Day(disputed)}")" Tone="bad" />
-                    }
-                </p>
-                <div class="flex flex-wrap items-center gap-2">
-                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")">
-                        <Csrf Admin="Admin" />
-                        <input type="hidden" name="action" value="@(v.RevokedAt == null ? "revoke" : "restore")">
-                        <button type="submit" class="btn btn-small btn-secondary">@(v.RevokedAt == null ? "Revoke, and take its public page away" : "Restore")</button>
-                    </form>
-                    @if (v.DisputedAt == null)
-                    {
-                        <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")"
-                              onsubmit="return confirm('Reset it? This forgets they were verified and takes the public page it gave away. They can verify again.')">
-                            <Csrf Admin="Admin" />
-                            <input type="hidden" name="action" value="reset">
-                            <button type="submit" class="btn btn-small btn-secondary">Reset verification</button>
-                        </form>
-                    }
-                </div>
-            }
-        </section>
-
-        @* Kept by Mollie, asked of it with the page: only what tells which card it is *@
-        <section class="panel mt-6">
-            <h2 class="panel-title">Saved card</h2>
-            @if (SavedCard?.CustomerId is { } customer)
-            {
-                @* Their customer in Mollie's dashboard (payments, refunds, disputes), linked as Mollie gives it *@
-                <p class="mb-2 flex flex-wrap items-center gap-2 text-sm">
-                    <span class="text-muted">Mollie customer</span>
-                    @if (SavedCard.DashboardUrl is { } dashboard)
-                    {
-                        <a class="link font-mono text-xs" href="@dashboard" target="_blank" rel="noopener">@customer</a>
-                    }
-                    else
-                    {
-                        <span class="font-mono text-xs">@customer</span>
-                    }
-                    <CopyButton Text="@customer" Label="Mollie customer" />
-                </p>
-            }
-            @if (SavedCard is not { Answered: true } lookup)
-            {
-                <p class="text-sm text-muted">Mollie didn't answer just now. Load the page again to see it.</p>
-            }
-            else if (lookup.Card is not { } card)
-            {
-                <p class="text-sm text-muted">No saved card.</p>
-            }
-            else
-            {
-                <p class="mb-4 flex flex-wrap items-center gap-2 text-sm">
-                    @card.Name@(card.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")
-                    <span class="text-muted">· @(string.Join("; ", new[]
-                    {
-                        SavedCards.HowText(lookup.How) is { Length: > 0 } how ? $"saved {how}" : "",
-                        Owned?.Subscription is { IsActive: true, AutoRenew: true } ? "its plan renews with it" : "",
-                    }.Where(part => part != "")))</span>
-                </p>
-                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/card/remove")"
-                      onsubmit="return confirm('Remove their saved card at Mollie? It can never be charged again, renewals included.')">
-                    <Csrf Admin="Admin" />
-                    <button type="submit" class="btn btn-small btn-secondary">Remove saved card</button>
-                </form>
-            }
-        </section>
+        @if (Row?.Paid is { } paid && paid.Owner != Identity)
+        {
+            <section class="panel mt-6">
+                <h2 class="panel-title">Paid plan</h2>
+                <p class="text-sm">On <a class="link" href="@AdminPages.SubscriptionUrl(paid.Owner)">@paid.Owner</a>'s plan, which they pay for and manage.</p>
+                @if (Row.Member is { } member)
+                {
+                    <p class="mt-2 text-sm text-muted">Its share: @StorageSize.Format(member.QuotaBytes)@(member.IsLeaving ? $"; leaving, keeps it until {AdminForm.Day(member.KeepsUntil)}" : "")</p>
+                }
+            </section>
+        }
 
         @if (Owned != null)
         {
@@ -217,32 +436,180 @@
                     <dd>@Owned.Holding.Count of @s.Seats · @StorageSize.Format(s.PoolBytes)@(s.IsGroup ? $", {StorageSize.Format(Owned.UnassignedBytes)} unassigned" : "")</dd>
                 </dl>
 
-                @if (Owned.Members.Count > 0)
+                @if (Owned.Members.Any(m => m.Identity != s.Owner))
                 {
-                    <div class="table-wrap mt-5">
-                        <table class="table">
-                            <thead><tr><th>Member</th><th>Status</th><th>Share</th><th>Since</th></tr></thead>
-                            <tbody class="divide-y divide-line">
-                                @foreach (var m in Owned.Members)
-                                {
-                                    <tr class="@(m.HoldsSeat ? "" : "opacity-60")">
-                                        <td><a class="link" href="@AdminPages.SubscriptionUrl(m.Identity)">@m.Identity</a></td>
-                                        <td class="text-xs">@MemberState(m)</td>
-                                        <td class="text-xs whitespace-nowrap">@StorageSize.Format(m.QuotaBytes)</td>
-                                        <td class="text-xs whitespace-nowrap text-muted">@AdminForm.Day(m.JoinedAt ?? m.InvitedAt)</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
+                    <details class="mt-5">
+                        <summary class="cursor-pointer text-sm font-semibold">Members (@Owned.Members.Count)</summary>
+                        <div class="table-wrap mt-3">
+                            <table class="table">
+                                <thead><tr><th>Member</th><th>Status</th><th>Share</th><th>Since</th></tr></thead>
+                                <tbody class="divide-y divide-line">
+                                    @foreach (var m in Owned.Members)
+                                    {
+                                        <tr class="@(m.HoldsSeat ? "" : "opacity-60")">
+                                            <td><a class="link" href="@AdminPages.SubscriptionUrl(m.Identity)">@m.Identity</a></td>
+                                            <td class="text-xs">@MemberState(m)</td>
+                                            <td class="text-xs whitespace-nowrap">@StorageSize.Format(m.QuotaBytes)</td>
+                                            <td class="text-xs whitespace-nowrap text-muted">@AdminForm.Day(m.JoinedAt ?? m.InvitedAt)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
                 }
 
-                <h3 class="mt-6 mb-2 text-sm font-semibold">Invoices</h3>
+                <details class="mt-5">
+                    <summary class="cursor-pointer text-sm font-semibold">Extend, free of charge</summary>
+                    <p class="mt-3 mb-3 text-sm text-muted">Adds time to the term, from when it runs out (or from today, if that has passed).</p>
+                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/extend")" class="flex flex-wrap items-end gap-3">
+                        <Csrf Admin="Admin" />
+                        <label class="field">
+                            Months
+                            <input class="input w-28" name="months" type="number" min="1" max="@BillingTerm.LongestMonths" value="1" required>
+                        </label>
+                        <button type="submit" class="btn">Extend</button>
+                    </form>
+                </details>
+            </section>
+        }
+
+        <details class="panel mt-6">
+            <summary class="cursor-pointer font-heading text-lg font-bold text-ink">Change its plan</summary>
+            <form method="post" action="@($"{AdminPages.Root}/subscriptions")" class="mt-4">
+                <Csrf Admin="Admin" />
+                <input type="hidden" name="identity" value="@Identity">
+                <div class="grid grid-cols-1 gap-5 md:grid-cols-3">
+                    <label class="field">
+                        Plan
+                        <select class="input" name="planId" required>
+                            <option value="">Choose a plan</option>
+                            @foreach (var plan in Plans)
+                            {
+                                <option value="@plan.Id">@plan.Name (@plan.Storage)</option>
+                            }
+                        </select>
+                    </label>
+                    <label class="field">
+                        Why
+                        <input class="input" name="note" maxlength="200" placeholder="support goodwill">
+                    </label>
+                    <label class="field">
+                        Host
+                        <select class="input" name="host">
+                            <option value="">@(Row?.Grant.Host != null ? $"Its host ({Row.Grant.Host})" : "Find it")</option>
+                            @foreach (var host in Hosts)
+                            {
+                                <option value="@host">@host</option>
+                            }
+                        </select>
+                    </label>
+                </div>
+                <p class="mt-4 text-xs text-muted">A free plan with no end, replacing the current one@(Row?.IsPaid == true ? ", which is from a paid subscription: it stops covering this identity, and is not refunded" : "").</p>
+                <div class="mt-4"><button type="submit" class="btn">Change the plan</button></div>
+            </form>
+        </details>
+
+        @if (Owned != null || Verification != null)
+        {
+            <details class="panel mt-6 border-red-200">
+                <summary class="cursor-pointer font-heading text-lg font-bold text-red-800">Danger zone</summary>
+                <div class="mt-4 space-y-5">
+                    @if (Owned != null)
+                    {
+                        <div>
+                            <h3 class="text-sm font-semibold">End it now</h3>
+                            <p class="mt-1 mb-3 text-sm text-muted">As if its grace were over: everyone on it goes to the free plan, its open invoices are voided, and nothing is refunded (refund its payments on Billing first, if it should be).</p>
+                            <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/end")"
+                                  onsubmit="return confirm('End @Owned.PlanName now? Everyone on it goes to the free plan. Nothing is refunded.')">
+                                <Csrf Admin="Admin" />
+                                <button type="submit" class="btn btn-danger">End now</button>
+                            </form>
+                        </div>
+                    }
+                    @if (Verification is { } danger)
+                    {
+                        <div>
+                            <h3 class="text-sm font-semibold">Verification</h3>
+                            <div class="mt-3 flex flex-wrap items-center gap-2">
+                                @if (danger.RevokedAt == null)
+                                {
+                                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")">
+                                        <Csrf Admin="Admin" />
+                                        <input type="hidden" name="action" value="revoke">
+                                        <button type="submit" class="btn btn-small btn-danger">Revoke, and take its public page away</button>
+                                    </form>
+                                }
+                                @if (danger.DisputedAt == null)
+                                {
+                                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/verification")"
+                                          onsubmit="return confirm('Reset it? This forgets they were verified and takes the public page it gave away. They can verify again.')">
+                                        <Csrf Admin="Admin" />
+                                        <input type="hidden" name="action" value="reset">
+                                        <button type="submit" class="btn btn-small btn-secondary">Reset verification</button>
+                                    </form>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </details>
+        }
+    };
+
+    // Billing: the saved card, invoices, card payments, billing details; removing the card in the danger zone
+
+    private RenderFragment BillingTab => __builder =>
+    {
+        @* Kept by Mollie, asked of it with the page: only what tells which card it is *@
+        <section class="panel" id="card">
+            <h2 class="panel-title">Saved card</h2>
+            @if (SavedCard is not { Answered: true } lookup)
+            {
+                <p class="text-sm text-muted">Mollie didn't answer just now. Load the page again to see it.</p>
+            }
+            else if (lookup.Card is not { } card)
+            {
+                <p class="text-sm text-muted">No saved card.</p>
+            }
+            else
+            {
+                <p class="flex flex-wrap items-center gap-2 text-sm">
+                    <span class="font-semibold">@card.Name@(card.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</span>
+                    <span class="text-muted">· @(string.Join("; ", new[]
+                    {
+                        SavedCards.HowText(lookup.How) is { Length: > 0 } how ? $"saved {how}" : "",
+                        Renews ? "its plan renews with it" : "",
+                    }.Where(part => part != "")))</span>
+                </p>
+            }
+            @if (SavedCard?.CustomerId is { } customer)
+            {
+                @* Their customer in Mollie's dashboard (payments, refunds, disputes), linked as Mollie gives it *@
+                <p class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                    <span class="text-muted">Mollie customer</span>
+                    @if (SavedCard.DashboardUrl is { } dashboard)
+                    {
+                        <a class="link font-mono" href="@dashboard" target="_blank" rel="noopener">@customer</a>
+                    }
+                    else
+                    {
+                        <span class="font-mono">@customer</span>
+                    }
+                    <CopyButton Text="@customer" Label="Mollie customer" />
+                </p>
+            }
+        </section>
+
+        @if (Owned != null)
+        {
+            <section class="panel mt-6" id="invoices">
+                <h2 class="panel-title">Invoices</h2>
                 <div class="table-wrap">
                     <table class="table">
                         <thead><tr><th>Invoice</th><th>Term</th><th>Amount</th><th>Status</th><th></th></tr></thead>
                         <tbody class="divide-y divide-line">
-                            @foreach (var invoice in Owned.Invoices)
+                            @foreach (var invoice in Some(Owned.Invoices, "invoices"))
                             {
                                 <tr>
                                     <td class="text-xs whitespace-nowrap">@if (invoice.Status == InvoiceStatus.Void) { <span class="text-muted">@InvoiceView.NumberOf(invoice.Id)</span> } else { <a class="link" href="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}")">@InvoiceView.NumberOf(invoice.Id)</a> }</td>
@@ -255,7 +622,7 @@
                                                 <span>paid @AdminForm.Day(invoice.PaidAt) <span class="text-muted">(@invoice.PaidBy@(invoice.Reference != null ? $", {invoice.Reference}" : ""))</span></span>
                                                 break;
                                             case InvoiceStatus.Open:
-                                                <StatusTag Text="@($"open, due {AdminForm.Day(invoice.DueAt)}")" Tone="warn" />
+                                                <StatusTag Text="@(IsDeclined(invoice) ? "renewal declined" : $"open, due {AdminForm.Day(invoice.DueAt)}")" Tone="@(IsDeclined(invoice) ? "bad" : "warn")" />
                                                 break;
                                             default:
                                                 <span class="text-muted">void</span>
@@ -265,24 +632,27 @@
                                     <td>
                                         @if (invoice.Status == InvoiceStatus.Open)
                                         {
-                                            <div class="flex flex-wrap items-center gap-2">
-                                                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/paid")" class="flex flex-wrap items-center gap-2">
-                                                    <Csrf Admin="Admin" />
-                                                    <input class="input w-40" name="reference" maxlength="128" placeholder="Receipt or note" aria-label="Reference">
-                                                    <button type="submit" class="btn btn-small">Mark paid</button>
-                                                </form>
+                                            <div class="flex flex-wrap items-start gap-2">
                                                 @if (SavedCard?.Card != null)
                                                 {
                                                     <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/charge")"
                                                           onsubmit="return confirm('Charge @invoice.Price.Amount to the saved card now?')">
                                                         <Csrf Admin="Admin" />
-                                                        <button type="submit" class="btn btn-small btn-secondary">Charge saved card now</button>
+                                                        <button type="submit" class="btn btn-small">Charge saved card now</button>
                                                     </form>
                                                 }
+                                                <details>
+                                                    <summary class="btn btn-small btn-secondary cursor-pointer">Mark paid</summary>
+                                                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/paid")" class="mt-2 flex flex-wrap items-center gap-2">
+                                                        <Csrf Admin="Admin" />
+                                                        <input class="input w-40" name="reference" maxlength="128" placeholder="Receipt or note" aria-label="Reference">
+                                                        <button type="submit" class="btn btn-small">Mark paid</button>
+                                                    </form>
+                                                </details>
                                                 <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/void")"
                                                       onsubmit="return confirm('Void @InvoiceView.NumberOf(invoice.Id)? It is not owed any more, and auto-renew is turned off so the term is not billed again: the plan runs out at the end of its term.')">
                                                     <Csrf Admin="Admin" />
-                                                    <button type="submit" class="btn btn-small btn-secondary">Void</button>
+                                                    <button type="submit" class="btn btn-small btn-danger">Void</button>
                                                 </form>
                                             </div>
                                         }
@@ -292,25 +662,7 @@
                         </tbody>
                     </table>
                 </div>
-
-                <h3 class="mt-6 mb-2 text-sm font-semibold">Extend</h3>
-                <p class="mb-3 text-sm text-muted">Adds time to the term, from when it runs out (or from today, if that has passed), free of charge.</p>
-                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/extend")" class="flex flex-wrap items-end gap-3">
-                    <Csrf Admin="Admin" />
-                    <label class="field">
-                        Months
-                        <input class="input w-28" name="months" type="number" min="1" max="@BillingTerm.LongestMonths" value="1" required>
-                    </label>
-                    <button type="submit" class="btn">Extend</button>
-                </form>
-
-                <h3 class="mt-6 mb-2 text-sm font-semibold">End it now</h3>
-                <p class="mb-3 text-sm text-muted">As if its grace were over: everyone on it goes to the free plan, its open invoices are voided, and nothing is refunded (refund its payments below first, if it should be).</p>
-                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/end")"
-                      onsubmit="return confirm('End @Owned.PlanName now? Everyone on it goes to the free plan. Nothing is refunded.')">
-                    <Csrf Admin="Admin" />
-                    <button type="submit" class="btn btn-danger">End now</button>
-                </form>
+                @ShowAllLink(Owned.Invoices.Count, AdminSubscriptionTabs.Billing, "invoices")
             </section>
         }
 
@@ -327,7 +679,7 @@
                     <table class="table">
                         <thead><tr><th>When</th><th>For</th><th>Amount</th><th>Card</th><th>Status</th><th>Mollie payment</th><th></th></tr></thead>
                         <tbody class="divide-y divide-line">
-                            @foreach (var payment in Payments)
+                            @foreach (var payment in Some(Payments, "payments"))
                             {
                                 <tr>
                                     <td class="text-xs whitespace-nowrap">@AdminForm.When(payment.CreatedAt)</td>
@@ -358,7 +710,7 @@
                                                   onsubmit="return confirm('Refund @AdminForm.Usd(payment.AmountCents) at Mollie? Its plan is not changed: end it or change it separately.')">
                                                 <Csrf Admin="Admin" />
                                                 <input type="hidden" name="mollieId" value="@payment.MollieId">
-                                                <input type="hidden" name="back" value="@($"{AdminPages.SubscriptionUrl(Identity)}#payments")">
+                                                <input type="hidden" name="back" value="@($"{TabUrl(AdminSubscriptionTabs.Billing)}#payments")">
                                                 <button type="submit" class="btn btn-small btn-secondary">Refund</button>
                                             </form>
                                         }
@@ -368,123 +720,164 @@
                         </tbody>
                     </table>
                 </div>
+                @ShowAllLink(Payments.Count, AdminSubscriptionTabs.Billing, "payments")
             }
         </section>
 
-        @* As its owner sets them on Your plan; on its invoices from when they are saved *@
-        <section class="panel mt-6">
+        @* As its owner sets them on Billing; on its invoices from when they are saved *@
+        <section class="panel mt-6" id="billing-details">
             <h2 class="panel-title">Billing details</h2>
-            <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/billing")" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Csrf Admin="Admin" />
-                <label class="field">Name <input class="input" name="name" maxlength="@BillingDetails.NameMax" value="@Billing.Name"></label>
-                <label class="field">Company <input class="input" name="company" maxlength="@BillingDetails.CompanyMax" value="@Billing.Company"></label>
-                <label class="field sm:col-span-2">Address <textarea class="input" name="address" rows="3" maxlength="@BillingDetails.AddressMax">@Billing.Address</textarea></label>
-                <label class="field">Country <input class="input" name="country" maxlength="@BillingDetails.CountryMax" value="@Billing.Country"></label>
-                <label class="field">VAT or tax number <input class="input" name="taxId" maxlength="@BillingDetails.TaxIdMax" value="@Billing.TaxId"></label>
-                <label class="field">Email <input class="input" type="email" name="email" maxlength="@BillingDetails.EmailMax" value="@Billing.Email" autocomplete="off"></label>
-                <div class="sm:col-span-2"><button type="submit" class="btn">Save billing details</button></div>
-            </form>
-        </section>
-
-        <section class="panel mt-6">
-            <h2 class="panel-title">Add-ons</h2>
-            <p class="mb-4 text-sm text-muted">On top of the plan, whatever plan it is on: they stay when the plan changes or a paid term runs out. Each can end on a date.</p>
-            @if (AddOns.Count == 0)
+            @if (BillingLines.Count == 0)
             {
-                <p class="mb-4 text-sm text-muted">None.</p>
+                <p class="text-sm text-muted">None given: its invoices show only the identity.</p>
             }
             else
             {
-                <ul class="mb-6 divide-y divide-line">
-                    @foreach (var addOn in AddOns)
+                <dl class="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[9rem_1fr]">
+                    @foreach (var (label, value) in BillingLines)
                     {
-                        <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm @(addOn.IsActive ? "" : "opacity-60")">
-                            <span>
-                                <span class="font-semibold">@addOn.Description</span>
-                                @if (!AddOnKind.IsSentToHosts(addOn.Kind))
-                                {
-                                    <StatusTag Text="recorded only" Tone="plain" />
-                                }
-                                <span class="block text-xs text-muted">
-                                    Added @AdminForm.Day(addOn.AddedAt)@(addOn.AddedBy != null ? $" by {addOn.AddedBy}" : "")@(addOn.Note != null ? $": {addOn.Note}" : "")
-                                    @if (addOn.IsActive && addOn.EndsAt != null)
-                                    {
-                                        <text> · ends @AdminForm.Day(addOn.EndsAt)</text>
-                                    }
-                                    @if (!addOn.IsActive)
-                                    {
-                                        <text> · @(addOn.RemovedBy == "expiry" ? "ran out" : $"taken away by {addOn.RemovedBy}") @AdminForm.Day(addOn.RemovedAt)</text>
-                                    }
-                                </span>
-                            </span>
-                            @if (addOn.IsActive)
-                            {
-                                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/add-ons/{addOn.Id}/remove")"
-                                      onsubmit="return confirm('Take this add-on away?')">
-                                    <Csrf Admin="Admin" />
-                                    <button type="submit" class="btn btn-small btn-secondary">Take away</button>
-                                </form>
-                            }
-                        </li>
+                        <dt class="font-semibold text-muted">@label</dt>
+                        <dd class="whitespace-pre-line">@value</dd>
+                    }
+                </dl>
+            }
+            <details class="mt-4">
+                <summary class="btn btn-small btn-secondary cursor-pointer">Edit billing details</summary>
+                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/billing")" class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Csrf Admin="Admin" />
+                    <label class="field">Name <input class="input" name="name" maxlength="@BillingDetails.NameMax" value="@Billing.Name"></label>
+                    <label class="field">Company <input class="input" name="company" maxlength="@BillingDetails.CompanyMax" value="@Billing.Company"></label>
+                    <label class="field sm:col-span-2">Address <textarea class="input" name="address" rows="3" maxlength="@BillingDetails.AddressMax">@Billing.Address</textarea></label>
+                    <label class="field">Country <input class="input" name="country" maxlength="@BillingDetails.CountryMax" value="@Billing.Country"></label>
+                    <label class="field">VAT or tax number <input class="input" name="taxId" maxlength="@BillingDetails.TaxIdMax" value="@Billing.TaxId"></label>
+                    <label class="field">Email <input class="input" type="email" name="email" maxlength="@BillingDetails.EmailMax" value="@Billing.Email" autocomplete="off"></label>
+                    <div class="sm:col-span-2"><button type="submit" class="btn">Save billing details</button></div>
+                </form>
+            </details>
+        </section>
+
+        @if (SavedCard?.Card != null)
+        {
+            <details class="panel mt-6 border-red-200">
+                <summary class="cursor-pointer font-heading text-lg font-bold text-red-800">Danger zone</summary>
+                <div class="mt-4">
+                    <h3 class="text-sm font-semibold">Remove the saved card</h3>
+                    <p class="mt-1 mb-3 text-sm text-muted">Mollie stops keeping it, and it can never be charged again, renewals included.</p>
+                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/card/remove")"
+                          onsubmit="return confirm('Remove their saved card at Mollie? It can never be charged again, renewals included.')">
+                        <Csrf Admin="Admin" />
+                        <button type="submit" class="btn btn-danger">Remove saved card</button>
+                    </form>
+                </div>
+            </details>
+        }
+    };
+
+    // The billing details given, as label and value, leaving out the empty ones
+    private List<(string Label, string Value)> BillingLines =>
+        new (string Label, string? Value)[]
+            {
+                ("Name", Billing.Name), ("Company", Billing.Company), ("Address", Billing.Address),
+                ("Country", Billing.Country), ("VAT or tax", Billing.TaxId), ("Email", Billing.Email),
+            }
+            .Where(line => line.Value != null).Select(line => (line.Label, line.Value!)).ToList();
+
+    // Add-ons: active ones, the latest removed ones, and adding one when asked
+
+    private RenderFragment AddOnsTab => __builder =>
+    {
+        var active = AddOns.Where(a => a.IsActive).ToList();
+        var removed = AddOns.Where(a => !a.IsActive).ToList();
+        <section class="panel" id="addons">
+            <h2 class="panel-title">Add-ons</h2>
+            <p class="mb-4 text-sm text-muted">On top of the plan, whatever plan it is on: they stay when the plan changes or a paid term runs out. Each can end on a date.</p>
+            @if (active.Count == 0)
+            {
+                <p class="mb-4 text-sm text-muted">None active.</p>
+            }
+            else
+            {
+                <ul class="mb-4 divide-y divide-line">
+                    @foreach (var addOn in active)
+                    {
+                        @AddOnRow(addOn)
                     }
                 </ul>
             }
 
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.Storage" Title="More storage">
-                    <div class="flex gap-2">
-                        <input class="input" name="amount" required inputmode="decimal" placeholder="100" aria-label="Amount">
-                        <select class="input w-24" name="unit" aria-label="Unit"><option>GB</option><option>TB</option></select>
-                    </div>
-                </AddOnForm>
-                <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.PublicWebPresence" Title="Public home page"
-                           Hint="Off takes it away whatever the plan says: a safety tool.">
-                    <select class="input" name="on" aria-label="On or off"><option value="true">On</option><option value="false">Off</option></select>
-                </AddOnForm>
-                <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.PublicEmail" Title="Public email address"
-                           Hint="Recorded only: email is not offered yet." />
-                <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.EmailAliases" Title="More email aliases"
-                           Hint="Recorded only: email is not offered yet.">
-                    <input class="input" name="amount" type="number" min="1" required placeholder="3" aria-label="Aliases">
-                </AddOnForm>
-            </div>
+            <details>
+                <summary class="btn btn-secondary cursor-pointer">Add an add-on</summary>
+                <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.Storage" Title="More storage">
+                        <div class="flex gap-2">
+                            <input class="input" name="amount" required inputmode="decimal" placeholder="100" aria-label="Amount">
+                            <select class="input w-24" name="unit" aria-label="Unit"><option>GB</option><option>TB</option></select>
+                        </div>
+                    </AddOnForm>
+                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.PublicWebPresence" Title="Public home page"
+                               Hint="Off takes it away whatever the plan says: a safety tool.">
+                        <select class="input" name="on" aria-label="On or off"><option value="true">On</option><option value="false">Off</option></select>
+                    </AddOnForm>
+                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.PublicEmail" Title="Public email address"
+                               Hint="Recorded only: email is not offered yet." />
+                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.EmailAliases" Title="More email aliases"
+                               Hint="Recorded only: email is not offered yet.">
+                        <input class="input" name="amount" type="number" min="1" required placeholder="3" aria-label="Aliases">
+                    </AddOnForm>
+                </div>
+            </details>
+
+            @if (removed.Count > 0)
+            {
+                <h3 class="mt-6 mb-2 text-sm font-semibold">Ended or taken away</h3>
+                <ul class="divide-y divide-line">
+                    @foreach (var addOn in Some(removed, "addons"))
+                    {
+                        @AddOnRow(addOn)
+                    }
+                </ul>
+                @ShowAllLink(removed.Count, AdminSubscriptionTabs.AddOns, "addons")
+            }
         </section>
+    };
 
-        <form method="post" action="@($"{AdminPages.Root}/subscriptions")" class="panel mt-6">
-            <Csrf Admin="Admin" />
-            <input type="hidden" name="identity" value="@Identity">
-            <h2 class="panel-title">Change its plan</h2>
-            <div class="grid grid-cols-1 gap-5 md:grid-cols-3">
-                <label class="field">
-                    Plan
-                    <select class="input" name="planId" required>
-                        <option value="">Choose a plan</option>
-                        @foreach (var plan in Plans)
-                        {
-                            <option value="@plan.Id">@plan.Name (@plan.Storage)</option>
-                        }
-                    </select>
-                </label>
-                <label class="field">
-                    Why
-                    <input class="input" name="note" maxlength="200" placeholder="support goodwill">
-                </label>
-                <label class="field">
-                    Host
-                    <select class="input" name="host">
-                        <option value="">@(Row?.Grant.Host != null ? $"Its host ({Row.Grant.Host})" : "Find it")</option>
-                        @foreach (var host in Hosts)
-                        {
-                            <option value="@host">@host</option>
-                        }
-                    </select>
-                </label>
-            </div>
-            <p class="mt-4 text-xs text-muted">A free plan with no end, replacing the current one@(Row?.IsPaid == true ? ", which is from a paid subscription: it stops covering this identity, and is not refunded" : "").</p>
-            <div class="mt-4"><button type="submit" class="btn">Change the plan</button></div>
-        </form>
+    private RenderFragment AddOnRow(AddOn addOn) => __builder =>
+    {
+        <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm @(addOn.IsActive ? "" : "opacity-60")">
+            <span>
+                <span class="font-semibold">@addOn.Description</span>
+                @if (!AddOnKind.IsSentToHosts(addOn.Kind))
+                {
+                    <StatusTag Text="recorded only" Tone="plain" />
+                }
+                <span class="block text-xs text-muted">
+                    Added @AdminForm.Day(addOn.AddedAt)@(addOn.AddedBy != null ? $" by {addOn.AddedBy}" : "")@(addOn.Note != null ? $": {addOn.Note}" : "")
+                    @if (addOn.IsActive && addOn.EndsAt != null)
+                    {
+                        <text> · ends @AdminForm.Day(addOn.EndsAt)</text>
+                    }
+                    @if (!addOn.IsActive)
+                    {
+                        <text> · @(addOn.RemovedBy == "expiry" ? "ran out" : $"taken away by {addOn.RemovedBy}") @AdminForm.Day(addOn.RemovedAt)</text>
+                    }
+                </span>
+            </span>
+            @if (addOn.IsActive)
+            {
+                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/add-ons/{addOn.Id}/remove")"
+                      onsubmit="return confirm('Take this add-on away?')">
+                    <Csrf Admin="Admin" />
+                    <button type="submit" class="btn btn-small btn-secondary">Take away</button>
+                </form>
+            }
+        </li>
+    };
 
-        <section class="panel mt-6">
+    // History: its grants, newest first
+
+    private RenderFragment HistoryTab => __builder =>
+    {
+        <section class="panel" id="history">
             <h2 class="panel-title">History</h2>
             @if (History.Count == 0)
             {
@@ -496,7 +889,7 @@
                     <table class="table">
                         <thead><tr><th>When</th><th>Plan</th><th>How</th><th>Until</th><th>Host</th><th>Ref</th></tr></thead>
                         <tbody class="divide-y divide-line">
-                            @foreach (var grant in History)
+                            @foreach (var grant in Some(History, "history"))
                             {
                                 <tr>
                                     <td class="text-xs whitespace-nowrap">@AdminForm.When(grant.CreatedAt)</td>
@@ -532,74 +925,8 @@
                         </tbody>
                     </table>
                 </div>
+                @ShowAllLink(History.Count, AdminSubscriptionTabs.History, "history")
             }
         </section>
-    </ChildContent>
-</AdminLayout>
-
-@code {
-    [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
-    [Parameter, EditorRequired] public string Identity { get; set; } = "";
-
-    /// <summary>What its host says it has, asked as the page was made; null when it did not answer</summary>
-    [Parameter] public IdentityOnHost? HostNow { get; set; }
-
-    /// <summary>What its host has that differs from the subscription with its add-ons; null when nothing does</summary>
-    [Parameter] public string? HostDrift { get; set; }
-
-    /// <summary>Its subscription; null when it has none here</summary>
-    [Parameter] public SubscriptionRow? Row { get; set; }
-
-    /// <summary>Its grants, newest (the subscription) first</summary>
-    [Parameter] public List<PlanGrant> History { get; set; } = [];
-
-    /// <summary>Its add-ons, active and removed, newest first</summary>
-    [Parameter] public List<AddOn> AddOns { get; set; } = [];
-
-    [Parameter] public List<Plan> Plans { get; set; } = [];
-    [Parameter] public IReadOnlyList<string> Hosts { get; set; } = [];
-
-    /// <summary>The paid subscription it owns, with its members and invoices; null when it pays for none</summary>
-    [Parameter] public SubscriptionView? Owned { get; set; }
-
-    /// <summary>Its verification, revoked or not; null when it never had one</summary>
-    [Parameter] public Verification? Verification { get; set; }
-
-    /// <summary>Its saved card, as Mollie said with the page</summary>
-    [Parameter] public SavedCardLookup? SavedCard { get; set; }
-
-    /// <summary>Its card payments, newest first</summary>
-    [Parameter] public List<CardPayment> Payments { get; set; } = [];
-
-    /// <summary>Refunds given for its payments, by Mollie payment Id</summary>
-    [Parameter] public Dictionary<string, CardRefund> Refunds { get; set; } = [];
-
-    [Parameter] public BillingDetails Billing { get; set; } = BillingDetails.None("");
-
-    private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-    private string MemberState(SubscriptionMember m) => m.Status switch
-    {
-        MemberStatus.Invited => m.InviteExpired(Now) ? "invited, link expired" : "invited",
-        MemberStatus.Active => m.Identity == Owned?.Subscription.Owner ? "joined (owner)" : "joined",
-        MemberStatus.Removed or MemberStatus.Left when m.IsLeaving => $"{m.Status}, keeps it until {AdminForm.Day(m.KeepsUntil)}",
-        _ => m.Status,
-    };
-
-    private static string Source(PlanGrant grant) => grant.Source switch
-    {
-        PlanGrantSource.Purchase => "Bought",
-        PlanGrantSource.Group => "Joined a group plan",
-        PlanGrantSource.Code => "Code signup",
-        PlanGrantSource.Expiry => "Paid term ran out",
-        _ => "Admin",
-    };
-
-    // What a payment was for: a plan bought, an invoice, or a card saved
-    private static string PaymentFor(CardPayment payment) => payment.Kind switch
-    {
-        PaymentKind.Card => "saving a card",
-        PaymentKind.Invoice => $"invoice {InvoiceView.NumberOf(payment.InvoiceId ?? 0)}",
-        _ => $"{payment.PlanId}, {BillingTerm.Name(payment.TermMonths)}",
     };
 }

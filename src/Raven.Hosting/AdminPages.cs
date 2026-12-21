@@ -370,7 +370,7 @@ public static class AdminPages
         admin.MapGet("/subscriptions/{identity}", async (HttpContext context, string identity, PlanGrantStore grants,
             AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, VerificationService verifications,
             PlanHosts hosts, TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments,
-            BillingStore billing) =>
+            BillingStore billing, string? tab, string? all) =>
         {
             if (DomainNames.Normalize(identity) is not { } found)
             {
@@ -378,7 +378,7 @@ public static class AdminPages
             }
             return await Show<AdminSubscription>(context,
                 await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time,
-                    planService, savedCards, payments, billing));
+                    planService, savedCards, payments, billing, AdminSubscriptionTabs.Of(tab), all));
         });
 
         // End the subscription it pays for now, as if its grace were over: its members go to the free plan
@@ -417,8 +417,8 @@ public static class AdminPages
             var saved = await billing.SaveFormAsync(found, form, time.GetUtcNow().ToUnixTimeMilliseconds(), needsEmail: false);
             Log(context, "changed {Identity}'s billing details", found);
             return saved == BillingSaved.NotAnEmail
-                ? Back(SubscriptionUrl(found), error: "That is not an email address, so the email was not saved. The rest is.")
-                : Back(SubscriptionUrl(found), done: "Billing details saved. They are on its invoices from now on.");
+                ? Back(SubscriptionUrl(found, "billing"), error: "That is not an email address, so the email was not saved. The rest is.")
+                : Back(SubscriptionUrl(found, "billing"), done: "Billing details saved. They are on its invoices from now on.");
         });
 
         // Charge an open invoice to the saved card now, without waiting for the worker or counting its tries
@@ -433,22 +433,22 @@ public static class AdminPages
             }
             catch (InvalidInvitationCodeRequestException)
             {
-                return Back(SubscriptionUrl(found), error: "That is not an open invoice of a running subscription it pays for.");
+                return Back(SubscriptionUrl(found, "billing"), error: "That is not an open invoice of a running subscription it pays for.");
             }
             catch (Exception e) when (MollieException.IsUnreachable(e))
             {
-                return Back(SubscriptionUrl(found), error: $"Mollie did not answer: {e.Message}");
+                return Back(SubscriptionUrl(found, "billing"), error: $"Mollie did not answer: {e.Message}");
             }
             Log(context, "charged invoice {InvoiceId} to {Identity}'s saved card: {Status}", id, found, charged?.Status);
             return charged switch
             {
-                null => Back(SubscriptionUrl(found), error: "Not charged: it has no saved card, or a charge for it is under way."),
-                { AppliedAt: not null } => Back(SubscriptionUrl(found), done: $"Charged {charged.Price.Amount} to the saved card: paid."),
-                { IsInFlight: true } => Back(SubscriptionUrl(found),
+                null => Back(SubscriptionUrl(found, "billing"), error: "Not charged: it has no saved card, or a charge for it is under way."),
+                { AppliedAt: not null } => Back(SubscriptionUrl(found, "billing"), done: $"Charged {charged.Price.Amount} to the saved card: paid."),
+                { IsInFlight: true } => Back(SubscriptionUrl(found, "billing"),
                     done: $"Charging {charged.Price.Amount} to the saved card: Mollie is still processing it ({charged.Status})."),
-                { Status: "paid", AppliedAt: null } => Back(SubscriptionUrl(found),
+                { Status: "paid", AppliedAt: null } => Back(SubscriptionUrl(found, "billing"),
                     error: $"The card was charged but the payment could not be applied: {charged.Problem}. See Payments."),
-                _ => Back(SubscriptionUrl(found),
+                _ => Back(SubscriptionUrl(found, "billing"),
                     error: $"The charge did not go through ({charged.Status}){(charged.Problem != null ? $": {charged.Problem}" : "")}."),
             };
         });
@@ -462,15 +462,15 @@ public static class AdminPages
             {
                 if (!await subscriptions.VoidInvoiceAsync(id, found))
                 {
-                    return Back(SubscriptionUrl(found), error: "That is not an open invoice of its.");
+                    return Back(SubscriptionUrl(found, "billing"), error: "That is not an open invoice of its.");
                 }
             }
             catch (InvalidInvitationCodeRequestException e)
             {
-                return Back(SubscriptionUrl(found), error: e.Message);
+                return Back(SubscriptionUrl(found, "billing"), error: e.Message);
             }
             Log(context, "voided invoice {InvoiceId} of {Identity}", id, found);
-            return Back(SubscriptionUrl(found),
+            return Back(SubscriptionUrl(found, "billing"),
                 done: $"{InvoiceView.NumberOf(id)} is void, and auto-renew is off: it runs out at the end of its term.");
         });
 
@@ -537,15 +537,15 @@ public static class AdminPages
             {
                 if (!await savedCards.RemoveAsync(found))
                 {
-                    return Back(SubscriptionUrl(found), error: "It has no saved card.");
+                    return Back(SubscriptionUrl(found, "billing"), error: "It has no saved card.");
                 }
             }
             catch (Exception e) when (MollieException.IsUnreachable(e))
             {
-                return Back(SubscriptionUrl(found), error: $"Mollie did not take it off: {e.Message}");
+                return Back(SubscriptionUrl(found, "billing"), error: $"Mollie did not take it off: {e.Message}");
             }
             Log(context, "Removed {Identity}'s saved card", found);
-            return Back(SubscriptionUrl(found), done: "Saved card removed: Mollie no longer keeps it, and it can't be charged.");
+            return Back(SubscriptionUrl(found, "billing"), done: "Saved card removed: Mollie no longer keeps it, and it can't be charged.");
         });
 
         // Add months to the paid subscription the identity owns, free of charge
@@ -578,11 +578,11 @@ public static class AdminPages
                 var (invoice, renewed) = await subscriptions.PayAsync(id, $"admin:{Who(context)}", Text(form["reference"]));
                 Log(context, "marked invoice {InvoiceId} ({Amount}) paid for subscription {SubscriptionId}", invoice.Id,
                     invoice.Price.Text, renewed.Id);
-                return Back(SubscriptionUrl(found), done: $"Paid: now until {AdminForm.Day(renewed.PeriodEnd)}.");
+                return Back(SubscriptionUrl(found, "billing"), done: $"Paid: now until {AdminForm.Day(renewed.PeriodEnd)}.");
             }
             catch (InvalidInvitationCodeRequestException e)
             {
-                return Back(SubscriptionUrl(found), error: e.Message);
+                return Back(SubscriptionUrl(found, "billing"), error: e.Message);
             }
         });
 
@@ -625,14 +625,14 @@ public static class AdminPages
                 {
                     var current = await service.ReapplyAsync(found);
                     return current is { Status: PlanGrantStatus.Applied }
-                        ? Back(SubscriptionUrl(found), done: $"{addOn.Description}, set on {current.Host}.")
-                        : Back(SubscriptionUrl(found), done: $"{addOn.Description} added; its host gets it with the plan.");
+                        ? Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description}, set on {current.Host}.")
+                        : Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} added; its host gets it with the plan.");
                 }
-                return Back(SubscriptionUrl(found), done: $"{addOn.Description} recorded; email is not offered yet.");
+                return Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} recorded; email is not offered yet.");
             }
             catch (InvalidInvitationCodeRequestException e)
             {
-                return Back(SubscriptionUrl(found), error: e.Message);
+                return Back(SubscriptionUrl(found, "addons"), error: e.Message);
             }
         });
 
@@ -643,14 +643,14 @@ public static class AdminPages
             var removed = await addOns.RemoveAsync(found, id, Who(context), time.GetUtcNow().ToUnixTimeMilliseconds());
             if (removed == null)
             {
-                return Back(SubscriptionUrl(found), error: "That add-on is not active.");
+                return Back(SubscriptionUrl(found, "addons"), error: "That add-on is not active.");
             }
             Log(context, "took away {Identity}'s add-on {AddOnId}: {AddOn}", found, id, removed.Description);
             if (AddOnKind.IsSentToHosts(removed.Kind))
             {
                 await service.ReapplyAsync(found);
             }
-            return Back(SubscriptionUrl(found), done: $"{removed.Description} taken away.");
+            return Back(SubscriptionUrl(found, "addons"), done: $"{removed.Description} taken away.");
         });
 
         // One of the identity's invoices, as its owner sees it, to print or send them
@@ -1019,6 +1019,10 @@ public static class AdminPages
 
     public static string SubscriptionUrl(string identity) => $"{Root}/subscriptions/{Uri.EscapeDataString(identity)}";
 
+    /// <summary>One identity's page on one of its tabs (overview, billing, addons, history); overview is the plain URL</summary>
+    public static string SubscriptionUrl(string identity, string? tab) =>
+        tab is null or AdminSubscriptionTabs.Overview ? SubscriptionUrl(identity) : $"{SubscriptionUrl(identity)}?tab={tab}";
+
     /// <summary>The renewals list's windows: running out within this many days, or in their grace</summary>
     /// <summary>Days ahead, those in their grace, or (card) those whose card will not renew them, however far off</summary>
     public static readonly string[] RenewalsWithin = ["7", "30", "90", "grace", "card"];
@@ -1046,10 +1050,12 @@ public static class AdminPages
 
     private static async Task<object> SubscriptionPageAsync(string identity, PlanGrantStore grants, AddOnStore addOns,
         PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
-        TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments, BillingStore billing)
+        TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments, BillingStore billing,
+        string tab, string? showAll)
     {
         // Asked of Mollie while the rest is gathered, and so are its payments and billing details
         var savedCard = savedCards.LookUpAsync(identity, HostPatience);
+        var alertsTask = payments.AlertsAsync(0);
         var paymentsTask = payments.OfIdentityAsync(identity);
         var refundsTask = payments.RefundsAsync(identity);
         var billingTask = billing.ForAsync(identity);
@@ -1091,6 +1097,10 @@ public static class AdminPages
             Payments = await paymentsTask,
             Refunds = await refundsTask,
             Billing = await billingTask,
+            // Payments of its that need a person, for the attention box
+            OpenAlerts = (await alertsTask).Open.Count(a => a.Identity == identity),
+            Tab = tab,
+            ShowAll = showAll,
             History = history,
             AddOns = all,
             Plans = planList,
@@ -1284,6 +1294,20 @@ public static class AdminPages
 /// <summary>
 /// Reading back a form that was refused, so the person does not type it all again
 /// </summary>
+/// <summary>The tabs of an identity's admin page, as its ?tab= says them</summary>
+public static class AdminSubscriptionTabs
+{
+    public const string Overview = "overview";
+    public const string Billing = "billing";
+    public const string AddOns = "addons";
+    public const string History = "history";
+
+    public static readonly string[] All = [Overview, Billing, AddOns, History];
+
+    /// <summary>The tab asked for; overview for none, or one there is not</summary>
+    public static string Of(string? tab) => All.Contains(tab) ? tab! : Overview;
+}
+
 public static class AdminForm
 {
     /// <summary>Dollars, as Money.Format has them but "$0" for nothing (it says "Free")</summary>
