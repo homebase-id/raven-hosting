@@ -13,8 +13,9 @@ namespace Raven.Hosting;
 /// <param name="Done">What the last change did, to say so at the top; null when nothing was just done</param>
 /// <param name="Error">Why the last change was refused; null when it was not</param>
 /// <param name="Checkout">Whether anyone may buy, and how many testers may while not: the beta badge says so</param>
+/// <param name="MollieTestMode">Whether card payments go through Mollie's test mode, live, or are off (null)</param>
 public record AdminContext(string Identity, string? Name, AntiforgeryTokenSet Antiforgery, string? Done, string? Error,
-    PurchaseAccess Checkout);
+    PurchaseAccess Checkout, bool? MollieTestMode = null);
 
 /// <summary>
 /// One identity's subscription as the admin pages show it: its latest grant, what it gives with its add-ons, the paid
@@ -359,7 +360,8 @@ public static class AdminPages
 
         admin.MapGet("/subscriptions/{identity}", async (HttpContext context, string identity, PlanGrantStore grants,
             AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, VerificationService verifications,
-            PlanHosts hosts, TimeProvider time, PlanService planService, SavedCards savedCards) =>
+            PlanHosts hosts, TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments,
+            BillingStore billing) =>
         {
             if (DomainNames.Normalize(identity) is not { } found)
             {
@@ -367,8 +369,153 @@ public static class AdminPages
             }
             return await Show<AdminSubscription>(context,
                 await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time,
-                    planService, savedCards));
+                    planService, savedCards, payments, billing));
         });
+
+        // End the subscription it pays for now, as if its grace were over: its members go to the free plan
+        admin.MapPost("/subscriptions/{identity}/end", async (HttpContext context, string identity,
+            IFormCollection form, SubscriptionService subscriptions) =>
+        {
+            var found = DomainNames.Normalize(identity) ?? "";
+            try
+            {
+                var owned = await subscriptions.OwnedByAsync(found) ??
+                            throw new SubscriptionRefusedException($"{found} pays for no subscription.");
+                var moved = await subscriptions.EndNowAsync(owned.Subscription.Id, $"admin:{Who(context)}");
+                Log(context, "ended {Identity}'s subscription {SubscriptionId}", found, owned.Subscription.Id);
+                return Back(SubscriptionUrl(found),
+                    done: $"Ended {owned.PlanName}. Moved to the free plan: {(moved.Count == 0 ? "nobody" : string.Join(", ", moved))}.");
+            }
+            catch (InvalidInvitationCodeRequestException e)
+            {
+                return Back(SubscriptionUrl(found), error: e.Message);
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or PlanGrantConflictException or
+                                          InvalidOperationException)
+            {
+                // Part way: those moved stay moved, and the rest are moved by ending it again
+                Log(context, "could not finish ending {Identity}'s subscription: {Error}", found, e.Message);
+                return Back(SubscriptionUrl(found),
+                    error: $"Not finished: {e.Message}. Some members may be on the free plan already; End now again to finish.");
+            }
+        });
+
+        // The name and address on its invoices, as its owner can set them on Your plan
+        admin.MapPost("/subscriptions/{identity}/billing", async (HttpContext context, string identity,
+            IFormCollection form, BillingStore billing, TimeProvider time) =>
+        {
+            var found = DomainNames.Normalize(identity) ?? "";
+            await billing.SetAsync(BillingDetails.FromForm(found, form, time.GetUtcNow().ToUnixTimeMilliseconds()));
+            Log(context, "changed {Identity}'s billing details", found);
+            return Back(SubscriptionUrl(found), done: "Billing details saved. They are on its invoices from now on.");
+        });
+
+        // Charge an open invoice to the saved card now, without waiting for the worker or counting its tries
+        admin.MapPost("/subscriptions/{identity}/invoices/{id:long}/charge", async (HttpContext context, string identity,
+            long id, IFormCollection form, PaymentService payments) =>
+        {
+            var found = DomainNames.Normalize(identity) ?? "";
+            CardPayment? charged;
+            try
+            {
+                charged = await payments.ChargeOpenInvoiceAsync(id, found, $"admin:{Who(context)}");
+            }
+            catch (InvalidInvitationCodeRequestException)
+            {
+                return Back(SubscriptionUrl(found), error: "That is not an open invoice of a running subscription it pays for.");
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                return Back(SubscriptionUrl(found), error: $"Mollie did not answer: {e.Message}");
+            }
+            Log(context, "charged invoice {InvoiceId} to {Identity}'s saved card: {Status}", id, found, charged?.Status);
+            return charged switch
+            {
+                null => Back(SubscriptionUrl(found), error: "Not charged: it has no saved card, or a charge for it is under way."),
+                { AppliedAt: not null } => Back(SubscriptionUrl(found), done: $"Charged {charged.Price.Amount} to the saved card: paid."),
+                { IsInFlight: true } => Back(SubscriptionUrl(found),
+                    done: $"Charging {charged.Price.Amount} to the saved card: Mollie is still processing it ({charged.Status})."),
+                { Status: "paid", AppliedAt: null } => Back(SubscriptionUrl(found),
+                    error: $"The card was charged but the payment could not be applied: {charged.Problem}. See Payments."),
+                _ => Back(SubscriptionUrl(found),
+                    error: $"The charge did not go through ({charged.Status}){(charged.Problem != null ? $": {charged.Problem}" : "")}."),
+            };
+        });
+
+        // Void an open invoice: it is not owed any more. The term it was for is not changed
+        admin.MapPost("/subscriptions/{identity}/invoices/{id:long}/void", async (HttpContext context, string identity,
+            long id, IFormCollection form, SubscriptionService subscriptions) =>
+        {
+            var found = DomainNames.Normalize(identity) ?? "";
+            try
+            {
+                if (!await subscriptions.VoidInvoiceAsync(id, found))
+                {
+                    return Back(SubscriptionUrl(found), error: "That is not an open invoice of its.");
+                }
+            }
+            catch (InvalidInvitationCodeRequestException e)
+            {
+                return Back(SubscriptionUrl(found), error: e.Message);
+            }
+            Log(context, "voided invoice {InvoiceId} of {Identity}", id, found);
+            return Back(SubscriptionUrl(found),
+                done: $"{InvoiceView.NumberOf(id)} is void, and auto-renew is off: it runs out at the end of its term.");
+        });
+
+        //
+        // Payments: what needs a person (paid but not applied, paid twice), and refunds
+        //
+
+        admin.MapGet("/payments", async (HttpContext context, PaymentStore payments) =>
+        {
+            var (open, resolved) = await payments.AlertsAsync(20);
+            return await Show<AdminPayments>(context, new { Open = open, Resolved = resolved });
+        });
+
+        // Give a payment's money back in full; the plan it paid for stays as it is
+        admin.MapPost("/payments/refund", async (HttpContext context, IFormCollection form, PaymentService payments) =>
+        {
+            var back = (string?)form["back"] is { } path && path.StartsWith(Root + "/", StringComparison.Ordinal) &&
+                       !path.StartsWith("//", StringComparison.Ordinal)
+                ? path
+                : $"{Root}/payments";
+            try
+            {
+                var refund = await payments.RefundAsync(Text(form["mollieId"]) ?? "", $"admin:{Who(context)}");
+                Log(context, "refunded {MollieId} ({Amount}) to {Identity}", refund.MolliePaymentId,
+                    Money.Format(refund.AmountCents), refund.Identity);
+                return Back(back, done: $"Refunded {Money.Format(refund.AmountCents)} to {refund.Identity} ({refund.RefundId}). Its plan is unchanged.");
+            }
+            catch (InvalidInvitationCodeRequestException e)
+            {
+                return Back(back, error: e.Message);
+            }
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                return Back(back, error: $"Mollie did not refund it: {e.Message}");
+            }
+        });
+
+        admin.MapPost("/payments/alerts/{id:long}/resolve", async (HttpContext context, long id, IFormCollection form,
+            PaymentStore payments, TimeProvider time) =>
+        {
+            if (!await payments.ResolveAlertAsync(id, $"admin:{Who(context)}", time.GetUtcNow().ToUnixTimeMilliseconds()))
+            {
+                return Back($"{Root}/payments", error: "That alert is not open.");
+            }
+            Log(context, "marked payment alert {AlertId} resolved", id);
+            return Back($"{Root}/payments", done: "Marked resolved.");
+        });
+
+        // Money in: invoices paid and refunds by month, and what the running subscriptions bring in a month
+        admin.MapGet("/revenue", async (HttpContext context, SubscriptionStore store, PaymentStore payments,
+            MollieOptions mollie, TimeProvider time) =>
+            await Show<AdminRevenue>(context, new
+            {
+                Report = await RevenueReport.BuildAsync(store, payments, time.GetUtcNow()),
+                MollieTestMode = mollie is { Enabled: true, TestMode: true },
+            }));
 
         // Take the identity's saved card off at Mollie, as its owner can on Your plan
         admin.MapPost("/subscriptions/{identity}/card/remove", async (HttpContext context, string identity,
@@ -890,10 +1037,13 @@ public static class AdminPages
 
     private static async Task<object> SubscriptionPageAsync(string identity, PlanGrantStore grants, AddOnStore addOns,
         PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
-        TimeProvider time, PlanService planService, SavedCards savedCards)
+        TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments, BillingStore billing)
     {
-        // Asked of Mollie while the rest is gathered
+        // Asked of Mollie while the rest is gathered, and so are its payments and billing details
         var savedCard = savedCards.LookUpAsync(identity, HostPatience);
+        var paymentsTask = payments.OfIdentityAsync(identity);
+        var refundsTask = payments.RefundsAsync(identity);
+        var billingTask = billing.ForAsync(identity);
         var history = await grants.ListAsync(identity, null);
         var all = await addOns.ListAsync(identity);
         var active = all.Where(a => a.IsActive).ToList();
@@ -929,6 +1079,9 @@ public static class AdminPages
             Owned = await subscriptions.OwnedByAsync(identity),
             Verification = await verifications.ForAsync(identity),
             SavedCard = await savedCard,
+            Payments = await paymentsTask,
+            Refunds = await refundsTask,
+            Billing = await billingTask,
             History = history,
             AddOns = all,
             Plans = planList,
@@ -1022,7 +1175,8 @@ public static class AdminPages
             context.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(context),
             context.Request.Method == HttpMethods.Get ? Notice.Read(context, query["done"]) : null,
             error ?? (context.Request.Method == HttpMethods.Get ? Notice.Read(context, query["error"]) : null),
-            await context.RequestServices.GetRequiredService<PurchaseAccessStore>().GetAsync());
+            await context.RequestServices.GetRequiredService<PurchaseAccessStore>().GetAsync(),
+            context.RequestServices.GetRequiredService<MollieOptions>() is { Enabled: true } mollie ? mollie.TestMode : null);
 
         var values = new Dictionary<string, object?> { ["Admin"] = admin };
         foreach (var property in parameters.GetType().GetProperties())
@@ -1119,6 +1273,9 @@ public static class AdminPages
 /// </summary>
 public static class AdminForm
 {
+    /// <summary>Dollars, as Money.Format has them but "$0" for nothing (it says "Free")</summary>
+    public static string Usd(long cents) => cents == 0 ? "$0" : Money.Format(cents);
+
     public static string Value(IFormCollection? form, string name, string? fallback) =>
         form != null && form.ContainsKey(name) ? form[name].ToString() : fallback ?? "";
 

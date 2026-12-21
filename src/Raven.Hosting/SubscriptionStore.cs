@@ -134,6 +134,13 @@ public record Invoice(
     public PlanPrice Price => new(TermMonths, AmountCents);
 }
 
+/// <summary>How an invoice was paid, where something else must tell it apart</summary>
+public static class InvoicePaidBy
+{
+    /// <summary>A checkout with no real payment (before Mollie, or a $0 one): no money came in</summary>
+    public const string TestCheckout = "test-checkout";
+}
+
 public static class InvoiceStatus
 {
     public const string Open = "open";
@@ -488,6 +495,46 @@ public class SubscriptionStore
         command.Parameters.AddWithValue("@by", paidBy);
         command.Parameters.AddWithValue("@reference", string.IsNullOrWhiteSpace(reference) ? DBNull.Value : reference.Trim());
         return (await ReadInvoicesAsync(command)).FirstOrDefault();
+    }
+
+    /// <summary>Voids one open invoice; false when there is no such open one</summary>
+    public async Task<bool> VoidInvoiceAsync(long id)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE invoices SET status = 'void' WHERE id = @id AND status = 'open';";
+        command.Parameters.AddWithValue("@id", id);
+        return await command.ExecuteNonQueryAsync() == 1;
+    }
+
+    /// <summary>
+    /// Subscriptions whose latest paid invoice was a test checkout: no money comes in from them, so revenue leaves them out
+    /// </summary>
+    public async Task<HashSet<long>> PaidByTestCheckoutAsync()
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT i.subscription_id FROM invoices i WHERE i.status = 'paid' AND i.paid_by = @test AND i.paid_at = " +
+            "(SELECT MAX(paid_at) FROM invoices j WHERE j.subscription_id = i.subscription_id AND j.status = 'paid');";
+        command.Parameters.AddWithValue("@test", InvoicePaidBy.TestCheckout);
+        await using var reader = await command.ExecuteReaderAsync();
+        var ids = new HashSet<long>();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetInt64(0));
+        }
+        return ids;
+    }
+
+    /// <summary>Invoices paid since the time given, oldest first: for the revenue page</summary>
+    public async Task<List<Invoice>> PaidInvoicesSinceAsync(long since)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = SelectInvoice + " WHERE status = 'paid' AND paid_at >= @since ORDER BY paid_at;";
+        command.Parameters.AddWithValue("@since", since);
+        return await ReadInvoicesAsync(command);
     }
 
     public async Task VoidOpenInvoicesAsync(long subscriptionId)

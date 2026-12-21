@@ -1,0 +1,49 @@
+@* Money in: what the running subscriptions bring in a month, failed renewals this month, and invoices paid and refunds
+   given in each of the last 12 months *@
+<AdminLayout Admin="Admin" Title="Revenue" Section="revenue">
+    @if (MollieTestMode)
+    {
+        <p role="note" class="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">Mollie is in test mode: the card payments counted here are Mollie test payments, and no money moved.</p>
+    }
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Tile Href="@($"{AdminPages.Root}/subscriptions")" Label="Monthly recurring" Value="@AdminForm.Usd(Report.MonthlyCents)"
+              Hint="@($"{Report.Running} running paid subscription{(Report.Running == 1 ? "" : "s")}, each price ÷ its months")" />
+        <Tile Href="@($"{AdminPages.Root}/renewals")" Label="Failed renewals" Value="@Report.FailedRenewals.ToString()"
+              Hint="Saved-card charges this month that did not go through" Tone="@(Report.FailedRenewals > 0 ? "warn" : null)" />
+        <Tile Href="@($"{AdminPages.Root}/payments")" Label="This month" Value="@AdminForm.Usd(Months.FirstOrDefault()?.PaidCents ?? 0)"
+              Hint="@($"Paid, less {AdminForm.Usd(Months.FirstOrDefault()?.RefundedCents ?? 0)} refunded")" />
+    </div>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">By month</h2>
+        <p class="mb-4 text-sm text-muted">Invoices paid by card or by hand, by the day they were paid; refunds by the day they were given. UTC. Test checkouts (no real payment) are left out, here and in monthly recurring.</p>
+        <div class="table-wrap">
+            <table class="table">
+                <thead><tr><th>Month</th><th>Paid</th><th>Invoices</th><th>Refunded</th><th>Net</th></tr></thead>
+                <tbody class="divide-y divide-line">
+                    @foreach (var month in Months)
+                    {
+                        <tr>
+                            <td class="text-xs whitespace-nowrap">@month.Month</td>
+                            <td class="text-xs whitespace-nowrap">@AdminForm.Usd(month.PaidCents)</td>
+                            <td class="text-xs">@month.Paid</td>
+                            <td class="text-xs whitespace-nowrap">@(month.Refunds > 0 ? $"{AdminForm.Usd(month.RefundedCents)} ({month.Refunds})" : "")</td>
+                            <td class="text-xs whitespace-nowrap font-semibold">@AdminForm.Usd(month.PaidCents - month.RefundedCents)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+</AdminLayout>
+
+@code {
+    [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
+
+    [Parameter, EditorRequired] public RevenueReport Report { get; set; } = null!;
+
+    /// <summary>Whether Mollie is in test mode, so its card payments took no money</summary>
+    [Parameter] public bool MollieTestMode { get; set; }
+
+    private List<RevenueMonth> Months => Report.Months;
+}

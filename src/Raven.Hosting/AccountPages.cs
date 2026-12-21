@@ -151,13 +151,13 @@ public static class AccountPages
                 var payments = context.RequestServices.GetRequiredService<PaymentService>();
                 if (payments.Enabled)
                 {
-                    return await PayByCardAsync(context.RequestServices, payments, id, identity);
+                    return await PayByCardAsync(payments, id, identity);
                 }
                 if (!await context.RequestServices.GetRequiredService<PurchaseAccessStore>().CanBuyAsync(identity))
                 {
                     throw new SubscriptionRefusedException("Paying here opens soon. Until then, contact us to pay.");
                 }
-                var (_, renewed) = await subscriptions.PayAsync(id, "test-checkout", $"test-{Guid.NewGuid():N}", identity);
+                var (_, renewed) = await subscriptions.PayAsync(id, InvoicePaidBy.TestCheckout, $"test-{Guid.NewGuid():N}", identity);
                 return $"Paid: your plan runs until {Day(renewed.PeriodEnd)}.";
             }));
 
@@ -270,11 +270,7 @@ public static class AccountPages
             {
                 return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
             }
-            string? Field(string name, int most) => Text(form[name])?.Replace("\r", "") is { } value
-                ? value[..Math.Min(value.Length, most)]
-                : null;
-            await billing.SetAsync(new BillingDetails(signedIn.Identity, Field("name", 200), Field("company", 200),
-                Field("address", 500), Field("country", 100), Field("taxId", 100), time.GetUtcNow().ToUnixTimeMilliseconds()));
+            await billing.SetAsync(BillingDetails.FromForm(signedIn.Identity, form, time.GetUtcNow().ToUnixTimeMilliseconds()));
             return Back(done: "Your billing details are saved. They are on your invoices from now on.");
         });
 
@@ -373,22 +369,12 @@ public static class AccountPages
     }
 
     // An open invoice of the owner's, charged to their saved card; refused when they have none, or one is under way
-    private static async Task<string> PayByCardAsync(IServiceProvider services, PaymentService payments, long invoiceId,
-        string owner)
+    private static async Task<string> PayByCardAsync(PaymentService payments, long invoiceId, string owner)
     {
-        var store = services.GetRequiredService<SubscriptionStore>();
-        var invoice = await store.GetInvoiceAsync(invoiceId);
-        var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
-        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
-            subscription.Owner != owner)
-        {
-            throw new SubscriptionRefusedException("That invoice is not open.");
-        }
-
         CardPayment? payment;
         try
         {
-            payment = await payments.ChargeInvoiceAsync(invoice, subscription);
+            payment = await payments.ChargeOpenInvoiceAsync(invoiceId, owner);
         }
         catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
         {
