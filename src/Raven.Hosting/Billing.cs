@@ -11,13 +11,20 @@ public record BillingDetails(string Identity, string? Name, string? Company, str
 {
     public static BillingDetails None(string identity) => new(identity, null, null, null, null, null, 0);
 
+    // The longest each field may be, on both forms and as saved
+    public const int NameMax = 200;
+    public const int CompanyMax = 200;
+    public const int AddressMax = 500;
+    public const int CountryMax = 100;
+    public const int TaxIdMax = 100;
+
     /// <summary>As the billing form sends them (Your plan, or an admin): trimmed, cut to length, empty ones none</summary>
     public static BillingDetails FromForm(string identity, IFormCollection form, long now)
     {
         string? Field(string name, int most) =>
             ((string?)form[name])?.Replace("\r", "").Trim() is { Length: > 0 } value ? value[..Math.Min(value.Length, most)] : null;
-        return new BillingDetails(identity, Field("name", 200), Field("company", 200), Field("address", 500),
-            Field("country", 100), Field("taxId", 100), now);
+        return new BillingDetails(identity, Field("name", NameMax), Field("company", CompanyMax),
+            Field("address", AddressMax), Field("country", CountryMax), Field("taxId", TaxIdMax), now);
     }
 
     public bool IsEmpty => Name == null && Company == null && Address == null && Country == null && TaxId == null;

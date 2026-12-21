@@ -404,24 +404,29 @@ public static class AdminPages
 
         // Charge an open invoice to the saved card now, without waiting for the worker or counting its tries
         admin.MapPost("/subscriptions/{identity}/invoices/{id:long}/charge", async (HttpContext context, string identity,
-            long id, IFormCollection form, SubscriptionStore store, PaymentService payments) =>
+            long id, IFormCollection form, PaymentService payments) =>
         {
             var found = DomainNames.Normalize(identity) ?? "";
-            var invoice = await store.GetInvoiceAsync(id);
-            var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
-            if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
-                subscription.Owner != found)
+            CardPayment? charged;
+            try
+            {
+                charged = await payments.ChargeOpenInvoiceAsync(id, found);
+            }
+            catch (InvalidInvitationCodeRequestException)
             {
                 return Back(SubscriptionUrl(found), error: "That is not an open invoice of a running subscription it pays for.");
             }
-            var charged = await payments.ChargeInvoiceAsync(invoice, subscription);
+            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            {
+                return Back(SubscriptionUrl(found), error: $"Mollie did not answer: {e.Message}");
+            }
             Log(context, "charged invoice {InvoiceId} to {Identity}'s saved card: {Status}", id, found, charged?.Status);
             return charged switch
             {
                 null => Back(SubscriptionUrl(found), error: "Not charged: it has no saved card, or a charge for it is under way."),
-                { AppliedAt: not null } => Back(SubscriptionUrl(found), done: $"Charged {invoice.Price.Amount} to the saved card: paid."),
+                { AppliedAt: not null } => Back(SubscriptionUrl(found), done: $"Charged {charged.Price.Amount} to the saved card: paid."),
                 { IsInFlight: true } => Back(SubscriptionUrl(found),
-                    done: $"Charging {invoice.Price.Amount} to the saved card: Mollie is still processing it ({charged.Status})."),
+                    done: $"Charging {charged.Price.Amount} to the saved card: Mollie is still processing it ({charged.Status})."),
                 _ => Back(SubscriptionUrl(found),
                     error: $"The charge did not go through ({charged.Status}){(charged.Problem != null ? $": {charged.Problem}" : "")}."),
             };
@@ -429,12 +434,10 @@ public static class AdminPages
 
         // Void an open invoice: it is not owed any more. The term it was for is not changed
         admin.MapPost("/subscriptions/{identity}/invoices/{id:long}/void", async (HttpContext context, string identity,
-            long id, IFormCollection form, SubscriptionStore store, SubscriptionService subscriptions) =>
+            long id, IFormCollection form, SubscriptionService subscriptions) =>
         {
             var found = DomainNames.Normalize(identity) ?? "";
-            var invoice = await store.GetInvoiceAsync(id);
-            var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
-            if (subscription?.Owner != found || !await subscriptions.VoidInvoiceAsync(id))
+            if (!await subscriptions.VoidInvoiceAsync(id, found))
             {
                 return Back(SubscriptionUrl(found), error: "That is not an open invoice of its.");
             }
@@ -449,12 +452,7 @@ public static class AdminPages
         admin.MapGet("/payments", async (HttpContext context, PaymentStore payments) =>
         {
             var (open, resolved) = await payments.AlertsAsync(20);
-            return await Show<AdminPayments>(context, new
-            {
-                Open = open,
-                Resolved = resolved,
-                Refunds = await payments.RefundsAsync(),
-            });
+            return await Show<AdminPayments>(context, new { Open = open, Resolved = resolved });
         });
 
         // Give a payment's money back in full; the plan it paid for stays as it is
@@ -495,28 +493,7 @@ public static class AdminPages
         // Money in: invoices paid and refunds by month, and what the running subscriptions bring in a month
         admin.MapGet("/revenue", async (HttpContext context, SubscriptionStore store, PaymentStore payments,
             TimeProvider time) =>
-        {
-            var now = time.GetUtcNow();
-            var first = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
-            var since = first.AddMonths(-11).ToUnixTimeMilliseconds();
-            static string MonthOf(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).ToString("yyyy-MM");
-            var paid = (await store.PaidInvoicesSinceAsync(since)).Where(i => i.AmountCents > 0).ToList();
-            var refunds = (await payments.RefundsAsync(since: since)).Values.ToList();
-            var running = (await store.ListAsync(activeOnly: true)).Where(s => s.PriceCents > 0 && s.TermMonths > 0).ToList();
-            return await Show<AdminRevenue>(context, new
-            {
-                Months = Enumerable.Range(0, 12).Select(i => first.AddMonths(-i).ToString("yyyy-MM"))
-                    .Select(month => new RevenueMonth(month,
-                        paid.Where(i => MonthOf(i.PaidAt!.Value) == month).Sum(i => i.AmountCents),
-                        paid.Count(i => MonthOf(i.PaidAt!.Value) == month),
-                        refunds.Where(r => MonthOf(r.CreatedAt) == month).Sum(r => r.AmountCents),
-                        refunds.Count(r => MonthOf(r.CreatedAt) == month)))
-                    .ToList(),
-                MonthlyCents = (long)Math.Round(running.Sum(s => (decimal)s.PriceCents / s.TermMonths)),
-                Running = running.Count,
-                FailedRenewals = await payments.FailedRenewalsSinceAsync(first.ToUnixTimeMilliseconds()),
-            });
-        });
+            await Show<AdminRevenue>(context, new { Report = await RevenueReport.BuildAsync(store, payments, time.GetUtcNow()) }));
 
         // Take the identity's saved card off at Mollie, as its owner can on Your plan
         admin.MapPost("/subscriptions/{identity}/card/remove", async (HttpContext context, string identity,
@@ -1040,8 +1017,11 @@ public static class AdminPages
         PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
         TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments, BillingStore billing)
     {
-        // Asked of Mollie while the rest is gathered
+        // Asked of Mollie while the rest is gathered, and so are its payments and billing details
         var savedCard = savedCards.LookUpAsync(identity, HostPatience);
+        var paymentsTask = payments.OfIdentityAsync(identity);
+        var refundsTask = payments.RefundsAsync(identity);
+        var billingTask = billing.ForAsync(identity);
         var history = await grants.ListAsync(identity, null);
         var all = await addOns.ListAsync(identity);
         var active = all.Where(a => a.IsActive).ToList();
@@ -1077,9 +1057,9 @@ public static class AdminPages
             Owned = await subscriptions.OwnedByAsync(identity),
             Verification = await verifications.ForAsync(identity),
             SavedCard = await savedCard,
-            Payments = await payments.OfIdentityAsync(identity),
-            Refunds = await payments.RefundsAsync(identity),
-            Billing = await billing.ForAsync(identity),
+            Payments = await paymentsTask,
+            Refunds = await refundsTask,
+            Billing = await billingTask,
             History = history,
             AddOns = all,
             Plans = planList,
@@ -1271,6 +1251,9 @@ public static class AdminPages
 /// </summary>
 public static class AdminForm
 {
+    /// <summary>Dollars, as Money.Format has them but "$0" for nothing (it says "Free")</summary>
+    public static string Usd(long cents) => cents == 0 ? "$0" : Money.Format(cents);
+
     public static string Value(IFormCollection? form, string name, string? fallback) =>
         form != null && form.ContainsKey(name) ? form[name].ToString() : fallback ?? "";
 
@@ -1311,6 +1294,3 @@ public static class AdminForm
     public static string Dollars(long cents) =>
         (cents / 100m).ToString(cents % 100 == 0 ? "0" : "0.00", CultureInfo.InvariantCulture);
 }
-
-/// <summary>One month on the revenue page: invoices paid (any way) and refunds given, in cents</summary>
-public record RevenueMonth(string Month, long PaidCents, int Paid, long RefundedCents, int Refunds);

@@ -332,7 +332,7 @@
                                 <tr>
                                     <td class="text-xs whitespace-nowrap">@AdminForm.When(payment.CreatedAt)</td>
                                     <td class="text-xs">@PaymentFor(payment)</td>
-                                    <td class="text-xs whitespace-nowrap">@(payment.AmountCents == 0 ? "$0" : Money.Format(payment.AmountCents))</td>
+                                    <td class="text-xs whitespace-nowrap">@AdminForm.Usd(payment.AmountCents)</td>
                                     <td class="text-xs text-muted">@(payment.SavedCard ? "saved card" : "new card")</td>
                                     <td class="text-xs">
                                         <StatusTag Text="@(payment.AppliedAt != null ? (payment.Kind == PaymentKind.Card ? "card saved" : "paid") : payment.Status)"
@@ -346,12 +346,12 @@
                                     <td>
                                         @if (payment.MollieId is { } mollieId && Refunds.TryGetValue(mollieId, out var refund))
                                         {
-                                            <span class="text-xs">Refunded @Money.Format(refund.AmountCents) on @AdminForm.Day(refund.CreatedAt)</span>
+                                            <span class="text-xs">Refunded @AdminForm.Usd(refund.AmountCents) on @AdminForm.Day(refund.CreatedAt)</span>
                                         }
                                         else if (payment is { Status: "paid", AmountCents: > 0, MollieId: not null })
                                         {
                                             <form method="post" action="@($"{AdminPages.Root}/payments/refund")"
-                                                  onsubmit="return confirm('Refund @Money.Format(payment.AmountCents) at Mollie? Its plan is not changed: end it or change it separately.')">
+                                                  onsubmit="return confirm('Refund @AdminForm.Usd(payment.AmountCents) at Mollie? Its plan is not changed: end it or change it separately.')">
                                                 <Csrf Admin="Admin" />
                                                 <input type="hidden" name="mollieId" value="@payment.MollieId">
                                                 <input type="hidden" name="back" value="@($"{AdminPages.SubscriptionUrl(Identity)}#payments")">
@@ -372,11 +372,11 @@
             <h2 class="panel-title">Billing details</h2>
             <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/billing")" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Csrf Admin="Admin" />
-                <label class="field">Name <input class="input" name="name" maxlength="200" value="@Billing.Name"></label>
-                <label class="field">Company <input class="input" name="company" maxlength="200" value="@Billing.Company"></label>
-                <label class="field sm:col-span-2">Address <textarea class="input" name="address" rows="3" maxlength="500">@Billing.Address</textarea></label>
-                <label class="field">Country <input class="input" name="country" maxlength="100" value="@Billing.Country"></label>
-                <label class="field">VAT or tax number <input class="input" name="taxId" maxlength="100" value="@Billing.TaxId"></label>
+                <label class="field">Name <input class="input" name="name" maxlength="@BillingDetails.NameMax" value="@Billing.Name"></label>
+                <label class="field">Company <input class="input" name="company" maxlength="@BillingDetails.CompanyMax" value="@Billing.Company"></label>
+                <label class="field sm:col-span-2">Address <textarea class="input" name="address" rows="3" maxlength="@BillingDetails.AddressMax">@Billing.Address</textarea></label>
+                <label class="field">Country <input class="input" name="country" maxlength="@BillingDetails.CountryMax" value="@Billing.Country"></label>
+                <label class="field">VAT or tax number <input class="input" name="taxId" maxlength="@BillingDetails.TaxIdMax" value="@Billing.TaxId"></label>
                 <div class="sm:col-span-2"><button type="submit" class="btn">Save billing details</button></div>
             </form>
         </section>

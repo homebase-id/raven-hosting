@@ -151,7 +151,7 @@ public static class AccountPages
                 var payments = context.RequestServices.GetRequiredService<PaymentService>();
                 if (payments.Enabled)
                 {
-                    return await PayByCardAsync(context.RequestServices, payments, id, identity);
+                    return await PayByCardAsync(payments, id, identity);
                 }
                 if (!await context.RequestServices.GetRequiredService<PurchaseAccessStore>().CanBuyAsync(identity))
                 {
@@ -369,22 +369,12 @@ public static class AccountPages
     }
 
     // An open invoice of the owner's, charged to their saved card; refused when they have none, or one is under way
-    private static async Task<string> PayByCardAsync(IServiceProvider services, PaymentService payments, long invoiceId,
-        string owner)
+    private static async Task<string> PayByCardAsync(PaymentService payments, long invoiceId, string owner)
     {
-        var store = services.GetRequiredService<SubscriptionStore>();
-        var invoice = await store.GetInvoiceAsync(invoiceId);
-        var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
-        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
-            subscription.Owner != owner)
-        {
-            throw new SubscriptionRefusedException("That invoice is not open.");
-        }
-
         CardPayment? payment;
         try
         {
-            payment = await payments.ChargeInvoiceAsync(invoice, subscription);
+            payment = await payments.ChargeOpenInvoiceAsync(invoiceId, owner);
         }
         catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
         {

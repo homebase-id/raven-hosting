@@ -22,11 +22,11 @@
             @* Which Mollie key the site charges with: test payments take no money *@
             @if (Admin.MollieTestMode == true)
             {
-                <span class="rounded-full bg-amber-300 px-2.5 py-0.5 text-xs font-bold text-night" title="Card payments go through Mollie's test mode: no money moves">Mollie test mode</span>
+                <span class="tag bg-amber-200 text-amber-900" title="Card payments go through Mollie's test mode: no money moves">Mollie test mode</span>
             }
             else if (Admin.MollieTestMode == false)
             {
-                <span class="rounded-full bg-green px-2.5 py-0.5 text-xs font-bold text-white" title="Card payments are real">Mollie live</span>
+                <span class="tag bg-green-tint text-green" title="Card payments are real">Mollie live</span>
             }
             <img src="@PublicProfiles.ImageUrl(Admin.Identity)" alt="" width="32" height="32" referrerpolicy="no-referrer"
                  class="size-8 rounded-full border-2 border-white/70 bg-white/20 object-cover">

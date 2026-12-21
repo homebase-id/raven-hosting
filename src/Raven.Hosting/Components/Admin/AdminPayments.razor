@@ -20,24 +20,17 @@
                             <tr>
                                 <td class="text-xs whitespace-nowrap">@AdminForm.When(alert.CreatedAt)</td>
                                 <td><a class="link" href="@AdminPages.SubscriptionUrl(alert.Identity)">@alert.Identity</a></td>
-                                <td class="text-xs whitespace-nowrap">@Money.Format(alert.AmountCents)</td>
+                                <td class="text-xs whitespace-nowrap">@AdminForm.Usd(alert.AmountCents)</td>
                                 <td class="font-mono text-xs">@alert.MollieId</td>
                                 <td class="text-xs">@alert.Reason</td>
                                 <td>
                                     <div class="flex flex-wrap items-center gap-2">
-                                        @if (Refunds.ContainsKey(alert.MollieId))
-                                        {
-                                            <StatusTag Text="refunded" Tone="good" />
-                                        }
-                                        else
-                                        {
-                                            <form method="post" action="@($"{AdminPages.Root}/payments/refund")"
-                                                  onsubmit="return confirm('Refund @Money.Format(alert.AmountCents) to @alert.Identity at Mollie? Their plan is not changed.')">
-                                                <Csrf Admin="Admin" />
-                                                <input type="hidden" name="mollieId" value="@alert.MollieId">
-                                                <button type="submit" class="btn btn-small btn-danger">Refund</button>
-                                            </form>
-                                        }
+                                        <form method="post" action="@($"{AdminPages.Root}/payments/refund")"
+                                              onsubmit="return confirm('Refund @AdminForm.Usd(alert.AmountCents) to @alert.Identity at Mollie? Their plan is not changed.')">
+                                            <Csrf Admin="Admin" />
+                                            <input type="hidden" name="mollieId" value="@alert.MollieId">
+                                            <button type="submit" class="btn btn-small btn-danger">Refund</button>
+                                        </form>
                                         <form method="post" action="@($"{AdminPages.Root}/payments/alerts/{alert.Id}/resolve")">
                                             <Csrf Admin="Admin" />
                                             <button type="submit" class="btn btn-small btn-secondary">Mark resolved</button>
@@ -65,7 +58,7 @@
                             <tr>
                                 <td class="text-xs whitespace-nowrap">@AdminForm.When(alert.ResolvedAt!.Value)</td>
                                 <td><a class="link" href="@AdminPages.SubscriptionUrl(alert.Identity)">@alert.Identity</a></td>
-                                <td class="text-xs whitespace-nowrap">@Money.Format(alert.AmountCents)@(Refunds.ContainsKey(alert.MollieId) ? ", refunded" : "")</td>
+                                <td class="text-xs whitespace-nowrap">@AdminForm.Usd(alert.AmountCents)@(alert.Refunded ? ", refunded" : "")</td>
                                 <td class="font-mono text-xs">@alert.MollieId</td>
                                 <td class="text-xs">@alert.Reason</td>
                                 <td class="text-xs text-muted">@alert.ResolvedBy</td>
@@ -82,7 +75,4 @@
     [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
     [Parameter] public List<PaymentAlert> Open { get; set; } = [];
     [Parameter] public List<PaymentAlert> Resolved { get; set; } = [];
-
-    /// <summary>Every refund given, by Mollie payment Id</summary>
-    [Parameter] public Dictionary<string, CardRefund> Refunds { get; set; } = [];
 }

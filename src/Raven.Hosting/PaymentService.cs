@@ -199,6 +199,23 @@ public class PaymentService(
             : null;
 
     /// <summary>
+    /// Charges one of the owner's open invoices to their saved card now (Your plan's "Pay", or an admin), without the
+    /// worker's limits on tries. Refused when it is not an open invoice of a running subscription they pay for; null as
+    /// <see cref="ChargeInvoiceAsync"/>.
+    /// </summary>
+    public async Task<CardPayment?> ChargeOpenInvoiceAsync(long invoiceId, string owner)
+    {
+        var invoice = await subscriptionStore.GetInvoiceAsync(invoiceId);
+        var subscription = invoice == null ? null : await subscriptionStore.GetAsync(invoice.SubscriptionId);
+        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
+            subscription.Owner != owner)
+        {
+            throw new SubscriptionRefusedException("That invoice is not open.");
+        }
+        return await ChargeInvoiceAsync(invoice, subscription);
+    }
+
+    /// <summary>
     /// Charges an open invoice to the card saved with the owner's first payment. Null when they have no saved card,
     /// or a charge for it is already under way or paid.
     /// </summary>
@@ -300,8 +317,7 @@ public class PaymentService(
 
     private async Task<CardRefund> RefundLockedAsync(string mollieId, string by)
     {
-        var refunds = await store.RefundsAsync();
-        if (refunds.ContainsKey(mollieId))
+        if (await store.RefundForAsync(mollieId) != null)
         {
             throw new SubscriptionRefusedException("That payment was refunded already.");
         }
@@ -316,10 +332,11 @@ public class PaymentService(
         }
 
         var refundId = await mollie.RefundAsync(mollieId, amount, $"Raven Hosting refund for {identity}");
-        await store.AddRefundAsync(mollieId, refundId, identity, amount, by, Now);
+        var refund = await store.AddRefundAsync(mollieId, refundId, identity, amount, by, Now) ??
+                     throw new SubscriptionRefusedException("That payment was refunded already.");
         logger.LogInformation("Payment {mollieId}: {price} refunded to {identity} by {by} ({refundId})", mollieId,
             Money.Format(amount), identity, by, refundId);
-        return (await store.RefundsAsync(identity))[mollieId];
+        return refund;
     }
 
     /// <summary>The worker, every round: asks after payments still open, whose webhook may not come</summary>
@@ -458,8 +475,8 @@ public class PaymentService(
                     {
                         logger.LogError("Payment {id} of {price} by {identity} was paid twice: refund {mollieId} in Mollie",
                             payment.Id, Money.Format(payment.AmountCents), payment.Identity, remote.Id);
-                        await store.AddAlertAsync(payment.Id, payment.Identity, remote.Id,
-                            remote.AmountCents ?? payment.AmountCents, "Paid twice: a second payment on the same checkout", Now);
+                        await store.AddAlertAsync(payment.Id, remote.Id, remote.AmountCents ?? payment.AmountCents,
+                            "Paid twice: a second payment on the same checkout", Now);
                     }
                     return payment;
                 }
@@ -498,8 +515,8 @@ public class PaymentService(
             catch (SubscriptionRefusedException e)
             {
                 await store.SetStatusAsync(payment.Id, "paid", $"Paid, but not applied: {e.Message}");
-                await store.AddAlertAsync(payment.Id, payment.Identity, remote.Id, payment.AmountCents,
-                    $"Paid, but not applied: {e.Message}", Now);
+                await store.AddAlertAsync(payment.Id, remote.Id, payment.AmountCents, $"Paid, but not applied: {e.Message}",
+                    Now);
                 logger.LogError("Payment {id} ({mollieId}) of {price} by {identity} was paid but could not be applied, " +
                                 "so it must be refunded in Mollie: {problem}", payment.Id, remote.Id,
                     Money.Format(payment.AmountCents), payment.Identity, e.Message);

@@ -320,11 +320,11 @@
                 <summary>Name and address on your invoices</summary>
                 <form method="post" action="@($"{AccountPages.Root}/billing")" class="form">
                     <AntiforgeryField Token="Antiforgery" />
-                    <label>Name <input name="name" value="@Billing.Name" maxlength="200" autocomplete="name"></label>
-                    <label>Company <span class="optional">(optional)</span> <input name="company" value="@Billing.Company" maxlength="200" autocomplete="organization"></label>
-                    <label>Address <textarea name="address" rows="3" maxlength="500" autocomplete="street-address">@Billing.Address</textarea></label>
-                    <label>Country <input name="country" value="@Billing.Country" maxlength="100" autocomplete="country-name"></label>
-                    <label>VAT or tax number <span class="optional">(optional)</span> <input name="taxId" value="@Billing.TaxId" maxlength="100"></label>
+                    <label>Name <input name="name" value="@Billing.Name" maxlength="@BillingDetails.NameMax" autocomplete="name"></label>
+                    <label>Company <span class="optional">(optional)</span> <input name="company" value="@Billing.Company" maxlength="@BillingDetails.CompanyMax" autocomplete="organization"></label>
+                    <label>Address <textarea name="address" rows="3" maxlength="@BillingDetails.AddressMax" autocomplete="street-address">@Billing.Address</textarea></label>
+                    <label>Country <input name="country" value="@Billing.Country" maxlength="@BillingDetails.CountryMax" autocomplete="country-name"></label>
+                    <label>VAT or tax number <span class="optional">(optional)</span> <input name="taxId" value="@Billing.TaxId" maxlength="@BillingDetails.TaxIdMax"></label>
                     <p class="hint">Printed on every invoice you open, older ones too. Your identity, @Identity, is always on them.</p>
                     <div class="actions">
                         <button type="submit">Save</button>

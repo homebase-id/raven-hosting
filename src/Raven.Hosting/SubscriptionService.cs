@@ -628,8 +628,22 @@ public class SubscriptionService(
         }
     }
 
-    /// <summary>Voids an open invoice, from the admin pages: it is not owed any more. False when it is not open</summary>
-    public async Task<bool> VoidInvoiceAsync(long invoiceId) => await store.VoidInvoiceAsync(invoiceId);
+    /// <summary>
+    /// Voids one of the owner's open invoices, from the admin pages: it is not owed any more, and the term it was for is
+    /// not changed. False when it is not an open invoice of theirs
+    /// </summary>
+    public async Task<bool> VoidInvoiceAsync(long invoiceId, string owner)
+    {
+        var invoice = await store.GetInvoiceAsync(invoiceId);
+        if (invoice == null || (await store.GetAsync(invoice.SubscriptionId))?.Owner != owner ||
+            !await store.VoidInvoiceAsync(invoiceId))
+        {
+            return false;
+        }
+        logger.LogInformation("Invoice {invoice} of subscription {id} ({owner}) was voided", invoiceId,
+            invoice.SubscriptionId, owner);
+        return true;
+    }
 
     //
 

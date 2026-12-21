@@ -2,12 +2,12 @@
    given in each of the last 12 months *@
 <AdminLayout Admin="Admin" Title="Revenue" Section="revenue">
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Tile Href="@($"{AdminPages.Root}/subscriptions")" Label="Monthly recurring" Value="@Usd(MonthlyCents)"
-              Hint="@($"{Running} running paid subscription{(Running == 1 ? "" : "s")}, each price ÷ its months")" />
-        <Tile Href="@($"{AdminPages.Root}/renewals")" Label="Failed renewals" Value="@FailedRenewals.ToString()"
-              Hint="Saved-card charges this month that did not go through" Tone="@(FailedRenewals > 0 ? "warn" : null)" />
-        <Tile Href="@($"{AdminPages.Root}/payments")" Label="This month" Value="@Usd(Months.FirstOrDefault()?.PaidCents ?? 0)"
-              Hint="@($"Paid, less {Usd(Months.FirstOrDefault()?.RefundedCents ?? 0)} refunded")" />
+        <Tile Href="@($"{AdminPages.Root}/subscriptions")" Label="Monthly recurring" Value="@AdminForm.Usd(Report.MonthlyCents)"
+              Hint="@($"{Report.Running} running paid subscription{(Report.Running == 1 ? "" : "s")}, each price ÷ its months")" />
+        <Tile Href="@($"{AdminPages.Root}/renewals")" Label="Failed renewals" Value="@Report.FailedRenewals.ToString()"
+              Hint="Saved-card charges this month that did not go through" Tone="@(Report.FailedRenewals > 0 ? "warn" : null)" />
+        <Tile Href="@($"{AdminPages.Root}/payments")" Label="This month" Value="@AdminForm.Usd(Months.FirstOrDefault()?.PaidCents ?? 0)"
+              Hint="@($"Paid, less {AdminForm.Usd(Months.FirstOrDefault()?.RefundedCents ?? 0)} refunded")" />
     </div>
 
     <section class="panel mt-6">
@@ -21,10 +21,10 @@
                     {
                         <tr>
                             <td class="text-xs whitespace-nowrap">@month.Month</td>
-                            <td class="text-xs whitespace-nowrap">@Usd(month.PaidCents)</td>
+                            <td class="text-xs whitespace-nowrap">@AdminForm.Usd(month.PaidCents)</td>
                             <td class="text-xs">@month.Paid</td>
-                            <td class="text-xs whitespace-nowrap">@(month.Refunds > 0 ? $"{Usd(month.RefundedCents)} ({month.Refunds})" : "")</td>
-                            <td class="text-xs whitespace-nowrap font-semibold">@Usd(month.PaidCents - month.RefundedCents)</td>
+                            <td class="text-xs whitespace-nowrap">@(month.Refunds > 0 ? $"{AdminForm.Usd(month.RefundedCents)} ({month.Refunds})" : "")</td>
+                            <td class="text-xs whitespace-nowrap font-semibold">@AdminForm.Usd(month.PaidCents - month.RefundedCents)</td>
                         </tr>
                     }
                 </tbody>
@@ -36,13 +36,7 @@
 @code {
     [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
 
-    /// <summary>This month first, then the 11 before it</summary>
-    [Parameter] public List<RevenueMonth> Months { get; set; } = [];
+    [Parameter, EditorRequired] public RevenueReport Report { get; set; } = null!;
 
-    [Parameter] public long MonthlyCents { get; set; }
-    [Parameter] public int Running { get; set; }
-    [Parameter] public long FailedRenewals { get; set; }
-
-    // Money.Format says "Free" for nothing
-    private static string Usd(long cents) => cents == 0 ? "$0" : Money.Format(cents);
+    private List<RevenueMonth> Months => Report.Months;
 }
