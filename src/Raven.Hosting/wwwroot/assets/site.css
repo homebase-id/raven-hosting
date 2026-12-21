@@ -1893,22 +1893,9 @@ td .link-button {
   background: var(--page);
 }
 
-/* Billing on Your plan: the name and address on invoices, folded away until wanted */
-.billing-details {
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-}
-
-.billing-details summary {
-  color: var(--ember-deep);
-  font-weight: 600;
-  cursor: pointer;
-}
-
+/* Billing: the name, address and email on invoices */
 .billing-details .form {
   max-width: 30rem;
-  margin-top: 1rem;
 }
 
 .form .optional {

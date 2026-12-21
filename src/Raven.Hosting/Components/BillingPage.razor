@@ -1,0 +1,165 @@
+@* Billing: the owner's saved card, every invoice they paid for (ended plans' too, each a page to print or save as a
+   PDF), with the due one to pay, and the name, address and email on them *@
+<SitePage Title="Billing">
+    @if (Done != null)
+    {
+        <p class="done" role="status">@Done</p>
+    }
+    @if (Error != null)
+    {
+        <p class="problem" role="alert">@Error</p>
+    }
+    @if (NeedsEmail)
+    {
+        <p class="banner">Add your email so we can reach you about your plan. <a href="#details">Add it below</a></p>
+    }
+
+    @if (CardPayments)
+    {
+        @* Kept by Mollie; here only what tells the owner which card it is *@
+        var renews = Owned?.Subscription is { IsActive: true, AutoRenew: true };
+        <section id="card" class="card saved-card" aria-labelledby="card-heading">
+            <h2 id="card-heading">Saved card</h2>
+            @if (SavedCard != null)
+            {
+                <p class="saved-card-name"><strong>@SavedCard.Name</strong>@(SavedCard.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</p>
+                <p class="muted">Kept safely by Mollie, our payment provider; we never see the card number. It is offered when you choose a plan@(renews ? ", and your plan renews with it" : "").</p>
+                <div class="actions">
+                    <a class="button secondary" href="@($"{AccountPages.Root}/card")">Replace it</a>
+                    <form method="post" action="@($"{AccountPages.Root}/card/remove")" class="inline-form"
+                          onsubmit="return confirm('@(renews ? "Remove your saved card? Your plan can no longer renew by itself." : "Remove your saved card?")')">
+                        <AntiforgeryField Token="Antiforgery" />
+                        <button type="submit" class="button secondary-outline">Remove</button>
+                    </form>
+                </div>
+            }
+            else if (!CardKnown)
+            {
+                <p class="muted">We couldn't ask our payment provider about your saved card just now. Reload the page to try again.</p>
+            }
+            else
+            {
+                <p class="muted">No saved card@(renews ? ": your plan can't renew by itself until you add one" : "").</p>
+                <div class="actions">
+                    <a class="button@(renews ? "" : " secondary")" href="@($"{AccountPages.Root}/card")">Add a card</a>
+                </div>
+            }
+        </section>
+    }
+
+    <section id="invoices" class="card" aria-labelledby="invoices-heading">
+        <h2 id="invoices-heading">Invoices</h2>
+        @if (Invoices.Count == 0)
+        {
+            <p class="muted">No invoices yet. They show here once you pay for a plan.</p>
+        }
+        else
+        {
+            <table class="members invoices">
+                <thead><tr><th>Invoice</th><th>For</th><th>Amount</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var invoice in Invoices)
+                    {
+                        <tr>
+                            <td><a href="@($"{AccountPages.Root}/invoices/{invoice.Id}")">@InvoiceView.NumberOf(invoice.Id)</a></td>
+                            <td>@Day(invoice.PeriodStart) to @Day(invoice.PeriodEnd)</td>
+                            <td>@invoice.Price.Text</td>
+                            <td>
+                                @if (invoice.Status == InvoiceStatus.Paid)
+                                {
+                                    <span>Paid @Day(invoice.PaidAt!.Value)</span>
+                                }
+                                else if (CardPayments && invoice.SubscriptionId == Owned?.Subscription.Id)
+                                {
+                                    @* The saved card, charged at once; or a new card, which is saved for the renewals after *@
+                                    <span class="tag warn">Due @Day(invoice.DueAt)</span>
+                                    @if (SavedCard != null)
+                                    {
+                                        <form method="post" action="@($"{AccountPages.Root}/invoices/{invoice.Id}/pay")" class="inline-form">
+                                            <AntiforgeryField Token="Antiforgery" />
+                                            <button type="submit" class="button small">Pay with @SavedCard.Name</button>
+                                        </form>
+                                    }
+                                    <a class="@(SavedCard != null ? "hint" : "button small")" href="@($"{AccountPages.Root}/invoices/{invoice.Id}/card")">@(SavedCard != null ? "Or a new card" : "Pay with a card")</a>
+                                }
+                                else if (CanPay && invoice.SubscriptionId == Owned?.Subscription.Id)
+                                {
+                                    <form method="post" action="@($"{AccountPages.Root}/invoices/{invoice.Id}/pay")" class="inline-form">
+                                        <AntiforgeryField Token="Antiforgery" />
+                                        <span class="tag warn">Due @Day(invoice.DueAt)</span>
+                                        <button type="submit" class="button small">Pay (test)</button>
+                                    </form>
+                                }
+                                else
+                                {
+                                    <span class="tag warn">Due @Day(invoice.DueAt)</span>
+                                    <span class="hint">Paying here opens soon; until then, contact us to pay.</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <p class="hint">Open an invoice to print it, or save it as a PDF from the print window.</p>
+        }
+    </section>
+
+    <section id="details" class="card billing-details" aria-labelledby="details-heading">
+        <h2 id="details-heading">Name, address and email on your invoices</h2>
+        <form method="post" action="@AccountPages.BillingPath" class="form">
+            <AntiforgeryField Token="Antiforgery" />
+            <label>Name <input name="name" value="@Billing.Name" maxlength="@BillingDetails.NameMax" autocomplete="name"></label>
+            <label>Company <span class="optional">(optional)</span> <input name="company" value="@Billing.Company" maxlength="@BillingDetails.CompanyMax" autocomplete="organization"></label>
+            <label>Address <textarea name="address" rows="3" maxlength="@BillingDetails.AddressMax" autocomplete="street-address">@Billing.Address</textarea></label>
+            <label>Country <input name="country" value="@Billing.Country" maxlength="@BillingDetails.CountryMax" autocomplete="country-name"></label>
+            <label>VAT or tax number <span class="optional">(optional)</span> <input name="taxId" value="@Billing.TaxId" maxlength="@BillingDetails.TaxIdMax"></label>
+            <label>
+                Email @if (!PaysForAPlan) { <span class="optional">(optional)</span> }
+                <input type="email" name="email" value="@Billing.Email" maxlength="@BillingDetails.EmailMax" autocomplete="email"
+                       required="@PaysForAPlan">
+            </label>
+            <p class="hint">@BillingDetails.EmailHint</p>
+            <p class="hint">Printed on every invoice you open, older ones too. Your identity, @Identity, is always on them.</p>
+            <div class="actions">
+                <button type="submit">Save</button>
+            </div>
+        </form>
+    </section>
+</SitePage>
+
+@code {
+    [Parameter] public string Identity { get; set; } = "";
+
+    /// <summary>The subscription they pay for; null when none</summary>
+    [Parameter] public SubscriptionView? Owned { get; set; }
+
+    /// <summary>Whether they may pay an invoice here: the test checkout, for those who may buy</summary>
+    [Parameter] public bool CanPay { get; set; }
+
+    /// <summary>The card they keep on file; null when none, or Mollie could not say</summary>
+    [Parameter] public MollieCard? SavedCard { get; set; }
+
+    /// <summary>Whether Mollie said what card they have: when not, the page says nothing of having none</summary>
+    [Parameter] public bool CardKnown { get; set; }
+
+    /// <summary>Cards are taken (Mollie is on): new cards, and the saved one</summary>
+    [Parameter] public bool CardPayments { get; set; }
+
+    /// <summary>Every invoice of theirs, newest first, not void ones</summary>
+    [Parameter] public List<Invoice> Invoices { get; set; } = [];
+
+    /// <summary>The name, address and email on their invoices</summary>
+    [Parameter] public BillingDetails Billing { get; set; } = null!;
+
+    /// <summary>They pay for a running plan, and have no email saved</summary>
+    [Parameter] public bool NeedsEmail { get; set; }
+
+    [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
+    [Parameter] public string? Done { get; set; }
+    [Parameter] public string? Error { get; set; }
+
+    // An owner of a running paid plan: their email may not be left out
+    private bool PaysForAPlan => AccountPages.PaysForAPlan(Owned);
+
+    private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("d MMMM yyyy");
+}

@@ -202,6 +202,10 @@ public class UpgradePageTests
     public async Task TheCheckoutSaysItIsATest_AndItsCardFieldsAreNeverSent()
     {
         await SignInAsync();
+        // A paid plan asks for the email first
+        var asks = await (await _browser.GetAsync("/upgrade/checkout?plan=veterans&months=12")).Content.ReadAsStringAsync();
+        await PostFormAsync("/upgrade/checkout/email", asks, ("planId", "veterans"), ("months", "12"),
+            ("email", "frodo@example.com"));
 
         var html = await (await _browser.GetAsync("/upgrade/checkout?plan=veterans&months=12")).Content.ReadAsStringAsync();
 
@@ -291,7 +295,7 @@ public class UpgradePageTests
 
         // Card values a browser could send anyway are ignored, and kept nowhere
         var response = await PostFormAsync("/upgrade/checkout", checkout, ("planId", "veterans"), ("months", "12"),
-            ("cardNumber", "4242424242424242"), ("cvc", "123"));
+            ("email", "frodo@example.com"), ("cardNumber", "4242424242424242"), ("cvc", "123"));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
         Assert.That(response.Headers.Location!.ToString(), Does.StartWith("/upgrade/done?subscription="));
@@ -321,7 +325,8 @@ public class UpgradePageTests
     {
         await SignInAsync();
         var checkout = await (await _browser.GetAsync("/upgrade/checkout?plan=veterans&months=12")).Content.ReadAsStringAsync();
-        var bought = await PostFormAsync("/upgrade/checkout", checkout, ("planId", "veterans"), ("months", "12"));
+        var bought = await PostFormAsync("/upgrade/checkout", checkout, ("planId", "veterans"), ("months", "12"),
+            ("email", "frodo@example.com"));
         await SetForSaleAsync("veterans", false);
 
         var html = await (await _browser.GetAsync(bought.Headers.Location!.ToString())).Content.ReadAsStringAsync();

@@ -113,6 +113,9 @@ public static class UpgradePage
     /// <summary>The value of next that goes on to the owner's own page, /account</summary>
     public const string NextAccount = "account";
 
+    /// <summary>The value of next that goes on to the owner's billing page, /account/billing</summary>
+    public const string NextBilling = "billing";
+
     /// <summary>The value of next that goes on to verifying with a card: the offer page first, so
     /// they see why (the public page button on their Homebase adds &amp;next=verify to its upgrade link)</summary>
     public const string NextVerify = "verify";
@@ -124,14 +127,15 @@ public static class UpgradePage
     public static string NextJoin(string token) => $"join/{token}";
 
     /// <summary>
-    /// Where a value of next goes after signing in: the admin pages, /account, an invoice, or a join link; null for
-    /// anything else
+    /// Where a value of next goes after signing in: the admin pages, /account, billing, an invoice, or a join link; null
+    /// for anything else
     /// (a plan Id, which goes on to confirming it, or nothing)
     /// </summary>
     public static string? NextPath(string? next) => next switch
     {
         NextAdmin => AdminPages.Root,
         NextAccount => AccountPages.Root,
+        NextBilling => AccountPages.BillingPath,
         NextVerify => VerifyPages.Root,
         _ when next != null && next.StartsWith("join/", StringComparison.Ordinal) &&
                System.Text.RegularExpressions.Regex.IsMatch(next[5..], "^[A-Za-z0-9_-]{20,64}$") => "/" + next,
@@ -335,7 +339,7 @@ public static class UpgradePage
         page.MapGet("/checkout", async (HttpContext context, string? plan, int? months, string? problem,
             UpgradeOptions options, UpgradeSession session, PlanStore planStore, IAntiforgery antiforgery,
             PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions, MollieOptions mollie,
-            VerificationService verifications, SavedCards savedCards, TimeProvider time) =>
+            VerificationService verifications, SavedCards savedCards, BillingStore billing, TimeProvider time) =>
         {
             if (!options.Enabled)
             {
@@ -373,6 +377,8 @@ public static class UpgradePage
                 Price = price,
                 Identity = signedIn.Identity,
                 CarriedFrom = carry.ExtraMs > 0 ? owned!.PlanName : null,
+                // A paid plan: the email receipts go to, asked for first when there is none
+                Email = price.AmountCents > 0 ? (await billing.ForAsync(signedIn.Identity)).Email : null,
                 Carried = carry.ExtraMs > 0 ? SubscriptionService.Describe(carry.ExtraMs) : null,
                 Until = PlanGrantStore.TermEnd(now, price.Months) + carry.ExtraMs,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
@@ -388,6 +394,8 @@ public static class UpgradePage
                                           "please try again.",
                     ProblemNoSavedCard => "Your saved card can no longer be charged. Nothing was charged; use a card " +
                                           "below.",
+                    ProblemEmail => NeedsEmailMessage,
+                    ProblemNotEmail => "That is not an email address. " + NeedsEmailMessage,
                     _ => null,
                 },
             });
@@ -399,9 +407,10 @@ public static class UpgradePage
         // plan is bought once it is paid (/paid, the webhook). With Mollie off it is the test checkout, bought at once.
         // Only planId, months and useSaved are read; anything else in the form is ignored
         page.MapPost("/checkout", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
-            [FromForm] bool? useSaved, UpgradeOptions options, UpgradeSession session,
+            [FromForm] bool? useSaved, [FromForm] string? email, UpgradeOptions options, UpgradeSession session,
             PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions,
-            PaymentService payments, SavedCards savedCards, ILogger<PaymentService> logger) =>
+            PaymentService payments, SavedCards savedCards, BillingStore billing, TimeProvider time,
+            ILogger<PaymentService> logger) =>
         {
             if (!options.Enabled)
             {
@@ -440,6 +449,12 @@ public static class UpgradePage
             }
             signedIn = located.SignedIn ?? signedIn;
 
+            // A paid plan needs an email to reach its owner at; the checkout asks for it first
+            if (price.AmountCents > 0 && !await HasEmailAsync(billing, signedIn.Identity, email, time))
+            {
+                return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemEmail));
+            }
+
             if (payments.Enabled && price.AmountCents > 0)
             {
                 if (useSaved == true)
@@ -477,11 +492,38 @@ public static class UpgradePage
             }
         });
 
+        // The email a paid plan needs, typed on the checkout: saved with the owner's billing details (the rest kept), then
+        // back to the checkout, now with the ways to pay
+        page.MapPost("/checkout/email", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
+            [FromForm] string? email, UpgradeOptions options, UpgradeSession session, PlanStore planStore,
+            BillingStore billing, TimeProvider time) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+            if (session.Read(context) is not { } signedIn)
+            {
+                return SessionEnded();
+            }
+            var plan = await ForSaleAsync(planStore, planId);
+            var price = plan == null ? null : TermOf(plan, months);
+            if (plan == null || price == null)
+            {
+                return NotForSale();
+            }
+            return await HasEmailAsync(billing, signedIn.Identity, email, time)
+                ? Results.Redirect(CheckoutUrl(plan.Id, price.Months))
+                : Results.Redirect(CheckoutUrl(plan.Id, price.Months,
+                    string.IsNullOrWhiteSpace(email) ? ProblemEmail : ProblemNotEmail));
+        });
+
         // The card form (checkout-embedded.js): a checkout session to open Mollie's card form with, as JSON. The same
         // checks as buying; refused, the page says why
         page.MapPost("/checkout/session", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
-            UpgradeOptions options, UpgradeSession session, PlanService plans, PlanStore planStore,
-            PurchaseAccessStore purchaseAccess, PaymentService payments, ILogger<PaymentService> logger) =>
+            [FromForm] string? email, TimeProvider time, UpgradeOptions options, UpgradeSession session, PlanService plans, PlanStore planStore,
+            PurchaseAccessStore purchaseAccess, PaymentService payments, BillingStore billing,
+            ILogger<PaymentService> logger) =>
         {
             if (!options.Enabled || !payments.Enabled)
             {
@@ -503,6 +545,10 @@ public static class UpgradePage
             if (plan == null || price is not { AmountCents: > 0 })
             {
                 return Refused(StatusCodes.Status400BadRequest, "That plan is not for sale.");
+            }
+            if (!await HasEmailAsync(billing, signedIn.Identity, email, time))
+            {
+                return Refused(StatusCodes.Status400BadRequest, NeedsEmailMessage);
             }
 
             var located = await LocateAsync(context, signedIn, session, plans);
@@ -699,6 +745,27 @@ public static class UpgradePage
     private const string ProblemDeclined = "declined";
     private const string ProblemUnreachable = "unreachable";
     private const string ProblemNoSavedCard = "no-saved-card";
+    private const string ProblemEmail = "email";
+    private const string ProblemNotEmail = "not-email";
+
+    private const string NeedsEmailMessage = "Add your email to buy a plan.";
+
+    // Whether the buyer has an email saved, saving the one typed when they had none (the rest of their details kept).
+    // One that is not an email is not saved
+    private static async Task<bool> HasEmailAsync(BillingStore billing, string identity, string? typed, TimeProvider time)
+    {
+        var details = await billing.ForAsync(identity);
+        if (details.Email != null)
+        {
+            return true;
+        }
+        if (typed?.Trim() is not { Length: > 0 } email || !BillingDetails.IsEmail(email))
+        {
+            return false;
+        }
+        await billing.SetAsync(details with { Email = email, UpdatedAt = time.GetUtcNow().ToUnixTimeMilliseconds() });
+        return true;
+    }
 
     internal static string CheckoutUrl(string planId, int months, string? problem = null) =>
         $"{Root}/checkout?plan={Uri.EscapeDataString(planId)}&months={months}" +

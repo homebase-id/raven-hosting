@@ -17,6 +17,9 @@ public static class AccountPages
 {
     public const string Root = "/account";
 
+    /// <summary>The owner's billing page: their saved card, invoices, and the details on them</summary>
+    public const string BillingPath = $"{Root}/billing";
+
     /// <summary>The join link for an invitation, as the owner sends it</summary>
     public static string JoinUrl(UpgradeOptions options, string token) => $"https://{options.PublicDomain}/join/{token}";
 
@@ -24,8 +27,7 @@ public static class AccountPages
     {
         app.MapGet(Root, async (HttpContext context, string? done, string? error, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, SubscriptionService subscriptions,
-            PurchaseAccessStore purchaseAccess, VerificationService verifications, SavedCards savedCards,
-            PaymentService payments, SubscriptionStore subscriptionStore, BillingStore billing,
+            VerificationService verifications, SavedCards savedCards, PaymentService payments, BillingStore billing,
             IAntiforgery antiforgery) =>
         {
             if (!options.Enabled)
@@ -56,7 +58,6 @@ public static class AccountPages
                 ["Covering"] = covering is { } c && c.View.Subscription.Owner != signedIn.Identity ? c.View : null,
                 ["Membership"] = covering is { } m && m.View.Subscription.Owner != signedIn.Identity ? m.Member : null,
                 ["Invitations"] = await subscriptions.InvitationsForAsync(signedIn.Identity),
-                ["CanPay"] = await purchaseAccess.CanBuyAsync(signedIn.Identity),
                 ["OfferVerify"] = located != null &&
                                   await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
                 ["Verified"] = located == null
@@ -67,9 +68,47 @@ public static class AccountPages
                 ["CardPayments"] = payments.Enabled,
                 ["RenewalDeclined"] = payments.Enabled && owned?.OpenInvoice is { } open
                     ? await payments.DeclinedForAsync(open.Id) : null,
-                ["Invoices"] = await subscriptionStore.InvoicesOfOwnerAsync(signedIn.Identity),
-                ["Billing"] = await billing.ForAsync(signedIn.Identity),
+                ["NeedsEmail"] = NeedsEmail(owned, await billing.ForAsync(signedIn.Identity)),
                 ["Options"] = options,
+                ["Antiforgery"] = antiforgery.GetAndStoreTokens(context),
+                ["Done"] = Notice.Read(context, done),
+                ["Error"] = Notice.Read(context, error),
+            });
+        });
+
+        // Billing: the saved card, every invoice (to open, or pay when due), and the name and address on them
+        app.MapGet(BillingPath, async (HttpContext context, string? done, string? error, UpgradeOptions options,
+            UpgradeSession session, SubscriptionService subscriptions, PurchaseAccessStore purchaseAccess,
+            SavedCards savedCards, PaymentService payments, SubscriptionStore subscriptionStore, BillingStore billing,
+            IAntiforgery antiforgery) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+            if (session.Read(context) is not { } signedIn)
+            {
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextBilling));
+            }
+
+            // Mollie is asked alongside the rest
+            var card = payments.Enabled
+                ? savedCards.AskAsync(signedIn.Identity)
+                : Task.FromResult<(SavedCard? Saved, bool Answered)>((null, true));
+            var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
+            var details = await billing.ForAsync(signedIn.Identity);
+            var (saved, answered) = await card;
+            return UpgradePage.Show<BillingPage>(new Dictionary<string, object?>
+            {
+                ["Identity"] = signedIn.Identity,
+                ["Owned"] = owned,
+                ["CanPay"] = await purchaseAccess.CanBuyAsync(signedIn.Identity),
+                ["SavedCard"] = saved?.Card,
+                ["CardKnown"] = answered,
+                ["CardPayments"] = payments.Enabled,
+                ["Invoices"] = await subscriptionStore.InvoicesOfOwnerAsync(signedIn.Identity),
+                ["Billing"] = details,
+                ["NeedsEmail"] = NeedsEmail(owned, details),
                 ["Antiforgery"] = antiforgery.GetAndStoreTokens(context),
                 ["Done"] = Notice.Read(context, done),
                 ["Error"] = Notice.Read(context, error),
@@ -146,7 +185,7 @@ public static class AccountPages
         // Paying an invoice: charged to the card saved with the first payment when Mollie is on; otherwise it is the
         // test checkout too, so only for those who may buy
         app.MapPost($"{Root}/invoices/{{id:long}}/pay", (HttpContext context, long id, IFormCollection form) =>
-            ActAsync(context, async (identity, subscriptions) =>
+            ActAsync(context, BillingPath, async (identity, subscriptions) =>
             {
                 var payments = context.RequestServices.GetRequiredService<PaymentService>();
                 if (payments.Enabled)
@@ -181,18 +220,18 @@ public static class AccountPages
         app.MapPost($"{Root}/invoices/{{id:long}}/card/session", (HttpContext context, long id, IFormCollection form) =>
             StartCardSessionAsync(context, id));
 
-        // Back from Mollie's card form: how the payment went, on Your plan
+        // Back from Mollie's card form: how the payment went, on Billing
         app.MapGet($"{Root}/card/back", async (HttpContext context, long? payment, PaymentStore store,
             PaymentService payments, ILogger<PaymentService> logger) =>
         {
             if (Session(context) is not { } signedIn)
             {
-                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextBilling));
             }
             var found = payment == null ? null : await store.GetAsync(payment.Value);
             if (found == null || found.Identity != signedIn.Identity || found.Kind == PaymentKind.Purchase)
             {
-                return Back(error: "We could not find that payment.");
+                return ToBilling(error: "We could not find that payment.");
             }
             try
             {
@@ -205,9 +244,9 @@ public static class AccountPages
             var isCard = found.Kind == PaymentKind.Card;
             return found switch
             {
-                { AppliedAt: not null } => Back(done: isCard ? "Your new card is saved." : "Paid: your plan is renewed, and the card is saved for renewals."),
-                { Status: "paid" } => Back(error: $"We took your payment but could not apply it: {found.Problem}. Contact us."),
-                { IsInFlight: true } => Back(done: isCard
+                { AppliedAt: not null } => ToBilling(done: isCard ? "Your new card is saved." : "Paid: your plan is renewed, and the card is saved for renewals."),
+                { Status: "paid" } => ToBilling(error: $"We took your payment but could not apply it: {found.Problem}. Contact us."),
+                { IsInFlight: true } => ToBilling(done: isCard
                     ? "Your card is being checked; it shows here once it goes through."
                     : "Your payment is being processed; the invoice is marked paid once it goes through."),
                 _ => Results.Redirect(
@@ -225,18 +264,18 @@ public static class AccountPages
             }
             if (Session(context) is not { } signedIn)
             {
-                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextBilling));
             }
             try
             {
                 return await savedCards.RemoveAsync(signedIn.Identity)
-                    ? Back(done: "Your saved card is removed. Mollie no longer keeps it for us, and it can't be charged.")
-                    : Back(error: "There is no saved card to remove.");
+                    ? ToBilling(done: "Your saved card is removed. Mollie no longer keeps it for us, and it can't be charged.")
+                    : ToBilling(error: "There is no saved card to remove.");
             }
             catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
             {
                 logger.LogWarning("{identity} could not remove their saved card: {error}", signedIn.Identity, e.Message);
-                return Back(error: "We could not reach our payment provider just now. Please try again.");
+                return ToBilling(error: "We could not reach our payment provider just now. Please try again.");
             }
         });
 
@@ -255,12 +294,13 @@ public static class AccountPages
             return await InvoiceViewAsync(store, plans, billing, id, signedIn.Identity) is { } view
                 ? UpgradePage.Show<InvoicePage>(new { View = view })
                 : UpgradePage.Message(StatusCodes.Status404NotFound, "Not found", "We could not find that invoice.",
-                    "Your plan", Root);
+                    "Billing", BillingPath);
         });
 
-        // The name and address on the owner's invoices; every field may be left empty
-        app.MapPost($"{Root}/billing", async (HttpContext context, IFormCollection form, UpgradeOptions options,
-            BillingStore billing, TimeProvider time) =>
+        // The name, address and email on the owner's invoices. Every field may be left empty, but the email of someone
+        // who pays for a plan: one that is not an email, or left out then, is not saved (the rest is)
+        app.MapPost(BillingPath, async (HttpContext context, IFormCollection form, UpgradeOptions options,
+            BillingStore billing, SubscriptionService subscriptions, TimeProvider time) =>
         {
             if (!options.Enabled)
             {
@@ -268,14 +308,22 @@ public static class AccountPages
             }
             if (Session(context) is not { } signedIn)
             {
-                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+                return Results.Redirect(SitePages.SignInThen(UpgradePage.NextBilling));
             }
-            string? Field(string name, int most) => Text(form[name])?.Replace("\r", "") is { } value
-                ? value[..Math.Min(value.Length, most)]
-                : null;
-            await billing.SetAsync(new BillingDetails(signedIn.Identity, Field("name", 200), Field("company", 200),
-                Field("address", 500), Field("country", 100), Field("taxId", 100), time.GetUtcNow().ToUnixTimeMilliseconds()));
-            return Back(done: "Your billing details are saved. They are on your invoices from now on.");
+            var before = await billing.ForAsync(signedIn.Identity);
+            var (details, emailRefused) = BillingDetails.FromForm(signedIn.Identity, form,
+                time.GetUtcNow().ToUnixTimeMilliseconds(), before.Email);
+            var paid = PaysForAPlan(await subscriptions.OwnedByAsync(signedIn.Identity));
+            if (paid && details.Email == null)
+            {
+                // Left out: the one before is kept
+                await billing.SetAsync(details with { Email = before.Email });
+                return ToBilling(error: "Your paid plan needs an email. The rest of your details are saved.");
+            }
+            await billing.SetAsync(details);
+            return emailRefused
+                ? ToBilling(error: "That is not an email address, so the email was not saved. The rest of your details are.")
+                : ToBilling(done: "Your billing details are saved. They are on your invoices from now on.");
         });
 
         //
@@ -350,7 +398,11 @@ public static class AccountPages
     //
 
     // Signed in, does the change, and goes back to /account saying what it did or why not
-    private static async Task<IResult> ActAsync(HttpContext context,
+    private static Task<IResult> ActAsync(HttpContext context, Func<string, SubscriptionService, Task<string>> change) =>
+        ActAsync(context, Root, change);
+
+    // As above, back to the page given: /account, or Billing
+    private static async Task<IResult> ActAsync(HttpContext context, string back,
         Func<string, SubscriptionService, Task<string>> change)
     {
         if (!context.RequestServices.GetRequiredService<UpgradeOptions>().Enabled)
@@ -360,15 +412,16 @@ public static class AccountPages
         var signedIn = Session(context);
         if (signedIn == null)
         {
-            return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+            return Results.Redirect(SitePages.SignInThen(back == BillingPath ? UpgradePage.NextBilling : UpgradePage.NextAccount));
         }
         try
         {
-            return Back(done: await change(signedIn.Identity, context.RequestServices.GetRequiredService<SubscriptionService>()));
+            return new Notice(back, await change(signedIn.Identity,
+                context.RequestServices.GetRequiredService<SubscriptionService>()));
         }
         catch (InvalidInvitationCodeRequestException e)
         {
-            return Back(error: e.Message);
+            return new Notice(back, error: e.Message);
         }
     }
 
@@ -418,17 +471,17 @@ public static class AccountPages
         }
         if (Session(context) is not { } signedIn)
         {
-            return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
+            return Results.Redirect(SitePages.SignInThen(UpgradePage.NextBilling));
         }
         if (!services.GetRequiredService<PaymentService>().Enabled)
         {
-            return Back(error: "Cards are not taken here yet.");
+            return ToBilling(error: "Cards are not taken here yet.");
         }
 
         Invoice? invoice = null;
         if (invoiceId != null && (invoice = await OpenInvoiceOfAsync(services, invoiceId.Value, signedIn.Identity)) == null)
         {
-            return Back(error: "That invoice is not open.");
+            return ToBilling(error: "That invoice is not open.");
         }
         var planName = invoice == null ? null
             : (await services.GetRequiredService<PlanStore>().GetAsync(invoice.PlanId))?.Name ?? invoice.PlanId;
@@ -531,6 +584,14 @@ public static class AccountPages
         throw new SubscriptionRefusedException("You do not pay for a plan.");
 
     private static IResult Back(string? done = null, string? error = null) => new Notice(Root, done, error);
+
+    private static IResult ToBilling(string? done = null, string? error = null) => new Notice(BillingPath, done, error);
+
+    // Whether they pay for a plan that is running: such an owner must have an email we can reach them at
+    internal static bool PaysForAPlan(SubscriptionView? owned) => owned?.Subscription is { IsActive: true, PriceCents: > 0 };
+
+    // An owner of a running paid plan with no email saved: told to add one (renewals are not held up for it)
+    private static bool NeedsEmail(SubscriptionView? owned, BillingDetails details) => PaysForAPlan(owned) && details.Email == null;
 
     private static IResult NoLongerWorks() => UpgradePage.Message(StatusCodes.Status404NotFound, "Cannot join",
         "This link does not work. Ask whoever sent it for a new one.");

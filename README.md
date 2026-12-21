@@ -302,10 +302,15 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   (below) and then goes straight to confirming that plan. The plan rides along in a short cookie on `/upgrade`.
 - **`/account`** ("Your plan" in the header, for someone signed in; `/sign-in?next=account` and back otherwise): their
   plan as their host says; invitations waiting for them; the subscription they pay for, with its price, when it
-  renews or ends, **auto-renew** on or off, **Change plan**, its invoices (an open one paid with the test checkout,
-  for those who may buy), and the people on it with their shares, join links, **New link**, **Remove** and **Cancel
-  invitation**, **Save shares**, **Split evenly**, **Add someone**; or the plan someone else pays
-  for that they are on, with **Leave this plan**. ([Subscriptions](#subscriptions) has the rules.)
+  renews or ends, **auto-renew** on or off, **Change plan**, and the people on it with their shares, join links,
+  **New link**, **Remove** and **Cancel invitation**, **Save shares**, **Split evenly**, **Add someone**; or the plan
+  someone else pays for that they are on, with **Leave this plan**. What needs doing on Billing (a renewal with no
+  card, a declined charge, an invoice due, no email) is a line here linking there. ([Subscriptions](#subscriptions)
+  has the rules.)
+- **`/account/billing`** ("Billing" in the header; `/sign-in?next=billing` and back): the saved card (**Replace it**,
+  **Remove**, **Add a card**), every invoice (an open one paid with the saved card, a new card, or the test checkout
+  for those who may buy), and the name, address and email on the invoices. Card, invoice and billing actions come
+  back here.
 - **`/join/<token>`**: a join link. Not signed in, it signs them in (`/sign-in?next=join/<token>`) and comes back.
   Signed in as the identity named, it shows whose plan, their share, what it gives, and what happens to the plan
   they are on now, with **Join** and **Decline**; signed in as anyone else, or once used, replaced, expired or ended,
@@ -355,7 +360,7 @@ USD. Mollie says its test mode is limited: there every card shows as Mastercard 
 shown has not matched the one entered.
 
 Renewals: once an invoice is due, the worker charges it to the saved card (a **recurring** payment), up to 3 times,
-a day apart; owners can also pay an open invoice on `/account`, which charges the saved card the same way, or pay it
+a day apart; owners can also pay an open invoice on Billing (`/account/billing`), which charges the saved card the same way, or pay it
 with a new card (`/account/invoices/<id>/card`: a first payment, which saves that card for the renewals after). Never
 paid, the subscription runs out through its grace as before.
 
@@ -375,10 +380,10 @@ expires 08/2028". One that has expired, or was made with the other key (test or 
 - **The checkout** offers it first: **Pay $5 with Visa ending 4242** makes a recurring payment on it, with no card form
   and no bank page (`useSaved` on `POST /upgrade/checkout`). A bank that wants to confirm declines it, and the owner
   pays with the card form below it instead. A second click within 5 minutes goes on with the first charge.
-- **Your plan** (`/account`) shows it, with **Remove** (`POST /account/card/remove`), which takes every card off their
-  customer at Mollie. Renewals then have no card to charge. With auto-renew on, Your plan warns when there is no saved
-  card, when it expires before the renewal, or when the renewal's charge was declined, with **Add a card** or **Pay
-  with a new card**. Raven keeps no owner email addresses, so this is said there, not mailed.
+- **Billing** (`/account/billing`) shows it, with **Remove** (`POST /account/card/remove`), which takes every card off
+  their customer at Mollie. Renewals then have no card to charge. With auto-renew on, Your plan warns when there is no
+  saved card, when it expires before the renewal, or when the renewal's charge was declined, linking to Billing to fix
+  it. Nothing is mailed yet, even to owners who gave an email.
 - **Admins** see it on the identity's page (`/admin/subscriptions/<identity>`), asked of Mollie with the page (5 seconds at
   most): the card, how it was saved, the owner's Mollie customer (linked to Mollie's dashboard), and **Remove saved
   card** (`POST /admin/subscriptions/<identity>/card/remove`), which does the same as the owner's.
@@ -390,7 +395,7 @@ expires 08/2028". One that has expired, or was made with the other key (test or 
 
 ### Invoices
 
-Every invoice an owner has had, ended plans' too, is listed under **Billing** on `/account`, each linking to
+Every invoice an owner has had, ended plans' too, is listed on **Billing** (`/account/billing`), each linking to
 `/account/invoices/<id>`: a page of its own (`InvoicePage`, `wwwroot/assets/invoice.css`) laid out as an invoice, with
 **Print or save as PDF**, which opens the browser's print window (the page prints without the site around it). It shows
 the number (`RH-` and the Id, six digits), dates, who issued it, who it is for, the plan and period, the amount in USD,
@@ -398,9 +403,13 @@ and how it was paid (by card, with Mollie's payment Id). Void invoices are not s
 identity's Invoices (`/admin/subscriptions/<identity>/invoices/<id>`).
 
 - **Who issues it**: Raven Hosting, ravenhosting.cloud, written into the page.
-- **Who it is for**: the identity, and the name, company, address, country and VAT or tax number the owner may fill in
-  under **Name and address on your invoices** on `/account` (`billing_details`). Their details as they are now are
-  printed on every invoice, older ones too.
+- **Who it is for**: the identity, and the name, company, address, country, VAT or tax number and email the owner may
+  fill in on Billing (`billing_details`, `POST /account/billing`). Their details as they are now are printed on every
+  invoice, older ones too.
+- **Email**: required to buy a paid plan. A paid checkout with none saved asks for it first (`POST
+  /upgrade/checkout/email`; the buy routes also take `email`), and an owner of a running paid plan can't save Billing
+  with it left out. Owners who already pay and have none are asked on Your plan and Billing; renewals go on without
+  it. Nothing is sent to it yet.
 
 ### Kept payments
 

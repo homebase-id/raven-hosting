@@ -6,12 +6,45 @@ namespace Raven.Hosting;
 /// <summary>The name and address an owner wants on their invoices; all optional, the identity is always printed</summary>
 /// <param name="Address">As they typed it, lines and all</param>
 /// <param name="TaxId">Their VAT or tax number, for a business</param>
+/// <param name="Email">Where to reach them about their plan (receipts, reminders); nothing is sent to it yet</param>
 public record BillingDetails(string Identity, string? Name, string? Company, string? Address, string? Country,
-    string? TaxId, long UpdatedAt)
+    string? TaxId, long UpdatedAt, string? Email = null)
 {
+    public const int NameMax = 200;
+    public const int CompanyMax = 200;
+    public const int AddressMax = 500;
+    public const int CountryMax = 100;
+    public const int TaxIdMax = 100;
+    public const int EmailMax = 254;
+
+    /// <summary>What the email field says it is for: nothing is sent to it yet, so no more than this</summary>
+    public const string EmailHint = "We'll use it for receipts and reminders about your plan. We don't share it.";
+
+    /// <summary>Whether what was typed is one email address, with a domain</summary>
+    public static bool IsEmail(string value) =>
+        value.Length <= EmailMax && System.Net.Mail.MailAddress.TryCreate(value, out var address) &&
+        address.Address == value && address.Host.Contains('.');
+
     public static BillingDetails None(string identity) => new(identity, null, null, null, null, null, 0);
 
-    public bool IsEmpty => Name == null && Company == null && Address == null && Country == null && TaxId == null;
+    /// <summary>
+    /// As the billing form sends them: trimmed, cut to length, empty ones none. An email that is not one is left out,
+    /// and EmailRefused says so, so the rest is still saved
+    /// </summary>
+    public static (BillingDetails Details, bool EmailRefused) FromForm(string identity, IFormCollection form, long now,
+        string? emailBefore)
+    {
+        string? Field(string name, int most) =>
+            ((string?)form[name])?.Replace("\r", "").Trim() is { Length: > 0 } value ? value[..Math.Min(value.Length, most)] : null;
+        var email = ((string?)form["email"])?.Trim() is { Length: > 0 } typed ? typed : null;
+        var refused = email != null && !IsEmail(email);
+        return (new BillingDetails(identity, Field("name", NameMax), Field("company", CompanyMax),
+            Field("address", AddressMax), Field("country", CountryMax), Field("taxId", TaxIdMax), now,
+            refused ? emailBefore : email), refused);
+    }
+
+    public bool IsEmpty => Name == null && Company == null && Address == null && Country == null && TaxId == null &&
+                           Email == null;
 }
 
 /// <summary>An invoice as its page shows it: the invoice, and what it was for</summary>
@@ -49,7 +82,7 @@ public class BillingStore
         await using var connection = await OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT name, company, address, country, tax_id, updated_at FROM billing_details WHERE identity = @identity;";
+            "SELECT name, company, address, country, tax_id, updated_at, email FROM billing_details WHERE identity = @identity;";
         command.Parameters.AddWithValue("@identity", identity);
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync())
@@ -57,7 +90,7 @@ public class BillingStore
             return BillingDetails.None(identity);
         }
         string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-        return new BillingDetails(identity, Text(0), Text(1), Text(2), Text(3), Text(4), reader.GetInt64(5));
+        return new BillingDetails(identity, Text(0), Text(1), Text(2), Text(3), Text(4), reader.GetInt64(5), Text(6));
     }
 
     public async Task SetAsync(BillingDetails details)
@@ -66,11 +99,11 @@ public class BillingStore
         await using var command = connection.CreateCommand();
         command.CommandText =
             """
-            INSERT INTO billing_details (identity, name, company, address, country, tax_id, updated_at)
-            VALUES (@identity, @name, @company, @address, @country, @taxId, @now)
+            INSERT INTO billing_details (identity, name, company, address, country, tax_id, email, updated_at)
+            VALUES (@identity, @name, @company, @address, @country, @taxId, @email, @now)
             ON CONFLICT(identity) DO UPDATE SET name = excluded.name, company = excluded.company,
                 address = excluded.address, country = excluded.country, tax_id = excluded.tax_id,
-                updated_at = excluded.updated_at;
+                email = excluded.email, updated_at = excluded.updated_at;
             """;
         command.Parameters.AddWithValue("@identity", details.Identity);
         command.Parameters.AddWithValue("@name", (object?)details.Name ?? DBNull.Value);
@@ -78,6 +111,7 @@ public class BillingStore
         command.Parameters.AddWithValue("@address", (object?)details.Address ?? DBNull.Value);
         command.Parameters.AddWithValue("@country", (object?)details.Country ?? DBNull.Value);
         command.Parameters.AddWithValue("@taxId", (object?)details.TaxId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@email", (object?)details.Email ?? DBNull.Value);
         command.Parameters.AddWithValue("@now", details.UpdatedAt);
         await command.ExecuteNonQueryAsync();
     }
@@ -113,6 +147,13 @@ public class BillingStore
                         );
                         """;
                     await command.ExecuteNonQueryAsync();
+                    // Added after the table was first made
+                    command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('billing_details') WHERE name = 'email';";
+                    if (Convert.ToInt64(await command.ExecuteScalarAsync()) == 0)
+                    {
+                        command.CommandText = "ALTER TABLE billing_details ADD COLUMN email TEXT NULL;";
+                        await command.ExecuteNonQueryAsync();
+                    }
                     _initialized = true;
                 }
             }

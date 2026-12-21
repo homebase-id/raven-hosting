@@ -73,6 +73,10 @@
                 {
                     <span>Tax ID: @Buyer.TaxId</span><br>
                 }
+                @if (Buyer.Email != null)
+                {
+                    <span>@Buyer.Email</span><br>
+                }
                 <span class="identity">@Buyer.Identity</span>
             </p>
         </section>
@@ -111,8 +115,8 @@
     [Parameter, EditorRequired] public InvoiceView View { get; set; } = null!;
 
     /// <summary>Where the link at the top goes: Your plan, or for an admin the identity's page</summary>
-    [Parameter] public string BackUrl { get; set; } = AccountPages.Root;
-    [Parameter] public string BackText { get; set; } = "Your plan";
+    [Parameter] public string BackUrl { get; set; } = AccountPages.BillingPath;
+    [Parameter] public string BackText { get; set; } = "Billing";
 
     private BillingDetails Buyer => View.Buyer;
 
