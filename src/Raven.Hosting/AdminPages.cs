@@ -400,14 +400,20 @@ public static class AdminPages
             }
         });
 
-        // The name and address on its invoices, as its owner can set them on Your plan
+        // The name, address and email on its invoices, as its owner can set them on Billing. An admin may leave the
+        // email empty; one that is not an email is not saved
         admin.MapPost("/subscriptions/{identity}/billing", async (HttpContext context, string identity,
             IFormCollection form, BillingStore billing, TimeProvider time) =>
         {
             var found = DomainNames.Normalize(identity) ?? "";
-            await billing.SetAsync(BillingDetails.FromForm(found, form, time.GetUtcNow().ToUnixTimeMilliseconds()));
+            var before = await billing.ForAsync(found);
+            var (details, emailRefused) = BillingDetails.FromForm(found, form, time.GetUtcNow().ToUnixTimeMilliseconds(),
+                before.Email);
+            await billing.SetAsync(details);
             Log(context, "changed {Identity}'s billing details", found);
-            return Back(SubscriptionUrl(found), done: "Billing details saved. They are on its invoices from now on.");
+            return emailRefused
+                ? Back(SubscriptionUrl(found), error: "That is not an email address, so the email was not saved. The rest is.")
+                : Back(SubscriptionUrl(found), done: "Billing details saved. They are on its invoices from now on.");
         });
 
         // Charge an open invoice to the saved card now, without waiting for the worker or counting its tries

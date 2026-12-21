@@ -381,6 +381,7 @@
                 <label class="field sm:col-span-2">Address <textarea class="input" name="address" rows="3" maxlength="@BillingDetails.AddressMax">@Billing.Address</textarea></label>
                 <label class="field">Country <input class="input" name="country" maxlength="@BillingDetails.CountryMax" value="@Billing.Country"></label>
                 <label class="field">VAT or tax number <input class="input" name="taxId" maxlength="@BillingDetails.TaxIdMax" value="@Billing.TaxId"></label>
+                <label class="field">Email <input class="input" type="email" name="email" maxlength="@BillingDetails.EmailMax" value="@Billing.Email" autocomplete="off"></label>
                 <div class="sm:col-span-2"><button type="submit" class="btn">Save billing details</button></div>
             </form>
         </section>

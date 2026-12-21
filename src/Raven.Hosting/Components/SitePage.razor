@@ -35,7 +35,8 @@
             <a href="@SitePages.Pricing" aria-current="@(IsHere(SitePages.Pricing) ? "page" : null)">Pricing</a>
             @if (_signedIn != null)
             {
-                <a href="@AccountPages.Root" aria-current="@(IsHere(AccountPages.Root) ? "page" : null)">Your plan</a>
+                <a href="@AccountPages.Root" aria-current="@(IsHere(AccountPages.Root) && !OnBilling ? "page" : null)">Your plan</a>
+                <a href="@AccountPages.BillingPath" aria-current="@(OnBilling ? "page" : null)">Billing</a>
             }
         </nav>
         <div class="account">
@@ -60,6 +61,7 @@
                             <span class="identity">@_signedIn.Identity</span>
                         </p>
                         <a href="@AccountPages.Root">Your plan</a>
+                        <a href="@AccountPages.BillingPath">Billing</a>
                         <a href="@($"https://{_signedIn.Identity}/owner")">Your Homebase</a>
                         @if (_isAdmin)
                         {
@@ -135,6 +137,10 @@
     private string Initial => (_signedIn?.Name ?? _signedIn?.Identity ?? "?")[..1].ToUpperInvariant();
 
     private bool IsHere(string path) => HttpContext?.Request.Path.StartsWithSegments(path) == true;
+
+    // Billing, its card pages and the invoices: under /account, but not Your plan
+    private bool OnBilling => IsHere(AccountPages.BillingPath) || IsHere($"{AccountPages.Root}/card") ||
+                              IsHere($"{AccountPages.Root}/invoices");
 
     protected override async Task OnInitializedAsync()
     {

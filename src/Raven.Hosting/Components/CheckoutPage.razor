@@ -30,50 +30,75 @@
         }
     </div>
 
-    @if (MollieProfileId == null)
+    @if (NeedsEmail)
     {
-        <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card checkout">
+        @* A paid plan needs an email to reach its owner at: asked first, then the ways to pay show *@
+        <form method="post" action="@($"{UpgradePage.Root}/checkout/email")" class="card form checkout-email">
             <AntiforgeryField Token="Antiforgery" />
             <input type="hidden" name="planId" value="@Plan.Id">
             <input type="hidden" name="months" value="@Price.Months">
-            <label>Name on card <input autocomplete="off" placeholder="Frodo Baggins"></label>
-            <label>Card number <input autocomplete="off" inputmode="numeric" placeholder="4242 4242 4242 4242"></label>
-            <div class="row">
-                <label>Expiry <input autocomplete="off" placeholder="MM / YY"></label>
-                <label>CVC <input autocomplete="off" inputmode="numeric" placeholder="123"></label>
-            </div>
+            <label>
+                Email
+                <input type="email" name="email" required maxlength="@BillingDetails.EmailMax" autocomplete="email" autofocus>
+            </label>
+            <p class="hint">@BillingDetails.EmailHint</p>
             <div class="actions">
-                <button type="submit">Complete purchase</button>
+                <button type="submit">Continue to payment</button>
                 <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
             </div>
         </form>
     }
     else
     {
-        @if (SavedCard != null)
+        @if (Email != null)
         {
-            @* The saved card: charged at once, with no card form. A second click goes on with the first charge *@
-            <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card saved-card">
+            <p class="muted receipts-to">Receipts go to @Email. <a href="@($"{AccountPages.BillingPath}#details")">Change it on Billing</a></p>
+        }
+        @if (MollieProfileId == null)
+        {
+            <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card checkout">
                 <AntiforgeryField Token="Antiforgery" />
                 <input type="hidden" name="planId" value="@Plan.Id">
                 <input type="hidden" name="months" value="@Price.Months">
-                <input type="hidden" name="useSaved" value="true">
-                <h2>Your saved card</h2>
-                <p class="saved-card-name"><strong>@SavedCard.Name</strong>@(SavedCard.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</p>
-                <p class="muted">Kept safely by Mollie, our payment provider. If your bank wants to confirm the payment, use a card below instead.</p>
+                <label>Name on card <input autocomplete="off" placeholder="Frodo Baggins"></label>
+                <label>Card number <input autocomplete="off" inputmode="numeric" placeholder="4242 4242 4242 4242"></label>
+                <div class="row">
+                    <label>Expiry <input autocomplete="off" placeholder="MM / YY"></label>
+                    <label>CVC <input autocomplete="off" inputmode="numeric" placeholder="123"></label>
+                </div>
                 <div class="actions">
-                    <button type="submit">Pay @Price.Amount with @SavedCard.Name</button>
+                    <button type="submit">Complete purchase</button>
+                    <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
                 </div>
             </form>
-            <h2 class="other-card">Pay with a different card</h2>
         }
-        <CardForm SessionUrl="@($"{UpgradePage.Root}/checkout/session")" BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)"
-                  Antiforgery="Antiforgery">
-            <input type="hidden" name="planId" value="@Plan.Id">
-            <input type="hidden" name="months" value="@Price.Months">
-            @* A first payment saves the card on their customer, for the renewals: said, as when verifying *@
-            <p class="hint kept-note">@SavedCards.Kept</p>
-        </CardForm>
+        else
+        {
+            @if (SavedCard != null)
+            {
+                @* The saved card: charged at once, with no card form. A second click goes on with the first charge *@
+                <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card saved-card">
+                    <AntiforgeryField Token="Antiforgery" />
+                    <input type="hidden" name="planId" value="@Plan.Id">
+                    <input type="hidden" name="months" value="@Price.Months">
+                    <input type="hidden" name="useSaved" value="true">
+                    <h2>Your saved card</h2>
+                    <p class="saved-card-name"><strong>@SavedCard.Name</strong>@(SavedCard.Expires is { } expires ? $", expires {expires:MM/yyyy}" : "")</p>
+                    <p class="muted">Kept safely by Mollie, our payment provider. If your bank wants to confirm the payment, use a card below instead.</p>
+                    <div class="actions">
+                        <button type="submit">Pay @Price.Amount with @SavedCard.Name</button>
+                    </div>
+                </form>
+                <h2 class="other-card">Pay with a different card</h2>
+            }
+            <CardForm SessionUrl="@($"{UpgradePage.Root}/checkout/session")" BackUrl="@UpgradePage.ConfirmUrl(Plan.Id)"
+                      Antiforgery="Antiforgery">
+                <input type="hidden" name="planId" value="@Plan.Id">
+                <input type="hidden" name="months" value="@Price.Months">
+                @* A first payment saves the card on their customer, for the renewals: said, as when verifying *@
+                <p class="hint kept-note">@SavedCards.Kept</p>
+            </CardForm>
+        }
     }
 </SitePage>
 
@@ -102,4 +127,10 @@
 
     /// <summary>Why the last try did not go through: declined, not confirmed with the bank</summary>
     [Parameter] public string? Problem { get; set; }
+
+    /// <summary>The email receipts go to, for a paid plan; null when there is none yet, or the plan is free</summary>
+    [Parameter] public string? Email { get; set; }
+
+    // A paid plan with no email saved: it is asked for before any way to pay is shown
+    private bool NeedsEmail => Price.AmountCents > 0 && Email == null;
 }
