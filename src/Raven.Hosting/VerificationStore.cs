@@ -63,12 +63,7 @@ public class VerificationStore
     public VerificationStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     //
@@ -210,21 +205,19 @@ public class VerificationStore
             "SELECT id, identity, method, mollie_id, fingerprint, test_mode, verified_at, disputed_at, revoked_at, revoked_by " +
             $"FROM identity_verifications WHERE {where};",
             reader => new Verification(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                Text(reader, 4), reader.GetBoolean(5), reader.GetInt64(6), Number(reader, 7), Number(reader, 8),
-                Text(reader, 9)),
+                reader.GetStringOrNull(4), reader.GetBoolean(5), reader.GetInt64(6), reader.GetInt64OrNull(7), reader.GetInt64OrNull(8),
+                reader.GetStringOrNull(9)),
             parameters);
 
     private Task<List<CardCheck>> ChecksAsync(string where, params (string Name, object? Value)[] parameters) =>
         ReadAsync(
             "SELECT id, identity, customer_id, session_id, status, test_mode, created_at, keep_card " +
             $"FROM card_checks WHERE {where};",
-            reader => new CardCheck(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), Text(reader, 3),
+            reader => new CardCheck(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetStringOrNull(3),
                 reader.GetString(4), reader.GetBoolean(5), reader.GetInt64(6), reader.GetBoolean(7)),
             parameters);
 
-    private static string? Text(SqliteDataReader reader, int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
 
-    private static long? Number(SqliteDataReader reader, int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
 
     private async Task<List<T>> ReadAsync<T>(string sql, Func<SqliteDataReader, T> read,
         (string Name, object? Value)[] parameters)
@@ -316,16 +309,8 @@ public class VerificationStore
                     await command.ExecuteNonQueryAsync();
 
                     // Databases from before saved cards
-                    command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('card_checks') WHERE name = 'keep_card';";
-                    if ((long)(await command.ExecuteScalarAsync())! == 0)
-                    {
-                        command.CommandText =
-                            """
-                            ALTER TABLE card_checks ADD COLUMN keep_card INTEGER NOT NULL DEFAULT 0;
-                            ALTER TABLE card_checks ADD COLUMN kept_at INTEGER NULL;
-                            """;
-                        await command.ExecuteNonQueryAsync();
-                    }
+                    await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "keep_card", "INTEGER NOT NULL DEFAULT 0");
+                    await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "kept_at", "INTEGER NULL");
                     _initialized = true;
                 }
             }

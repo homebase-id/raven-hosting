@@ -24,12 +24,7 @@ public class AdminStore
     public AdminStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     /// <summary>The admins, in the order they were added</summary>

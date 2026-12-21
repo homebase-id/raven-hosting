@@ -94,12 +94,7 @@ public class InvitationCodeStore
     public InvitationCodeStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     //
@@ -541,11 +536,11 @@ public class InvitationCodeStore
             await command.ExecuteNonQueryAsync();
 
             // Databases created before codes could be disabled, or carry a plan, lack those columns
-            await AddColumnIfMissingAsync(connection, "invitation_codes", "disabled", "INTEGER NOT NULL DEFAULT 0");
-            await AddColumnIfMissingAsync(connection, "invitation_codes", "plan_id", "TEXT NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "invitation_codes", "disabled", "INTEGER NOT NULL DEFAULT 0");
+            await Sqlite.AddColumnIfMissingAsync(connection, "invitation_codes", "plan_id", "TEXT NULL");
 
             // Uses from before they said who signed up: who it was, from the subscription the signup started
-            if (await AddColumnIfMissingAsync(connection, "invitation_code_uses", "identity", "TEXT NULL"))
+            if (await Sqlite.AddColumnIfMissingAsync(connection, "invitation_code_uses", "identity", "TEXT NULL"))
             {
                 await BackfillIdentitiesAsync(connection);
             }
@@ -556,24 +551,6 @@ public class InvitationCodeStore
         {
             _initializeLock.Release();
         }
-    }
-
-    // True when the column was added
-    private static async Task<bool> AddColumnIfMissingAsync(SqliteConnection connection, string table, string column,
-        string definition)
-    {
-        await using var columns = connection.CreateCommand();
-        columns.CommandText = "SELECT COUNT(*) FROM pragma_table_info(@table) WHERE name = @column;";
-        columns.Parameters.AddWithValue("@table", table);
-        columns.Parameters.AddWithValue("@column", column);
-        if (Convert.ToInt64(await columns.ExecuteScalarAsync()) != 0)
-        {
-            return false;
-        }
-        await using var alter = connection.CreateCommand();
-        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
-        await alter.ExecuteNonQueryAsync();
-        return true;
     }
 
     // A signup that said who it was started a code grant (reference code:K7QX-M2PD-9FHW:...) in the same request,

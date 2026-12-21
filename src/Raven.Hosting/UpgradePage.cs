@@ -367,6 +367,10 @@ public static class UpgradePage
                 return ChooseATerm(chosen);
             }
 
+            // Started first: Mollie may take a while, and the rest is read meanwhile
+            var savedCard = mollie.Enabled && price.AmountCents > 0
+                ? savedCards.OfAsync(signedIn.Identity)
+                : Task.FromResult<SavedCard?>(null);
             // A plan they already pay for: what is left of it is added to this one as extra time
             var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
             var now = time.GetUtcNow().ToUnixTimeMilliseconds();
@@ -380,12 +384,12 @@ public static class UpgradePage
                 // A paid plan: the email receipts go to, asked for first when there is none
                 Email = price.AmountCents > 0 ? (await billing.ForAsync(signedIn.Identity)).Email : null,
                 Carried = carry.ExtraMs > 0 ? SubscriptionService.Describe(carry.ExtraMs) : null,
-                Until = PlanGrantStore.TermEnd(now, price.Months) + carry.ExtraMs,
+                Until = BillingTerm.TermEnd(now, price.Months) + carry.ExtraMs,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
                 MollieProfileId = mollie.Enabled && price.AmountCents > 0 ? mollie.ProfileId : null,
                 MollieTestMode = mollie.TestMode,
                 AlsoVerifies = price.AmountCents > 0 && await verifications.BuyingVerifiesAsync(signedIn.Identity),
-                SavedCard = mollie.Enabled && price.AmountCents > 0 ? (await savedCards.OfAsync(signedIn.Identity))?.Card : null,
+                SavedCard = (await savedCard)?.Card,
                 Problem = problem switch
                 {
                     ProblemDeclined => "Your card was not charged: the payment was declined, or not confirmed with your " +
@@ -450,7 +454,8 @@ public static class UpgradePage
             signedIn = located.SignedIn ?? signedIn;
 
             // A paid plan needs an email to reach its owner at; the checkout asks for it first
-            if (price.AmountCents > 0 && !await HasEmailAsync(billing, signedIn.Identity, email, time))
+            if (price.AmountCents > 0 &&
+                !await billing.HasEmailAsync(signedIn.Identity, email, time.GetUtcNow().ToUnixTimeMilliseconds()))
             {
                 return Results.Redirect(CheckoutUrl(plan.Id, price.Months, ProblemEmail));
             }
@@ -468,7 +473,7 @@ public static class UpgradePage
                         var paid = await payments.PayWithSavedCardAsync(signedIn.Identity, plan, price, signedIn.Host, saved);
                         return Results.Redirect($"{Root}/paid?payment={paid.Id}");
                     }
-                    catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+                    catch (Exception e) when (MollieException.IsUnreachable(e))
                     {
                         logger.LogWarning("{identity} could not pay for {planId} with their saved card: {error}",
                             signedIn.Identity, plan.Id, e.Message);
@@ -512,7 +517,7 @@ public static class UpgradePage
             {
                 return NotForSale();
             }
-            return await HasEmailAsync(billing, signedIn.Identity, email, time)
+            return await billing.HasEmailAsync(signedIn.Identity, email, time.GetUtcNow().ToUnixTimeMilliseconds())
                 ? Results.Redirect(CheckoutUrl(plan.Id, price.Months))
                 : Results.Redirect(CheckoutUrl(plan.Id, price.Months,
                     string.IsNullOrWhiteSpace(email) ? ProblemEmail : ProblemNotEmail));
@@ -546,7 +551,7 @@ public static class UpgradePage
             {
                 return Refused(StatusCodes.Status400BadRequest, "That plan is not for sale.");
             }
-            if (!await HasEmailAsync(billing, signedIn.Identity, email, time))
+            if (!await billing.HasEmailAsync(signedIn.Identity, email, time.GetUtcNow().ToUnixTimeMilliseconds()))
             {
                 return Refused(StatusCodes.Status400BadRequest, NeedsEmailMessage);
             }
@@ -563,10 +568,9 @@ public static class UpgradePage
                 var request = context.Request;
                 var token = await payments.StartSessionAsync(signedIn.Identity, plan, price, signedIn.Host,
                     id => $"{request.Scheme}://{request.Host}{Root}/paid?payment={id}");
-                context.Response.Headers.CacheControl = "no-store";
-                return Results.Json(new { clientAccessToken = token });
+                return CardSession(context, token);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 logger.LogWarning("{identity} could not start a checkout session for {planId}: {error}", signedIn.Identity,
                     plan.Id, e.Message);
@@ -600,7 +604,7 @@ public static class UpgradePage
             {
                 found = await payments.SettleAsync(found);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 // The worker asks again shortly; the page says it is being processed
                 logger.LogWarning("Payment {id}: could not ask Mollie how it stands: {error}", found.Id, e.Message);
@@ -650,7 +654,7 @@ public static class UpgradePage
                 await verifications.CheckDisputeAsync(id);
                 return Results.Ok();
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 logger.LogWarning("Mollie webhook for {id}: {error}", id, e.Message);
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
@@ -752,21 +756,6 @@ public static class UpgradePage
 
     // Whether the buyer has an email saved, saving the one typed when they had none (the rest of their details kept).
     // One that is not an email is not saved
-    private static async Task<bool> HasEmailAsync(BillingStore billing, string identity, string? typed, TimeProvider time)
-    {
-        var details = await billing.ForAsync(identity);
-        if (details.Email != null)
-        {
-            return true;
-        }
-        if (typed?.Trim() is not { Length: > 0 } email || !BillingDetails.IsEmail(email))
-        {
-            return false;
-        }
-        await billing.SetAsync(details with { Email = email, UpdatedAt = time.GetUtcNow().ToUnixTimeMilliseconds() });
-        return true;
-    }
-
     internal static string CheckoutUrl(string planId, int months, string? problem = null) =>
         $"{Root}/checkout?plan={Uri.EscapeDataString(planId)}&months={months}" +
         (problem == null ? "" : $"&problem={problem}");
@@ -805,6 +794,13 @@ public static class UpgradePage
 
     // For checkout-embedded.js, which shows it
     internal static IResult Refused(int status, string error) => Results.Json(new { error }, statusCode: status);
+
+    // For checkout-embedded.js: the token Mollie's card form opens with, for this buyer only, so never kept by a cache
+    internal static IResult CardSession(HttpContext context, string token)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Json(new { clientAccessToken = token });
+    }
 
     private static IResult ChooseATerm(Plan plan) =>
         plan.Prices.Count == 0

@@ -322,7 +322,7 @@ public class VerificationService(
                     await store.SetStatusAsync(check.Id, CardCheckStatus.Expired);
                 }
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 logger.LogWarning("Card check {id}: could not ask Mollie how it stands: {error}", check.Id, e.Message);
                 if (check.CreatedAt < Ago(TimeSpan.FromDays(1)))
@@ -389,7 +389,7 @@ public class VerificationService(
             {
                 fingerprint = await FingerprintAsync(payment);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 // They paid, so it does not matter which card it was
                 logger.LogWarning("Could not ask Mollie which card {mollieId} was: {error}", payment.Id, e.Message);
@@ -532,7 +532,7 @@ public class VerificationService(
         {
             await savedCards.AdoptAsync(check.Identity, check.CustomerId);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             logger.LogWarning("Card check {id}: kept, but could not take off the cards {identity} saved before: {error}",
                 check.Id, check.Identity, e.Message);
@@ -549,7 +549,7 @@ public class VerificationService(
             await mollie.DeleteCustomerAsync(check.CustomerId);
             await store.SetCustomerDeletedAsync(check.Id, Now);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             logger.LogWarning("Card check {id}: could not delete its customer at Mollie, will try again: {error}", check.Id,
                 e.Message);

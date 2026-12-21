@@ -2,14 +2,7 @@
    (term, auto-renew, and the people on it with their shares), or the plan someone else pays for. The card and the
    invoices are on Billing; what needs doing there is said here, with a link *@
 <SitePage Title="Your plan">
-    @if (Done != null)
-    {
-        <p class="done" role="status">@Done</p>
-    }
-    @if (Error != null)
-    {
-        <p class="problem" role="alert">@Error</p>
-    }
+    <NoticeLines Done="@Done" Error="@Error" />
 
     @foreach (var (view, member) in Invitations)
     {
@@ -134,7 +127,7 @@
                                     <td>
                                         <label class="share">
                                             <span class="visually-hidden">Share for @m.Identity, in GB</span>
-                                            <input form="shares" name="@($"share-{m.Id}")" inputmode="decimal" value="@Gb(m.QuotaBytes)" disabled="@m.IsLeaving">
+                                            <input form="shares" name="@($"share-{m.Id}")" inputmode="decimal" value="@StorageSize.Gb(m.QuotaBytes)" disabled="@m.IsLeaving">
                                             GB
                                         </label>
                                     </td>
@@ -190,7 +183,7 @@
                     {
                         <label>
                             Share, GB
-                            <input name="share" inputmode="decimal" size="6" placeholder="@Gb(DefaultShare(Owned))">
+                            <input name="share" inputmode="decimal" size="6" placeholder="@StorageSize.Gb(DefaultShare(Owned))">
                         </label>
                     }
                     <button type="submit" class="button">Add</button>
@@ -289,7 +282,6 @@
 
     private readonly long _now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-    private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("d MMMM yyyy");
 
     // What stands in the way of the plan they pay for being paid by card: the renewal's charge was declined, or it renews
     // with no saved card, or one that runs out first. Null when nothing does, or cards are not taken here. The fix is on
@@ -328,9 +320,6 @@
     }
 
     // GB, as the share fields take them: 50, 12.5
-    private static string Gb(long bytes) =>
-        Math.Round((decimal)bytes / (1L << 30), 1).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
-
     // What a new member gets when no share is typed: an equal part of what is unassigned between the seats left
     private static long DefaultShare(SubscriptionView view)
     {

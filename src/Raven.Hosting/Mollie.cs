@@ -52,11 +52,10 @@ public class MollieOptions
 
 /// <summary>A payment as Mollie has it</summary>
 /// <param name="Status">open, pending, authorized, paid, canceled, expired or failed</param>
-/// <param name="CheckoutUrl">Where the payer goes to finish it (3-D Secure); null when there is nothing to do there</param>
 /// <param name="OurId">The payment's Id here, from the metadata we gave it; null when it has none</param>
 /// <param name="AmountCents">What it is for, in US cents; null when it is not in dollars</param>
 /// <param name="MandateId">The card saved with it, on the customer; null when none was</param>
-public record MolliePayment(string Id, string Status, string? CheckoutUrl, string? FailureReason, long? OurId = null,
+public record MolliePayment(string Id, string Status, string? FailureReason, long? OurId = null,
     string? CustomerId = null, long? AmountCents = null, string? MandateId = null, bool IsChargedBack = false)
 {
     public bool IsPaid => Status == "paid";
@@ -274,8 +273,6 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
 
     private record Link(string Href);
 
-    private record Links(Link? Checkout);
-
     private record CustomerResponse([property: JsonPropertyName("_links")] CustomerLinks? Links);
 
     private record CustomerLinks(Link? Dashboard);
@@ -287,10 +284,10 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
     private record EmbeddedPayments(List<PaymentResponse> Payments);
 
     private record PaymentResponse(string Id, string Status, string? FailureReason, Details? Details, string? CustomerId,
-        Money? Amount, Money? AmountChargedBack, string? MandateId, JsonElement? Metadata, [property: JsonPropertyName("_links")] Links? Links)
+        Money? Amount, Money? AmountChargedBack, string? MandateId, JsonElement? Metadata)
     {
         public MolliePayment ToPayment() =>
-            new(Id, Status, Links?.Checkout?.Href, Details?.FailureMessage ?? Details?.FailureReason ?? FailureReason,
+            new(Id, Status, Details?.FailureMessage ?? Details?.FailureReason ?? FailureReason,
                 OurId, CustomerId, Cents(Amount), MandateId, Cents(AmountChargedBack) > 0);
 
         private long? OurId =>
@@ -322,6 +319,12 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
 /// <summary>Mollie refused a call, or could not be reached; the message is for the log</summary>
 public class MollieException(string message, bool notFound = false) : Exception(message)
 {
+    /// <summary>
+    /// Whether an exception means Mollie could not be asked just now, or said no: what callers catch to try again later or
+    /// say so, rather than fail the request
+    /// </summary>
+    public static bool IsUnreachable(Exception e) => e is MollieException or HttpRequestException or TaskCanceledException;
+
     /// <summary>Mollie has no such thing</summary>
     public bool NotFound { get; } = notFound;
 }

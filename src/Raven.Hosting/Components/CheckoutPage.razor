@@ -23,7 +23,7 @@
         {
             <p class="carried">Includes @Carried from your @CarriedFrom plan: what was left of it is not lost.</p>
         }
-        <p class="muted">Runs until @DateTimeOffset.FromUnixTimeMilliseconds(Until).ToString("d MMMM yyyy"), then renews every @BillingTerm.Name(Price.Months) until you turn it off.</p>
+        <p class="muted">Runs until @Day(Until), then renews every @BillingTerm.Name(Price.Months) until you turn it off.</p>
         @if (AlsoVerifies)
         {
             <p class="muted">Buying a plan also verifies you, so you can keep a public profile and blog even if the plan ends.</p>

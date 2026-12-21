@@ -100,12 +100,7 @@ public class AddOnStore
     public AddOnStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     /// <summary>The identity's add-ons, active and removed, newest first</summary>
@@ -171,7 +166,7 @@ public class AddOnStore
         command.Parameters.AddWithValue("@addedBy", (object?)addedBy ?? DBNull.Value);
         command.Parameters.AddWithValue("@now", now);
         var id = (long)(await command.ExecuteScalarAsync())!;
-        return new AddOn(id, identity, kind, amount, string.IsNullOrWhiteSpace(note) ? null : note.Trim(), endsAt,
+        return new AddOn(id, identity, kind, amount, Input.Text(note), endsAt,
             addedBy, now, null, null);
     }
 
@@ -203,10 +198,8 @@ public class AddOnStore
         var addOns = new List<AddOn>();
         while (await reader.ReadAsync())
         {
-            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            long? Number(int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
             addOns.Add(new AddOn(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3),
-                Text(4), Number(5), Text(6), reader.GetInt64(7), Number(8), Text(9)));
+                reader.GetStringOrNull(4), reader.GetInt64OrNull(5), reader.GetStringOrNull(6), reader.GetInt64(7), reader.GetInt64OrNull(8), reader.GetStringOrNull(9)));
         }
         return addOns;
     }

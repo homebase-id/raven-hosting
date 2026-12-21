@@ -116,12 +116,7 @@ public class PaymentStore
     public PaymentStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     //
@@ -205,9 +200,8 @@ public class PaymentStore
         var list = new List<SavedCardRecord>();
         while (await reader.ReadAsync())
         {
-            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            list.Add(new SavedCardRecord(reader.GetString(0), reader.GetString(1), Text(2), Text(3), Text(4),
-                DateOnly.TryParseExact(Text(5), "yyyy-MM-dd", out var expires) ? expires : null, Text(6),
+            list.Add(new SavedCardRecord(reader.GetString(0), reader.GetString(1), reader.GetStringOrNull(2), reader.GetStringOrNull(3), reader.GetStringOrNull(4),
+                DateOnly.TryParseExact(reader.GetStringOrNull(5), "yyyy-MM-dd", out var expires) ? expires : null, reader.GetStringOrNull(6),
                 reader.GetBoolean(7), reader.GetInt64(8), reader.IsDBNull(9) ? null : reader.GetInt64(9)));
         }
         return list;
@@ -301,10 +295,6 @@ public class PaymentStore
     public Task<List<CardPayment>> InFlightAsync(long before) =>
         SelectAsync(" WHERE mollie_id IS NOT NULL AND session_id IS NULL AND status IN ('open', 'pending', 'authorized') " +
                     "AND applied_at IS NULL AND created_at < @before ORDER BY id", ("@before", before));
-
-    /// <summary>Payments that were paid but could not be applied: someone must refund or apply them by hand</summary>
-    public Task<List<CardPayment>> UnappliedPaidAsync() =>
-        SelectAsync(" WHERE status = 'paid' AND applied_at IS NULL ORDER BY id");
 
     /// <summary>Every payment the identity made, newest first, for its admin page</summary>
     public Task<List<CardPayment>> OfIdentityAsync(string identity) =>
@@ -457,12 +447,10 @@ public class PaymentStore
         var list = new List<CardPayment>();
         while (await reader.ReadAsync())
         {
-            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            long? Number(int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
-            list.Add(new CardPayment(reader.GetInt64(0), Text(1), reader.GetString(2), reader.GetString(3),
-                reader.GetString(4), reader.GetInt32(5), reader.GetInt64(6), Number(7), Text(8), reader.GetString(9),
-                reader.GetInt64(10), Number(11), Number(12), Text(13),
-                Text(14), Text(15), reader.GetInt64(16) == 1, Text(17)));
+            list.Add(new CardPayment(reader.GetInt64(0), reader.GetStringOrNull(1), reader.GetString(2), reader.GetString(3),
+                reader.GetString(4), reader.GetInt32(5), reader.GetInt64(6), reader.GetInt64OrNull(7), reader.GetStringOrNull(8), reader.GetString(9),
+                reader.GetInt64(10), reader.GetInt64OrNull(11), reader.GetInt64OrNull(12), reader.GetStringOrNull(13),
+                reader.GetStringOrNull(14), reader.GetStringOrNull(15), reader.GetInt64(16) == 1, reader.GetStringOrNull(17)));
         }
         return list;
     }
@@ -621,11 +609,8 @@ public class PaymentStore
                                  ("saved_card", "INTEGER NOT NULL DEFAULT 0"), ("made_by", "TEXT NULL"),
                              })
                     {
-                        command.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('card_payments') WHERE name = '{column}';";
-                        if ((long)(await command.ExecuteScalarAsync())! == 0)
+                        if (await Sqlite.AddColumnIfMissingAsync(setup, "card_payments", column, type))
                         {
-                            command.CommandText = $"ALTER TABLE card_payments ADD COLUMN {column} {type};";
-                            await command.ExecuteNonQueryAsync();
                             if (column == "saved_card")
                             {
                                 // Until now every invoice payment was the worker charging the saved card
@@ -634,6 +619,10 @@ public class PaymentStore
                             }
                         }
                     }
+                    // After the columns above: the worker's look at checkout sessions not yet settled
+                    command.CommandText = "CREATE INDEX IF NOT EXISTS ix_card_payments_open_sessions ON card_payments(created_at) " +
+                                          "WHERE session_id IS NOT NULL AND applied_at IS NULL;";
+                    await command.ExecuteNonQueryAsync();
                     _initialized = true;
                 }
             }

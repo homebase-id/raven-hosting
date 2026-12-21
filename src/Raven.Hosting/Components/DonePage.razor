@@ -47,5 +47,4 @@
     [Parameter] public PlanGrant? Grant { get; set; }
     [Parameter] public string Identity { get; set; } = "";
 
-    private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("d MMMM yyyy");
 }

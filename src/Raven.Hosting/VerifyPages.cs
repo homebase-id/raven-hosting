@@ -110,14 +110,13 @@ public static class VerifyPages
             {
                 var token = await verifications.StartSessionAsync(signedIn.Identity, form["keepCard"] == "true",
                     id => DoneUrl(context, id));
-                context.Response.Headers.CacheControl = "no-store";
-                return Results.Json(new { clientAccessToken = token });
+                return UpgradePage.CardSession(context, token);
             }
             catch (TooManyTriesException)
             {
                 return UpgradePage.Refused(StatusCodes.Status429TooManyRequests, TooManyTries);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 Logger(context).LogWarning("{identity} could not start a card check session: {error}", signedIn.Identity,
                     e.Message);
@@ -160,7 +159,7 @@ public static class VerifyPages
             {
                 outcome = await verifications.SettleAsync(found);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 // The worker asks again shortly
                 Logger(context).LogWarning("Card check {id}: could not ask Mollie how it stands: {error}", found.Id, e.Message);

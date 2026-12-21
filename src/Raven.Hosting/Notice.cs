@@ -43,7 +43,11 @@ public sealed class Notice(string path, string? done = null, string? error = nul
         }
     }
 
+    // Made once for each key ring (one per app, a few in tests)
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IDataProtectionProvider,
+        ITimeLimitedDataProtector> Protectors = new();
+
     private static ITimeLimitedDataProtector Protector(HttpContext context) =>
-        context.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("notice")
-            .ToTimeLimitedDataProtector();
+        Protectors.GetValue(context.RequestServices.GetRequiredService<IDataProtectionProvider>(),
+            provider => provider.CreateProtector("notice").ToTimeLimitedDataProtector());
 }

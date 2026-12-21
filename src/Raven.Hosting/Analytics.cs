@@ -231,12 +231,7 @@ public class AnalyticsStore
     public AnalyticsStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     /// <summary>Writes a batch in one transaction, hashing each visitor with its day's salt</summary>
