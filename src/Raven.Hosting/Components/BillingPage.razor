@@ -1,14 +1,7 @@
 @* Billing: the owner's saved card, every invoice they paid for (ended plans' too, each a page to print or save as a
    PDF), with the due one to pay, and the name, address and email on them *@
 <SitePage Title="Billing">
-    @if (Done != null)
-    {
-        <p class="done" role="status">@Done</p>
-    }
-    @if (Error != null)
-    {
-        <p class="problem" role="alert">@Error</p>
-    }
+    <NoticeLines Done="@Done" Error="@Error" />
     @if (NeedsEmail)
     {
         <p class="banner">Add your email so we can reach you about your plan. <a href="#details">Add it below</a></p>
@@ -161,5 +154,4 @@
     // An owner of a running paid plan: their email may not be left out
     private bool PaysForAPlan => AccountPages.PaysForAPlan(Owned);
 
-    private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("d MMMM yyyy");
 }

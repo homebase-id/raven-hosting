@@ -43,8 +43,6 @@ public record BillingDetails(string Identity, string? Name, string? Company, str
             refused ? emailBefore : email), refused);
     }
 
-    public bool IsEmpty => Name == null && Company == null && Address == null && Country == null && TaxId == null &&
-                           Email == null;
 }
 
 /// <summary>An invoice as its page shows it: the invoice, and what it was for</summary>
@@ -52,12 +50,20 @@ public record BillingDetails(string Identity, string? Name, string? Company, str
 public record InvoiceView(Invoice Invoice, string Number, string PlanName, int Seats, BillingDetails Buyer)
 {
     /// <summary>The amount in full, like "$5.00 USD"</summary>
-    public string Amount => "$" + (Invoice.AmountCents / 100m).ToString("N2", CultureInfo.InvariantCulture) + " USD";
+    public string Amount => Money.Exact(Invoice.AmountCents) + " USD";
 
     public static string NumberOf(long id) => $"RH-{id:D6}";
 }
 
 /// <summary>Owners' billing details, in the same SQLite file as the rest</summary>
+/// <summary>How saving the billing form went</summary>
+public enum BillingSaved
+{
+    Saved,
+    NotAnEmail,
+    EmailNeeded,
+}
+
 public class BillingStore
 {
     private readonly string _connectionString;
@@ -68,12 +74,44 @@ public class BillingStore
     public BillingStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
+        _connectionString = Sqlite.ConnectionString(databasePath);
+    }
+
+    /// <summary>
+    /// Saves the billing form for the identity: from Billing, where a paid plan needs an email, or an admin, where it
+    /// may be left empty. An email that is not one, or one left out that is needed, keeps the one before; the rest is
+    /// saved either way.
+    /// </summary>
+    public async Task<BillingSaved> SaveFormAsync(string identity, IFormCollection form, long now, bool needsEmail)
+    {
+        var before = await ForAsync(identity);
+        var (details, emailRefused) = BillingDetails.FromForm(identity, form, now, before.Email);
+        if (needsEmail && details.Email == null)
         {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+            await SetAsync(details with { Email = before.Email });
+            return BillingSaved.EmailNeeded;
+        }
+        await SetAsync(details);
+        return emailRefused ? BillingSaved.NotAnEmail : BillingSaved.Saved;
+    }
+
+    /// <summary>
+    /// The email a paid plan's receipts go to: the one saved, or else the one typed, saved now if it is one. False when
+    /// there is none that is an email
+    /// </summary>
+    public async Task<bool> HasEmailAsync(string identity, string? typed, long now)
+    {
+        var details = await ForAsync(identity);
+        if (details.Email != null)
+        {
+            return true;
+        }
+        if (typed?.Trim() is not { Length: > 0 } email || !BillingDetails.IsEmail(email))
+        {
+            return false;
+        }
+        await SetAsync(details with { Email = email, UpdatedAt = now });
+        return true;
     }
 
     /// <summary>Theirs, or none filled in</summary>
@@ -89,8 +127,7 @@ public class BillingStore
         {
             return BillingDetails.None(identity);
         }
-        string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-        return new BillingDetails(identity, Text(0), Text(1), Text(2), Text(3), Text(4), reader.GetInt64(5), Text(6));
+        return new BillingDetails(identity, reader.GetStringOrNull(0), reader.GetStringOrNull(1), reader.GetStringOrNull(2), reader.GetStringOrNull(3), reader.GetStringOrNull(4), reader.GetInt64(5), reader.GetStringOrNull(6));
     }
 
     public async Task SetAsync(BillingDetails details)
@@ -148,12 +185,7 @@ public class BillingStore
                         """;
                     await command.ExecuteNonQueryAsync();
                     // Added after the table was first made
-                    command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('billing_details') WHERE name = 'email';";
-                    if (Convert.ToInt64(await command.ExecuteScalarAsync()) == 0)
-                    {
-                        command.CommandText = "ALTER TABLE billing_details ADD COLUMN email TEXT NULL;";
-                        await command.ExecuteNonQueryAsync();
-                    }
+                    await Sqlite.AddColumnIfMissingAsync(setup, "billing_details", "email", "TEXT NULL");
                     _initialized = true;
                 }
             }

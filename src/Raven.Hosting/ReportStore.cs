@@ -58,12 +58,7 @@ public class ReportStore
     public ReportStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     public async Task<long> AddAsync(ContentReportRequest report, long now)

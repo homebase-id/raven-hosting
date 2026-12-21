@@ -23,10 +23,6 @@ public record SubscriptionView(Subscription Subscription, List<SubscriptionMembe
     public int SeatsLeft => Math.Max(0, Subscription.Seats - Holding.Count);
 
     public Invoice? OpenInvoice => Invoices.FirstOrDefault(i => i.Status == InvoiceStatus.Open);
-
-    /// <summary>The owner's own seat, active or leaving; null when they do not use one</summary>
-    public SubscriptionMember? OwnerSeat =>
-        Members.FirstOrDefault(m => m.Identity == Subscription.Owner && (m.Status == MemberStatus.Active || m.IsLeaving));
 }
 
 /// <summary>
@@ -392,14 +388,7 @@ public class SubscriptionService(
         {
             foreach (var member in await store.MembershipsOfAsync(identity))
             {
-                if (member.Status == MemberStatus.Active)
-                {
-                    await store.EndMemberAsync(member.Id, MemberStatus.Removed, by, dropNow: true, Now);
-                }
-                else if (member.IsLeaving)
-                {
-                    await store.DropAsync(member.Id, Now);
-                }
+                await ReleaseAsync(member, MemberStatus.Removed, by);
             }
         }
         finally
@@ -512,7 +501,7 @@ public class SubscriptionService(
             var paid = (await store.MarkPaidAsync(invoice.Id, paidBy, reference, Now))!;
             var renewed = (await store.SetPeriodAsync(subscription.Id, paid.PeriodStart, paid.PeriodEnd, Now))!;
             logger.LogInformation("Invoice {invoice} paid ({paidBy}): subscription {id} runs until {end}", invoice.Id,
-                paidBy, subscription.Id, DateTimeOffset.FromUnixTimeMilliseconds(renewed.PeriodEnd).ToString("yyyy-MM-dd"));
+                paidBy, subscription.Id, Dates.Iso(renewed.PeriodEnd));
             return (paid, renewed);
         }
         finally
@@ -538,7 +527,7 @@ public class SubscriptionService(
         }
         await store.VoidOpenInvoicesAsync(subscription.Id);
         return (await store.SetPeriodAsync(subscription.Id, subscription.PeriodStart,
-            PlanGrantStore.TermEnd(Math.Max(subscription.PeriodEnd, Now), months), Now))!;
+            BillingTerm.TermEnd(Math.Max(subscription.PeriodEnd, Now), months), Now))!;
     }
 
     //
@@ -555,7 +544,7 @@ public class SubscriptionService(
         {
             var invoice = await store.AddInvoiceAsync(due.Id, due.PlanId, due.Price, due.PeriodEnd, due.PeriodEnd, Now);
             logger.LogInformation("Invoice {invoice} made for subscription {id}: {price}, due {due}", invoice.Id, due.Id,
-                invoice.Price.Text, DateTimeOffset.FromUnixTimeMilliseconds(invoice.DueAt).ToString("yyyy-MM-dd"));
+                invoice.Price.Text, Dates.Iso(invoice.DueAt));
         }
 
         var moved = new List<string>();
@@ -577,7 +566,7 @@ public class SubscriptionService(
         {
             foreach (var subscription in ranOut)
             {
-                var when = Day(subscription.PeriodEnd);
+                var when = Dates.Iso(subscription.PeriodEnd);
                 moved.AddRange(await EndLockedAsync(subscription,
                     $"{subscription.PlanId} ran out on {when}; {PlanService.Grace.Days} days' grace over", "expiry", "ran out"));
                 logger.LogInformation("Subscription {id} ({owner}'s {planId}) ran out on {when} and ended", subscription.Id,
@@ -586,7 +575,7 @@ public class SubscriptionService(
 
             foreach (var member in leaving)
             {
-                if (await ToFreeAsync(member, $"Off the plan since {Day(member.EndedAt!.Value)}; {PlanService.Grace.Days} days' grace over"))
+                if (await ToFreeAsync(member, $"Off the plan since {Dates.Iso(member.EndedAt!.Value)}; {PlanService.Grace.Days} days' grace over"))
                 {
                     moved.Add(member.Identity);
                 }
@@ -644,9 +633,7 @@ public class SubscriptionService(
         await _lock.WaitAsync();
         try
         {
-            var invoice = await store.GetInvoiceAsync(invoiceId);
-            var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
-            if (invoice is not { Status: InvoiceStatus.Open } || subscription?.Owner != owner)
+            if (await store.InvoiceOfOwnerAsync(invoiceId, owner) is not ({ Status: InvoiceStatus.Open } invoice, var subscription))
             {
                 return false;
             }
@@ -682,6 +669,19 @@ public class SubscriptionService(
 
     //
 
+    // A seat let go of at once: an active one (an invited one too, when said) ends now, one already leaving is dropped
+    private async Task ReleaseAsync(SubscriptionMember member, string status, string by, bool invitedToo = false)
+    {
+        if (member.Status == MemberStatus.Active || invitedToo && member.Status == MemberStatus.Invited)
+        {
+            await store.EndMemberAsync(member.Id, status, by, dropNow: true, Now);
+        }
+        else if (member.IsLeaving)
+        {
+            await store.DropAsync(member.Id, Now);
+        }
+    }
+
     // Ends a subscription, under the lock: its members to the free plan, its seats ended, its open invoices voided. Safe
     // to run again after a failure part way: members already ended are skipped, and the subscription is only ended once
     // every member is moved
@@ -697,14 +697,7 @@ public class SubscriptionService(
                     moved.Add(member.Identity);
                 }
             }
-            if (member.Status is MemberStatus.Active or MemberStatus.Invited)
-            {
-                await store.EndMemberAsync(member.Id, MemberStatus.Ended, by, dropNow: true, Now);
-            }
-            else if (member.IsLeaving)
-            {
-                await store.DropAsync(member.Id, Now);
-            }
+            await ReleaseAsync(member, MemberStatus.Ended, by, invitedToo: true);
         }
         await store.VoidOpenInvoicesAsync(subscription.Id);
         await store.EndAsync(subscription.Id, reason, Now);
@@ -725,13 +718,13 @@ public class SubscriptionService(
             return (0, 0);
         }
         // At the rate paid for its term, over all the time left: time carried over onto it counts too
-        var term = PlanGrantStore.TermEnd(from.PeriodStart, from.TermMonths) - from.PeriodStart;
+        var term = BillingTerm.TermEnd(from.PeriodStart, from.TermMonths) - from.PeriodStart;
         if (term <= 0)
         {
             return (0, 0);
         }
         var value = from.PriceCents * (decimal)(from.PeriodEnd - now) / term;
-        var newTerm = PlanGrantStore.TermEnd(now, to.Months) - now;
+        var newTerm = BillingTerm.TermEnd(now, to.Months) - now;
         return ((long)decimal.Round(value), (long)decimal.Round(value / to.AmountCents * newTerm));
     }
 
@@ -792,14 +785,7 @@ public class SubscriptionService(
             {
                 continue;
             }
-            if (member.Status == MemberStatus.Active)
-            {
-                await store.EndMemberAsync(member.Id, MemberStatus.Left, identity, dropNow: true, Now);
-            }
-            else
-            {
-                await store.DropAsync(member.Id, Now);
-            }
+            await ReleaseAsync(member, MemberStatus.Left, identity);
             if (await store.GetAsync(member.SubscriptionId) is { IsActive: true, IsGroup: false, AutoRenew: true } own &&
                 own.Owner == identity)
             {
@@ -900,5 +886,4 @@ public class SubscriptionService(
 
     private static string People(int count) => count == 1 ? "1 person" : $"{count} people";
 
-    private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("yyyy-MM-dd");
 }

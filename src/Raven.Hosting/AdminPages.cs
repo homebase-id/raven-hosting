@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.AspNetCore.Antiforgery;
 using Raven.Hosting.Components;
 using Raven.Hosting.Components.Admin;
+using static Raven.Hosting.Input;
 
 namespace Raven.Hosting;
 
@@ -149,16 +150,24 @@ public static class AdminPages
             SubscriptionService subscriptions, InvitationCodeStore codes, ReportStore reports, AdminStore admins,
             TimeProvider time) =>
         {
-            var rows = await SubscriptionRowsAsync(grants, addOns, plans, subscriptions, time);
+            // Read side by side: none waits on another
+            var rowsRead = SubscriptionRowsAsync(grants, addOns, plans, subscriptions, time);
+            var plansRead = plans.ListAsync();
+            var statsRead = codes.StatsAsync(null);
+            var weekRead = codes.StatsAsync(DaysAgo(time, 7));
+            var reportsRead = reports.ListAsync(DaysAgo(time, 7));
+            var adminsRead = admins.ListAsync();
+            await Task.WhenAll(rowsRead, plansRead, statsRead, weekRead, reportsRead, adminsRead);
+            var rows = rowsRead.Result;
             return await Show<AdminHome>(context, new
             {
-                Plans = await plans.ListAsync(),
+                Plans = plansRead.Result,
                 Subscriptions = rows,
                 Counts = SubscriptionRow.States.ToDictionary(s => s, s => rows.Count(r => r.Is(s))),
-                Stats = await codes.StatsAsync(null),
-                WeekStats = await codes.StatsAsync(DaysAgo(time, 7)),
-                RecentReports = (await reports.ListAsync(DaysAgo(time, 7))).Count,
-                Admins = await admins.ListAsync(),
+                Stats = statsRead.Result,
+                WeekStats = weekRead.Result,
+                RecentReports = reportsRead.Result.Count,
+                Admins = adminsRead.Result,
             });
         });
 
@@ -379,8 +388,7 @@ public static class AdminPages
             var found = DomainNames.Normalize(identity) ?? "";
             try
             {
-                var owned = await subscriptions.OwnedByAsync(found) ??
-                            throw new SubscriptionRefusedException($"{found} pays for no subscription.");
+                var owned = await OwnedAsync(subscriptions, found);
                 var moved = await subscriptions.EndNowAsync(owned.Subscription.Id, $"admin:{Who(context)}");
                 Log(context, "ended {Identity}'s subscription {SubscriptionId}", found, owned.Subscription.Id);
                 return Back(SubscriptionUrl(found),
@@ -406,12 +414,9 @@ public static class AdminPages
             IFormCollection form, BillingStore billing, TimeProvider time) =>
         {
             var found = DomainNames.Normalize(identity) ?? "";
-            var before = await billing.ForAsync(found);
-            var (details, emailRefused) = BillingDetails.FromForm(found, form, time.GetUtcNow().ToUnixTimeMilliseconds(),
-                before.Email);
-            await billing.SetAsync(details);
+            var saved = await billing.SaveFormAsync(found, form, time.GetUtcNow().ToUnixTimeMilliseconds(), needsEmail: false);
             Log(context, "changed {Identity}'s billing details", found);
-            return emailRefused
+            return saved == BillingSaved.NotAnEmail
                 ? Back(SubscriptionUrl(found), error: "That is not an email address, so the email was not saved. The rest is.")
                 : Back(SubscriptionUrl(found), done: "Billing details saved. They are on its invoices from now on.");
         });
@@ -430,7 +435,7 @@ public static class AdminPages
             {
                 return Back(SubscriptionUrl(found), error: "That is not an open invoice of a running subscription it pays for.");
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 return Back(SubscriptionUrl(found), error: $"Mollie did not answer: {e.Message}");
             }
@@ -497,7 +502,7 @@ public static class AdminPages
             {
                 return Back(back, error: e.Message);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 return Back(back, error: $"Mollie did not refund it: {e.Message}");
             }
@@ -535,7 +540,7 @@ public static class AdminPages
                     return Back(SubscriptionUrl(found), error: "It has no saved card.");
                 }
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 return Back(SubscriptionUrl(found), error: $"Mollie did not take it off: {e.Message}");
             }
@@ -550,8 +555,7 @@ public static class AdminPages
             var found = DomainNames.Normalize(identity) ?? "";
             try
             {
-                var owned = await subscriptions.OwnedByAsync(found) ??
-                            throw new SubscriptionRefusedException($"{found} pays for no subscription.");
+                var owned = await OwnedAsync(subscriptions, found);
                 var months = Number(form["months"], "Months") ?? throw new SubscriptionRefusedException("Give the months");
                 var extended = await subscriptions.ExtendAsync(owned.Subscription.Id, months);
                 Log(context, "extended {Identity}'s subscription {SubscriptionId} by {Months} months", found, extended.Id, months);
@@ -588,8 +592,7 @@ public static class AdminPages
             var found = DomainNames.Normalize(identity) ?? "";
             try
             {
-                var owned = await subscriptions.OwnedByAsync(found) ??
-                            throw new SubscriptionRefusedException($"{found} pays for no subscription.");
+                var owned = await OwnedAsync(subscriptions, found);
                 var on = form["on"] == "true";
                 await subscriptions.SetAutoRenewAsync(owned.Subscription.Id, found, on);
                 Log(context, "turned auto-renew {OnOff} for {Identity}'s subscription", on ? "on" : "off", found);
@@ -751,7 +754,7 @@ public static class AdminPages
         admin.MapGet("/codes", async (HttpContext context, string? owner, InvitationCodeStore codes, PlanStore plans,
             PlanHosts hosts) =>
         {
-            owner = string.IsNullOrWhiteSpace(owner) ? null : owner.Trim();
+            owner = Input.Text(owner);
             string? problem = null;
             List<InvitationCode> list;
             try
@@ -1103,7 +1106,15 @@ public static class AdminPages
         var now = time.GetUtcNow().ToUnixTimeMilliseconds();
         var cards = await paymentStore.SavedCardsAsync(mollie.TestMode);
         var rows = new List<RenewalRow>();
-        foreach (var subscription in await store.ListAsync(activeOnly: true))
+        // Only those the window can hold are looked at closely: a number of days, or the grace after the term
+        long? endsBefore = within switch
+        {
+            "grace" => now,
+            "card" => null,
+            _ => now + (int.Parse(within) + 1) * 86_400_000L,
+        };
+        foreach (var subscription in (await store.ListAsync(activeOnly: true))
+                     .Where(s => endsBefore == null || s.PeriodEnd <= endsBefore))
         {
             var view = await subscriptions.ViewOfAsync(subscription);
             var row = new RenewalRow(view, now, cards.GetValueOrDefault(subscription.Owner), payments.Enabled,
@@ -1124,10 +1135,7 @@ public static class AdminPages
     // Identities moved back to the free plan in the last 90 days, newest first
     private static async Task<List<PlanGrant>> DroppedAsync(PlanGrantStore grants, TimeProvider time)
     {
-        var since = DaysAgo(time, 90);
-        return (await grants.ListAsync(null, null))
-            .Where(g => g.Source == PlanGrantSource.Expiry && g.CreatedAt >= since)
-            .ToList();
+        return await grants.OfSourceSinceAsync(PlanGrantSource.Expiry, DaysAgo(time, 90));
     }
 
     public static string PlanUrl(string id) => $"{Root}/plans/{Uri.EscapeDataString(id)}";
@@ -1159,13 +1167,8 @@ public static class AdminPages
         }
         if (!await services.GetRequiredService<AdminStore>().IsAdminAsync(signedIn.Identity))
         {
-            return UpgradePage.Show<MessagePage>(new
-            {
-                Title = "Not found",
-                Message = "There is nothing here.",
-                LinkText = "Back to the plans",
-                LinkHref = "/",
-            }, StatusCodes.Status404NotFound);
+            return UpgradePage.Message(StatusCodes.Status404NotFound, "Not found", "There is nothing here.",
+                "Back to the plans", "/");
         }
 
         context.Items[AdminItem] = signedIn;
@@ -1220,6 +1223,11 @@ public static class AdminPages
     }
 
     // What the stores refuse with a message for the person: bad input, or a change that conflicts
+    // The subscription the identity pays for, or why there is none to change
+    private static async Task<SubscriptionView> OwnedAsync(SubscriptionService subscriptions, string identity) =>
+        await subscriptions.OwnedByAsync(identity) ??
+        throw new SubscriptionRefusedException($"{identity} pays for no subscription.");
+
     private static bool IsRefusal(Exception e) =>
         e is InvalidInvitationCodeRequestException or PlanConflictException;
 
@@ -1232,7 +1240,6 @@ public static class AdminPages
     private static long DaysAgo(TimeProvider time, int days) =>
         time.GetUtcNow().AddDays(-days).ToUnixTimeMilliseconds();
 
-    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static bool Checked(IFormCollection form, string name) => form[name] == "true";
 
@@ -1314,9 +1321,7 @@ public static class AdminForm
         ["X", "Instagram", "Facebook", "LinkedIn", "TikTok", "YouTube", "Reddit", "Newsletter", "Event", "Referral", "Website"];
 
     /// <summary>Unix ms as a day, UTC: 2027-10-23</summary>
-    public static string Day(long? ms) => ms is { } value
-        ? DateTimeOffset.FromUnixTimeMilliseconds(value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-        : "";
+    public static string Day(long? ms) => ms is { } value ? Dates.Iso(value) : "";
 
     /// <summary>Cents as the price form shows them: 5, 4.99</summary>
     public static string Dollars(long cents) =>

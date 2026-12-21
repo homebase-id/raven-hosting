@@ -68,7 +68,7 @@ public class SavedCards(
         {
             return (await FindAsync(identity).WaitAsync(Patience), true);
         }
-        catch (Exception e) when (e is TimeoutException or MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (e is TimeoutException || MollieException.IsUnreachable(e))
         {
             logger.LogWarning("Could not ask Mollie for {identity}'s saved card: {error}", identity, e.Message);
             return (null, false);
@@ -86,7 +86,7 @@ public class SavedCards(
             return new SavedCardLookup(saved?.Card, true, (await store.SavedCardOfAsync(identity))?.How, customer,
                 await dashboard);
         }
-        catch (Exception e) when (e is TimeoutException or MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (e is TimeoutException || MollieException.IsUnreachable(e))
         {
             return new SavedCardLookup(null, false, null, customer, await dashboard);
         }
@@ -103,7 +103,7 @@ public class SavedCards(
         {
             return await mollie.CustomerDashboardAsync(customer).WaitAsync(patience);
         }
-        catch (Exception e) when (e is TimeoutException or MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (e is TimeoutException || MollieException.IsUnreachable(e))
         {
             return null;
         }
@@ -152,7 +152,7 @@ public class SavedCards(
             await NoteAsync(identity, customer, newest,
                 newest != null && before?.MandateId == newest.MandateId ? before.How : how);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             logger.LogWarning("Could not tidy {identity}'s saved cards after a new one: {error}", identity, e.Message);
         }
@@ -192,7 +192,7 @@ public class SavedCards(
                     await mollie.RevokeCardAsync(customer, older.MandateId);
                     logger.LogInformation("{identity}'s older saved card {mandateId} was taken off", identity, older.MandateId);
                 }
-                catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+                catch (Exception e) when (MollieException.IsUnreachable(e))
                 {
                     // Asked again the next time the card is looked up
                     logger.LogWarning("Could not take {identity}'s older saved card off: {error}", identity, e.Message);

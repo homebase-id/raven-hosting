@@ -2,6 +2,8 @@ using System.Globalization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 using Raven.Hosting.Components;
+using static Raven.Hosting.Dates;
+using static Raven.Hosting.Input;
 
 namespace Raven.Hosting;
 
@@ -44,10 +46,12 @@ public static class AccountPages
             // cannot say just now
             var pending = !UpgradePage.WantsPlanNow(context);
             // Asked of Mollie once, with the page; the host's answer after it swaps only the plan parts
-            var card = pending ? await savedCards.AskAsync(signedIn.Identity) : (null, false);
+            // Started first: Mollie may take a while, and the rest is read meanwhile
+            var asking = pending ? savedCards.AskAsync(signedIn.Identity) : Task.FromResult<(SavedCard? Saved, bool Answered)>((null, false));
             var located = pending ? null : await UpgradePage.LocateAsync(context, signedIn, session, plans);
             var covering = await subscriptions.CoveringAsync(signedIn.Identity);
             var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
+            var card = await asking;
             return UpgradePage.Show<AccountPage>(new Dictionary<string, object?>
             {
                 ["Identity"] = signedIn.Identity,
@@ -237,7 +241,7 @@ public static class AccountPages
             {
                 found = await payments.SettleAsync(found);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 logger.LogWarning("Payment {id}: could not ask Mollie how it stands: {error}", found.Id, e.Message);
             }
@@ -272,7 +276,7 @@ public static class AccountPages
                     ? ToBilling(done: "Your saved card is removed. Mollie no longer keeps it for us, and it can't be charged.")
                     : ToBilling(error: "There is no saved card to remove.");
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 logger.LogWarning("{identity} could not remove their saved card: {error}", signedIn.Identity, e.Message);
                 return ToBilling(error: "We could not reach our payment provider just now. Please try again.");
@@ -310,20 +314,14 @@ public static class AccountPages
             {
                 return Results.Redirect(SitePages.SignInThen(UpgradePage.NextBilling));
             }
-            var before = await billing.ForAsync(signedIn.Identity);
-            var (details, emailRefused) = BillingDetails.FromForm(signedIn.Identity, form,
-                time.GetUtcNow().ToUnixTimeMilliseconds(), before.Email);
-            var paid = PaysForAPlan(await subscriptions.OwnedByAsync(signedIn.Identity));
-            if (paid && details.Email == null)
-            {
-                // Left out: the one before is kept
-                await billing.SetAsync(details with { Email = before.Email });
-                return ToBilling(error: "Your paid plan needs an email. The rest of your details are saved.");
-            }
-            await billing.SetAsync(details);
-            return emailRefused
-                ? ToBilling(error: "That is not an email address, so the email was not saved. The rest of your details are.")
-                : ToBilling(done: "Your billing details are saved. They are on your invoices from now on.");
+            return await billing.SaveFormAsync(signedIn.Identity, form, time.GetUtcNow().ToUnixTimeMilliseconds(),
+                    needsEmail: PaysForAPlan(await subscriptions.OwnedByAsync(signedIn.Identity))) switch
+                {
+                    BillingSaved.EmailNeeded => ToBilling(error: "Your paid plan needs an email. The rest of your details are saved."),
+                    BillingSaved.NotAnEmail => ToBilling(
+                        error: "That is not an email address, so the email was not saved. The rest of your details are."),
+                    _ => ToBilling(done: "Your billing details are saved. They are on your invoices from now on."),
+                };
         });
 
         //
@@ -433,7 +431,7 @@ public static class AccountPages
         {
             payment = await payments.ChargeOpenInvoiceAsync(invoiceId, owner);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             throw new SubscriptionRefusedException("We could not reach our payment provider just now. Please try again.");
         }
@@ -526,10 +524,9 @@ public static class AccountPages
                 return UpgradePage.Refused(StatusCodes.Status409Conflict,
                     "That invoice is not open, or a payment for it is already under way.");
             }
-            context.Response.Headers.CacheControl = "no-store";
-            return Results.Json(new { clientAccessToken = token });
+            return UpgradePage.CardSession(context, token);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             services.GetRequiredService<ILogger<PaymentService>>().LogWarning(
                 "{identity} could not start a card session: {error}", signedIn.Identity, e.Message);
@@ -541,12 +538,7 @@ public static class AccountPages
     // The owner's own invoice, while it is open on a running subscription; null otherwise
     private static async Task<Invoice?> OpenInvoiceOfAsync(IServiceProvider services, long invoiceId, string owner)
     {
-        var store = services.GetRequiredService<SubscriptionStore>();
-        var invoice = await store.GetInvoiceAsync(invoiceId);
-        var subscription = invoice == null ? null : await store.GetAsync(invoice.SubscriptionId);
-        return invoice is { Status: InvoiceStatus.Open } && subscription is { IsActive: true } && subscription.Owner == owner
-            ? invoice
-            : null;
+        return (await services.GetRequiredService<SubscriptionStore>().OpenInvoiceOfOwnerAsync(invoiceId, owner))?.Invoice;
     }
 
     /// <summary>
@@ -556,8 +548,8 @@ public static class AccountPages
     internal static async Task<InvoiceView?> InvoiceViewAsync(SubscriptionStore store, PlanStore plans, BillingStore billing,
         long id, string owner)
     {
-        if (await store.GetInvoiceAsync(id) is not { } invoice || invoice.Status == InvoiceStatus.Void ||
-            await store.GetAsync(invoice.SubscriptionId) is not { } subscription || subscription.Owner != owner)
+        if (await store.InvoiceOfOwnerAsync(id, owner) is not ({ } invoice, { } subscription) ||
+            invoice.Status == InvoiceStatus.Void)
         {
             return null;
         }
@@ -586,8 +578,6 @@ public static class AccountPages
     private static IResult NoLongerWorks() => UpgradePage.Message(StatusCodes.Status404NotFound, "Cannot join",
         "This link does not work. Ask whoever sent it for a new one.");
 
-    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
     // GB as typed (50, 12.5) in bytes, 1024-based like the plans; null when nothing was typed
     private static long? Gigabytes(string? value)
     {
@@ -603,5 +593,4 @@ public static class AccountPages
         return (long)decimal.Round(gb * (1L << 30));
     }
 
-    private static string Day(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToString("d MMMM yyyy");
 }

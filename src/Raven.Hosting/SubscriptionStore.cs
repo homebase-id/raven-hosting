@@ -172,12 +172,7 @@ public class SubscriptionStore
     public SubscriptionStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     //
@@ -206,7 +201,7 @@ public class SubscriptionStore
         command.Parameters.AddWithValue("@cents", price.AmountCents);
         command.Parameters.AddWithValue("@autoRenew", autoRenew);
         command.Parameters.AddWithValue("@now", now);
-        command.Parameters.AddWithValue("@end", PlanGrantStore.TermEnd(now, price.Months));
+        command.Parameters.AddWithValue("@end", BillingTerm.TermEnd(now, price.Months));
         command.Parameters.AddWithValue("@madeBy", (object?)madeBy ?? DBNull.Value);
         command.Parameters.AddWithValue("@note", string.IsNullOrWhiteSpace(note) ? DBNull.Value : note.Trim());
         var id = (long)(await command.ExecuteScalarAsync())!;
@@ -284,7 +279,7 @@ public class SubscriptionStore
             "plan_id = @planId, seats = @seats, pool_bytes = @pool, public_web_presence = @web, term_months = @months, " +
             "price_cents = @cents, period_start = @now, period_end = @end", now,
             ("@planId", plan.Id), ("@seats", plan.Seats), ("@pool", plan.QuotaBytes), ("@web", plan.PublicWebPresence),
-            ("@months", price.Months), ("@cents", price.AmountCents), ("@end", PlanGrantStore.TermEnd(now, price.Months)));
+            ("@months", price.Months), ("@cents", price.AmountCents), ("@end", BillingTerm.TermEnd(now, price.Months)));
 
     public Task<Subscription?> SetPeriodAsync(long id, long start, long end, long now) =>
         UpdateSubscriptionAsync(id, "period_start = @start, period_end = @end", now, ("@start", start), ("@end", end));
@@ -435,12 +430,25 @@ public class SubscriptionStore
         command.Parameters.AddWithValue("@months", price.Months);
         command.Parameters.AddWithValue("@cents", price.AmountCents);
         command.Parameters.AddWithValue("@start", periodStart);
-        command.Parameters.AddWithValue("@end", PlanGrantStore.TermEnd(periodStart, price.Months));
+        command.Parameters.AddWithValue("@end", BillingTerm.TermEnd(periodStart, price.Months));
         command.Parameters.AddWithValue("@due", dueAt);
         command.Parameters.AddWithValue("@now", now);
         var id = (long)(await command.ExecuteScalarAsync())!;
         return (await GetInvoiceAsync(id))!;
     }
+
+    /// <summary>An invoice with its subscription, when that is the owner's; null for none, or someone else's</summary>
+    public async Task<(Invoice Invoice, Subscription Subscription)?> InvoiceOfOwnerAsync(long id, string owner) =>
+        await GetInvoiceAsync(id) is { } invoice && await GetAsync(invoice.SubscriptionId) is { } subscription &&
+        subscription.Owner == owner
+            ? (invoice, subscription)
+            : null;
+
+    /// <summary>An open invoice of a running subscription of the owner's, to pay; null otherwise</summary>
+    public async Task<(Invoice Invoice, Subscription Subscription)?> OpenInvoiceOfOwnerAsync(long id, string owner) =>
+        await InvoiceOfOwnerAsync(id, owner) is { Invoice.Status: InvoiceStatus.Open, Subscription.IsActive: true } found
+            ? found
+            : null;
 
     public async Task<Invoice?> GetInvoiceAsync(long id)
     {
@@ -610,12 +618,10 @@ public class SubscriptionStore
         var list = new List<Subscription>();
         while (await reader.ReadAsync())
         {
-            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            long? Number(int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
             list.Add(new Subscription(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3),
                 reader.GetInt64(4), reader.GetBoolean(5), reader.GetInt32(6), reader.GetInt64(7), reader.GetBoolean(8),
-                reader.GetString(9), reader.GetInt64(10), reader.GetInt64(11), Number(12), Number(13), Text(14),
-                reader.GetInt64(15), reader.GetInt64(16), Text(17), Text(18)));
+                reader.GetString(9), reader.GetInt64(10), reader.GetInt64(11), reader.GetInt64OrNull(12), reader.GetInt64OrNull(13), reader.GetStringOrNull(14),
+                reader.GetInt64(15), reader.GetInt64(16), reader.GetStringOrNull(17), reader.GetStringOrNull(18)));
         }
         return list;
     }
@@ -626,11 +632,9 @@ public class SubscriptionStore
         var list = new List<SubscriptionMember>();
         while (await reader.ReadAsync())
         {
-            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            long? Number(int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
             list.Add(new SubscriptionMember(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2),
-                reader.GetString(3), reader.GetInt64(4), Text(5), reader.GetInt64(6), Number(7), Number(8), Number(9),
-                Number(10), Text(11)));
+                reader.GetString(3), reader.GetInt64(4), reader.GetStringOrNull(5), reader.GetInt64(6), reader.GetInt64OrNull(7), reader.GetInt64OrNull(8), reader.GetInt64OrNull(9),
+                reader.GetInt64OrNull(10), reader.GetStringOrNull(11)));
         }
         return list;
     }
@@ -641,11 +645,9 @@ public class SubscriptionStore
         var list = new List<Invoice>();
         while (await reader.ReadAsync())
         {
-            string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-            long? Number(int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
             list.Add(new Invoice(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.GetInt32(3),
                 reader.GetInt64(4), reader.GetInt64(5), reader.GetInt64(6), reader.GetString(7), reader.GetInt64(8),
-                reader.GetInt64(9), Number(10), Text(11), Text(12)));
+                reader.GetInt64(9), reader.GetInt64OrNull(10), reader.GetStringOrNull(11), reader.GetStringOrNull(12)));
         }
         return list;
     }
@@ -758,6 +760,7 @@ public class SubscriptionStore
                 reference TEXT NULL
             );
             CREATE INDEX IF NOT EXISTS ix_invoices_subscription ON invoices(subscription_id);
+            CREATE INDEX IF NOT EXISTS ix_invoices_status ON invoices(status);
             """;
         await command.ExecuteNonQueryAsync();
     }

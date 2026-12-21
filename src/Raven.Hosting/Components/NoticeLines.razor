@@ -1,0 +1,14 @@
+@* What the last change did, or why it did not: once, after the redirect back (Notice) *@
+@if (Done != null)
+{
+    <p class="done" role="status">@Done</p>
+}
+@if (Error != null)
+{
+    <p class="problem" role="alert">@Error</p>
+}
+
+@code {
+    [Parameter] public string? Done { get; set; }
+    [Parameter] public string? Error { get; set; }
+}

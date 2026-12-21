@@ -166,6 +166,10 @@ public static class PlanIds
 /// </summary>
 public static class StorageSize
 {
+    /// <summary>Bytes as a number of GB to type into a field (50, 12.5), 1024-based like the plans</summary>
+    public static string Gb(long bytes) =>
+        Math.Round((decimal)bytes / (1L << 30), 1).ToString("0.#", CultureInfo.InvariantCulture);
+
     private static readonly (long Bytes, string Unit)[] Units =
         [(1L << 40, "TB"), (1L << 30, "GB"), (1L << 20, "MB"), (1L << 10, "KB")];
 
@@ -192,7 +196,10 @@ public static class Money
         ? "Free"
         : cents % 100 == 0
             ? "$" + (cents / 100).ToString("N0", CultureInfo.InvariantCulture)
-            : "$" + (cents / 100m).ToString("N2", CultureInfo.InvariantCulture);
+            : Exact(cents);
+
+    /// <summary>Always with cents, as on an invoice: $60.00, and $0.00 for nothing</summary>
+    public static string Exact(long cents) => "$" + (cents / 100m).ToString("N2", CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -200,6 +207,10 @@ public static class Money
 /// </summary>
 public static class BillingTerm
 {
+    /// <summary>When a term of this many months from <paramref name="from"/> (unix ms) runs out</summary>
+    public static long TermEnd(long from, int months) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(from).AddMonths(months).ToUnixTimeMilliseconds();
+
     public const int LongestMonths = 120;
 
     public static string Name(int months) => months switch
@@ -231,12 +242,7 @@ public class PlanStore
     public PlanStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     //

@@ -98,7 +98,7 @@ public class PaymentService(
                 payment.Id, made.Id, identity, plan.Id, price.Text);
             return await SettleAsync(made, (await store.GetAsync(payment.Id))!);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             await store.SetStatusAsync(payment.Id, "error", e.Message);
             throw;
@@ -131,10 +131,7 @@ public class PaymentService(
     /// <param name="returnUrl">Where Mollie sends them back to, given the payment's Id here</param>
     public async Task<string?> StartPayingInvoiceSessionAsync(string identity, long invoiceId, Func<long, string> returnUrl)
     {
-        var invoice = await subscriptionStore.GetInvoiceAsync(invoiceId);
-        var subscription = invoice == null ? null : await subscriptionStore.GetAsync(invoice.SubscriptionId);
-        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
-            subscription.Owner != identity)
+        if (await subscriptionStore.OpenInvoiceOfOwnerAsync(invoiceId, identity) is not ({ } invoice, _))
         {
             return null;
         }
@@ -182,7 +179,7 @@ public class PaymentService(
                 payment.Id, session.Id, identity, kind, planId, price.Text);
             return session.ClientAccessToken;
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             await store.SetStatusAsync(payment.Id, "error", e.Message);
             throw;
@@ -208,13 +205,8 @@ public class PaymentService(
     /// its tries; null for the owner</param>
     public async Task<CardPayment?> ChargeOpenInvoiceAsync(long invoiceId, string owner, string? madeBy = null)
     {
-        var invoice = await subscriptionStore.GetInvoiceAsync(invoiceId);
-        var subscription = invoice == null ? null : await subscriptionStore.GetAsync(invoice.SubscriptionId);
-        if (invoice is not { Status: InvoiceStatus.Open } || subscription is not { IsActive: true } ||
-            subscription.Owner != owner)
-        {
-            throw new SubscriptionRefusedException("That invoice is not open.");
-        }
+        var (invoice, subscription) = await subscriptionStore.OpenInvoiceOfOwnerAsync(invoiceId, owner) ??
+                                      throw new SubscriptionRefusedException("That invoice is not open.");
         return await ChargeInvoiceAsync(invoice, subscription, madeBy);
     }
 
@@ -250,7 +242,7 @@ public class PaymentService(
                 payment.Id, made.Id, invoice.Id, subscription.Owner);
             return await SettleAsync(made, (await store.GetAsync(payment.Id))!);
         }
-        catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+        catch (Exception e) when (MollieException.IsUnreachable(e))
         {
             // No saved card that works (no mandate), or Mollie unreachable: counted as a try
             await store.SetStatusAsync(payment.Id, "error", e.Message);
@@ -382,18 +374,45 @@ public class PaymentService(
         }
 
         var before = Now - (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
-        // Most checkout sessions are only looked at: after a day, only the webhook could say otherwise
+        // Most checkout sessions are only looked at: asked after every round while new, then now and then for a day;
+        // after that, only the webhook could say otherwise
         var sessionsAfter = Now - (long)TimeSpan.FromDays(1).TotalMilliseconds;
-        foreach (var payment in (await store.InFlightAsync(before)).Concat(await store.OpenSessionsAsync(sessionsAfter, before)))
+        var watchedAfter = Now - (long)SessionWatchedFor.TotalMilliseconds;
+        var sessions = (await store.OpenSessionsAsync(sessionsAfter, before))
+            .Where(p => p.CreatedAt > watchedAfter || DueForAnotherLook(p.Id));
+        foreach (var payment in (await store.InFlightAsync(before)).Concat(sessions))
         {
             try
             {
                 await SettleAsync(payment);
             }
-            catch (Exception e) when (e is MollieException or HttpRequestException or TaskCanceledException)
+            catch (Exception e) when (MollieException.IsUnreachable(e))
             {
                 logger.LogWarning("Payment {id}: could not ask Mollie how it stands: {error}", payment.Id, e.Message);
             }
+        }
+    }
+
+    // How long a new checkout session is asked after every round, and how often after that until its day is over
+    private static readonly TimeSpan SessionWatchedFor = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan SessionAskedEvery = TimeSpan.FromMinutes(30);
+    private readonly Dictionary<long, long> _sessionAskedAt = [];
+
+    // An older session's turn to be asked again; kept in memory, so after a restart each is asked once more at once
+    private bool DueForAnotherLook(long paymentId)
+    {
+        lock (_sessionAskedAt)
+        {
+            if (_sessionAskedAt.TryGetValue(paymentId, out var at) && at > Now - (long)SessionAskedEvery.TotalMilliseconds)
+            {
+                return false;
+            }
+            _sessionAskedAt[paymentId] = Now;
+            if (_sessionAskedAt.Count > 10_000)
+            {
+                _sessionAskedAt.Clear();
+            }
+            return true;
         }
     }
 

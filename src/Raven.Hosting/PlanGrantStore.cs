@@ -101,12 +101,7 @@ public class PlanGrantStore
     public PlanGrantStore(string databasePath)
     {
         _databasePath = databasePath;
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 30,
-        }.ToString();
+        _connectionString = Sqlite.ConnectionString(databasePath);
     }
 
     //
@@ -233,6 +228,17 @@ public class PlanGrantStore
         return await ReadAllAsync(command);
     }
 
+    /// <summary>Grants of this source made since the time given, newest first</summary>
+    public async Task<List<PlanGrant>> OfSourceSinceAsync(string source, long since)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = Select + " WHERE source = @source AND created_at >= @since ORDER BY id DESC;";
+        command.Parameters.AddWithValue("@source", source);
+        command.Parameters.AddWithValue("@since", since);
+        return await ReadAllAsync(command);
+    }
+
     /// <summary>
     /// Pending grants whose next attempt is due, oldest first
     /// </summary>
@@ -288,10 +294,6 @@ public class PlanGrantStore
         command.Parameters.AddWithValue("@identity", identity);
         return await ReadOneAsync(command);
     }
-
-    /// <summary>When a term of this many months from <paramref name="from"/> (unix ms) runs out</summary>
-    public static long TermEnd(long from, int months) =>
-        DateTimeOffset.FromUnixTimeMilliseconds(from).AddMonths(months).ToUnixTimeMilliseconds();
 
     /// <summary>
     /// How many grants are of this plan, whatever its case
@@ -432,31 +434,29 @@ public class PlanGrantStore
 
     private static PlanGrant Read(SqliteDataReader reader)
     {
-        string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
-        long? Number(int i) => reader.IsDBNull(i) ? null : reader.GetInt64(i);
         bool? Flag(int i) => reader.IsDBNull(i) ? null : reader.GetBoolean(i);
 
         return new PlanGrant(
             reader.GetInt64(0),
             reader.GetString(1),
             reader.GetString(2),
-            Number(3),
+            reader.GetInt64OrNull(3),
             Flag(4),
             reader.GetString(5),
             reader.GetString(6),
             reader.GetString(7),
-            Text(8),
-            Text(9),
+            reader.GetStringOrNull(8),
+            reader.GetStringOrNull(9),
             reader.GetInt32(10),
-            Text(11),
-            Number(12),
+            reader.GetStringOrNull(11),
+            reader.GetInt64OrNull(12),
             reader.GetInt64(13),
             reader.GetInt64(14),
-            Number(15),
-            Number(16),
-            Number(17),
-            Text(18),
-            Text(19));
+            reader.GetInt64OrNull(15),
+            reader.GetInt64OrNull(16),
+            reader.GetInt64OrNull(17),
+            reader.GetStringOrNull(18),
+            reader.GetStringOrNull(19));
     }
 
     private async Task<SqliteConnection> OpenAsync()
@@ -528,13 +528,13 @@ public class PlanGrantStore
             await command.ExecuteNonQueryAsync();
 
             // Grants made before plans were kept here lack what the plan gave
-            await AddColumnIfMissingAsync(connection, "quota_bytes", "INTEGER NULL");
-            await AddColumnIfMissingAsync(connection, "public_web_presence", "INTEGER NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "quota_bytes", "INTEGER NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "public_web_presence", "INTEGER NULL");
             // and when the host was last given it again, why and by whom it was made, and the subscription it is from
-            await AddColumnIfMissingAsync(connection, "reapplied_at", "INTEGER NULL");
-            await AddColumnIfMissingAsync(connection, "note", "TEXT NULL");
-            await AddColumnIfMissingAsync(connection, "made_by", "TEXT NULL");
-            await AddColumnIfMissingAsync(connection, "subscription_id", "INTEGER NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "reapplied_at", "INTEGER NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "note", "TEXT NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "made_by", "TEXT NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "subscription_id", "INTEGER NULL");
             await SubscriptionStore.EnsureTablesAsync(connection);
             await MovePurchasesToSubscriptionsAsync(connection);
 
@@ -561,7 +561,7 @@ public class PlanGrantStore
         }
 
         // The oldest purchases had no end kept: they ran out their term's months after they were bought
-        await AddColumnIfMissingAsync(connection, "ends_at", "INTEGER NULL");
+        await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "ends_at", "INTEGER NULL");
         await using var transaction = connection.BeginTransaction(deferred: false);
         var purchases = new List<(long Id, string Identity, string PlanId, long Quota, bool Web, int Months, long Cents,
             long CreatedAt, long EndsAt, bool Current)>();
@@ -579,7 +579,7 @@ public class PlanGrantStore
             {
                 purchases.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3),
                     reader.GetBoolean(4), reader.GetInt32(5), reader.GetInt64(6), reader.GetInt64(7),
-                    reader.IsDBNull(8) ? TermEnd(reader.GetInt64(7), reader.GetInt32(5)) : reader.GetInt64(8),
+                    reader.IsDBNull(8) ? BillingTerm.TermEnd(reader.GetInt64(7), reader.GetInt32(5)) : reader.GetInt64(8),
                     reader.GetBoolean(9)));
             }
         }
@@ -636,21 +636,5 @@ public class PlanGrantStore
             await drop.ExecuteNonQueryAsync();
         }
         await transaction.CommitAsync();
-    }
-
-    // Whether it added it
-    private static async Task<bool> AddColumnIfMissingAsync(SqliteConnection connection, string column, string definition)
-    {
-        await using var columns = connection.CreateCommand();
-        columns.CommandText = "SELECT COUNT(*) FROM pragma_table_info('plan_grants') WHERE name = @column;";
-        columns.Parameters.AddWithValue("@column", column);
-        if (Convert.ToInt64(await columns.ExecuteScalarAsync()) == 0)
-        {
-            await using var alter = connection.CreateCommand();
-            alter.CommandText = $"ALTER TABLE plan_grants ADD COLUMN {column} {definition};";
-            await alter.ExecuteNonQueryAsync();
-            return true;
-        }
-        return false;
     }
 }
