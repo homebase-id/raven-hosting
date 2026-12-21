@@ -577,26 +577,8 @@ public class SubscriptionService(
             foreach (var subscription in ranOut)
             {
                 var when = Day(subscription.PeriodEnd);
-                foreach (var member in await store.MembersAsync(subscription.Id))
-                {
-                    if (member.Status == MemberStatus.Active || member.IsLeaving)
-                    {
-                        if (await ToFreeAsync(member, $"{subscription.PlanId} ran out on {when}; {PlanService.Grace.Days} days' grace over"))
-                        {
-                            moved.Add(member.Identity);
-                        }
-                    }
-                    if (member.Status is MemberStatus.Active or MemberStatus.Invited)
-                    {
-                        await store.EndMemberAsync(member.Id, MemberStatus.Ended, "expiry", dropNow: true, Now);
-                    }
-                    else if (member.IsLeaving)
-                    {
-                        await store.DropAsync(member.Id, Now);
-                    }
-                }
-                await store.VoidOpenInvoicesAsync(subscription.Id);
-                await store.EndAsync(subscription.Id, "ran out", Now);
+                moved.AddRange(await EndLockedAsync(subscription,
+                    $"{subscription.PlanId} ran out on {when}; {PlanService.Grace.Days} days' grace over", "expiry", "ran out"));
                 logger.LogInformation("Subscription {id} ({owner}'s {planId}) ran out on {when} and ended", subscription.Id,
                     subscription.Owner, subscription.PlanId, when);
             }
@@ -617,7 +599,66 @@ public class SubscriptionService(
         return moved;
     }
 
+    /// <summary>
+    /// Ends a running subscription now, from the admin pages, as if its grace were over: its members go to the free plan,
+    /// its open invoices are voided, and nothing is refunded. Returns the identities moved.
+    /// </summary>
+    public async Task<List<string>> EndNowAsync(long subscriptionId, string by)
+    {
+        if (await planStore.GetAsync(SitePages.FreePlanId) == null)
+        {
+            throw new SubscriptionRefusedException($"There is no '{SitePages.FreePlanId}' plan to move its members to.");
+        }
+        await _lock.WaitAsync();
+        try
+        {
+            var subscription = await store.GetAsync(subscriptionId);
+            if (subscription is not { IsActive: true })
+            {
+                throw new SubscriptionRefusedException("That subscription is not running.");
+            }
+            var moved = await EndLockedAsync(subscription, $"{subscription.PlanId} ended by {by}", by, $"ended by {by}");
+            logger.LogInformation("Subscription {id} ({owner}'s {planId}) was ended by {by}", subscription.Id,
+                subscription.Owner, subscription.PlanId, by);
+            return moved;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Voids an open invoice, from the admin pages: it is not owed any more. False when it is not open</summary>
+    public async Task<bool> VoidInvoiceAsync(long invoiceId) => await store.VoidInvoiceAsync(invoiceId);
+
     //
+
+    // Ends a subscription, under the lock: its members to the free plan, its seats ended, its open invoices voided
+    private async Task<List<string>> EndLockedAsync(Subscription subscription, string note, string by, string reason)
+    {
+        var moved = new List<string>();
+        foreach (var member in await store.MembersAsync(subscription.Id))
+        {
+            if (member.Status == MemberStatus.Active || member.IsLeaving)
+            {
+                if (await ToFreeAsync(member, note))
+                {
+                    moved.Add(member.Identity);
+                }
+            }
+            if (member.Status is MemberStatus.Active or MemberStatus.Invited)
+            {
+                await store.EndMemberAsync(member.Id, MemberStatus.Ended, by, dropNow: true, Now);
+            }
+            else if (member.IsLeaving)
+            {
+                await store.DropAsync(member.Id, Now);
+            }
+        }
+        await store.VoidOpenInvoicesAsync(subscription.Id);
+        await store.EndAsync(subscription.Id, reason, Now);
+        return moved;
+    }
 
     /// <summary>
     /// What is left of a running subscription's paid term, by its value, as time on a new plan bought now: the unused

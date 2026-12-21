@@ -265,11 +265,26 @@
                                     <td>
                                         @if (invoice.Status == InvoiceStatus.Open)
                                         {
-                                            <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/paid")" class="flex flex-wrap items-center gap-2">
-                                                <Csrf Admin="Admin" />
-                                                <input class="input w-40" name="reference" maxlength="128" placeholder="Receipt or note" aria-label="Reference">
-                                                <button type="submit" class="btn btn-small">Mark paid</button>
-                                            </form>
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/paid")" class="flex flex-wrap items-center gap-2">
+                                                    <Csrf Admin="Admin" />
+                                                    <input class="input w-40" name="reference" maxlength="128" placeholder="Receipt or note" aria-label="Reference">
+                                                    <button type="submit" class="btn btn-small">Mark paid</button>
+                                                </form>
+                                                @if (SavedCard?.Card != null)
+                                                {
+                                                    <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/charge")"
+                                                          onsubmit="return confirm('Charge @invoice.Price.Amount to the saved card now?')">
+                                                        <Csrf Admin="Admin" />
+                                                        <button type="submit" class="btn btn-small btn-secondary">Charge saved card now</button>
+                                                    </form>
+                                                }
+                                                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/invoices/{invoice.Id}/void")"
+                                                      onsubmit="return confirm('Void @InvoiceView.NumberOf(invoice.Id)? It is not owed any more; the term is not changed.')">
+                                                    <Csrf Admin="Admin" />
+                                                    <button type="submit" class="btn btn-small btn-secondary">Void</button>
+                                                </form>
+                                            </div>
                                         }
                                     </td>
                                 </tr>
@@ -288,8 +303,83 @@
                     </label>
                     <button type="submit" class="btn">Extend</button>
                 </form>
+
+                <h3 class="mt-6 mb-2 text-sm font-semibold">End it now</h3>
+                <p class="mb-3 text-sm text-muted">As if its grace were over: everyone on it goes to the free plan, its open invoices are voided, and nothing is refunded (refund its payments below first, if it should be).</p>
+                <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/end")"
+                      onsubmit="return confirm('End @Owned.PlanName now? Everyone on it goes to the free plan. Nothing is refunded.')">
+                    <Csrf Admin="Admin" />
+                    <button type="submit" class="btn btn-danger">End now</button>
+                </form>
             </section>
         }
+
+        @* Every card payment it made or was charged, newest first: what Mollie said, and refunds given *@
+        <section class="panel mt-6" id="payments">
+            <h2 class="panel-title">Card payments</h2>
+            @if (Payments.Count == 0)
+            {
+                <p class="text-sm text-muted">None.</p>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="table">
+                        <thead><tr><th>When</th><th>For</th><th>Amount</th><th>Card</th><th>Status</th><th>Mollie payment</th><th></th></tr></thead>
+                        <tbody class="divide-y divide-line">
+                            @foreach (var payment in Payments)
+                            {
+                                <tr>
+                                    <td class="text-xs whitespace-nowrap">@AdminForm.When(payment.CreatedAt)</td>
+                                    <td class="text-xs">@PaymentFor(payment)</td>
+                                    <td class="text-xs whitespace-nowrap">@(payment.AmountCents == 0 ? "$0" : Money.Format(payment.AmountCents))</td>
+                                    <td class="text-xs text-muted">@(payment.SavedCard ? "saved card" : "new card")</td>
+                                    <td class="text-xs">
+                                        <StatusTag Text="@(payment.AppliedAt != null ? (payment.Kind == PaymentKind.Card ? "card saved" : "paid") : payment.Status)"
+                                                   Tone="@(payment.AppliedAt != null ? "good" : payment.Status == "paid" ? "bad" : payment.IsInFlight ? "warn" : "plain")" />
+                                        @if (payment.Problem != null)
+                                        {
+                                            <span class="block text-muted">@payment.Problem</span>
+                                        }
+                                    </td>
+                                    <td class="font-mono text-xs">@payment.MollieId</td>
+                                    <td>
+                                        @if (payment.MollieId is { } mollieId && Refunds.TryGetValue(mollieId, out var refund))
+                                        {
+                                            <span class="text-xs">Refunded @Money.Format(refund.AmountCents) on @AdminForm.Day(refund.CreatedAt)</span>
+                                        }
+                                        else if (payment is { Status: "paid", AmountCents: > 0, MollieId: not null })
+                                        {
+                                            <form method="post" action="@($"{AdminPages.Root}/payments/refund")"
+                                                  onsubmit="return confirm('Refund @Money.Format(payment.AmountCents) at Mollie? Its plan is not changed: end it or change it separately.')">
+                                                <Csrf Admin="Admin" />
+                                                <input type="hidden" name="mollieId" value="@payment.MollieId">
+                                                <input type="hidden" name="back" value="@($"{AdminPages.SubscriptionUrl(Identity)}#payments")">
+                                                <button type="submit" class="btn btn-small btn-secondary">Refund</button>
+                                            </form>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        @* As its owner sets them on Your plan; on its invoices from when they are saved *@
+        <section class="panel mt-6">
+            <h2 class="panel-title">Billing details</h2>
+            <form method="post" action="@($"{AdminPages.SubscriptionUrl(Identity)}/billing")" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Csrf Admin="Admin" />
+                <label class="field">Name <input class="input" name="name" maxlength="200" value="@Billing.Name"></label>
+                <label class="field">Company <input class="input" name="company" maxlength="200" value="@Billing.Company"></label>
+                <label class="field sm:col-span-2">Address <textarea class="input" name="address" rows="3" maxlength="500">@Billing.Address</textarea></label>
+                <label class="field">Country <input class="input" name="country" maxlength="100" value="@Billing.Country"></label>
+                <label class="field">VAT or tax number <input class="input" name="taxId" maxlength="100" value="@Billing.TaxId"></label>
+                <div class="sm:col-span-2"><button type="submit" class="btn">Save billing details</button></div>
+            </form>
+        </section>
 
         <section class="panel mt-6">
             <h2 class="panel-title">Add-ons</h2>
@@ -473,6 +563,14 @@
     /// <summary>Its saved card, as Mollie said with the page</summary>
     [Parameter] public SavedCardLookup? SavedCard { get; set; }
 
+    /// <summary>Its card payments, newest first</summary>
+    [Parameter] public List<CardPayment> Payments { get; set; } = [];
+
+    /// <summary>Refunds given for its payments, by Mollie payment Id</summary>
+    [Parameter] public Dictionary<string, CardRefund> Refunds { get; set; } = [];
+
+    [Parameter] public BillingDetails Billing { get; set; } = BillingDetails.None("");
+
     private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     private string MemberState(SubscriptionMember m) => m.Status switch
@@ -490,5 +588,13 @@
         PlanGrantSource.Code => "Code signup",
         PlanGrantSource.Expiry => "Paid term ran out",
         _ => "Admin",
+    };
+
+    // What a payment was for: a plan bought, an invoice, or a card saved
+    private static string PaymentFor(CardPayment payment) => payment.Kind switch
+    {
+        PaymentKind.Card => "saving a card",
+        PaymentKind.Invoice => $"invoice {InvoiceView.NumberOf(payment.InvoiceId ?? 0)}",
+        _ => $"{payment.PlanId}, {BillingTerm.Name(payment.TermMonths)}",
     };
 }

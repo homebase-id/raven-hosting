@@ -490,6 +490,26 @@ public class SubscriptionStore
         return (await ReadInvoicesAsync(command)).FirstOrDefault();
     }
 
+    /// <summary>Voids one open invoice; false when there is no such open one</summary>
+    public async Task<bool> VoidInvoiceAsync(long id)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE invoices SET status = 'void' WHERE id = @id AND status = 'open';";
+        command.Parameters.AddWithValue("@id", id);
+        return await command.ExecuteNonQueryAsync() == 1;
+    }
+
+    /// <summary>Invoices paid since the time given, oldest first: for the revenue page</summary>
+    public async Task<List<Invoice>> PaidInvoicesSinceAsync(long since)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = SelectInvoice + " WHERE status = 'paid' AND paid_at >= @since ORDER BY paid_at;";
+        command.Parameters.AddWithValue("@since", since);
+        return await ReadInvoicesAsync(command);
+    }
+
     public async Task VoidOpenInvoicesAsync(long subscriptionId)
     {
         await using var connection = await OpenAsync();

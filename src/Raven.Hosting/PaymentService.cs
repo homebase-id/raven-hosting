@@ -52,6 +52,8 @@ public class PaymentService(
 
     // One charge on a saved card started at a time, so two clicks at once cannot both charge it
     private readonly SemaphoreSlim _savedCardLock = new(1, 1);
+    // One refund at a time: two clicks never give the money back twice
+    private readonly SemaphoreSlim _refundLock = new(1, 1);
 
     private long Now => time.GetUtcNow().ToUnixTimeMilliseconds();
 
@@ -279,6 +281,47 @@ public class PaymentService(
         }
     }
 
+    /// <summary>
+    /// Gives a paid payment's money back in full, from the admin pages: one of ours paid, or one an alert is about. The plan
+    /// it paid for is left as it is. Refused when there is nothing to refund, or it was refunded already.
+    /// </summary>
+    public async Task<CardRefund> RefundAsync(string mollieId, string by)
+    {
+        await _refundLock.WaitAsync();
+        try
+        {
+            return await RefundLockedAsync(mollieId, by);
+        }
+        finally
+        {
+            _refundLock.Release();
+        }
+    }
+
+    private async Task<CardRefund> RefundLockedAsync(string mollieId, string by)
+    {
+        var refunds = await store.RefundsAsync();
+        if (refunds.ContainsKey(mollieId))
+        {
+            throw new SubscriptionRefusedException("That payment was refunded already.");
+        }
+        var (identity, amount) = await store.ByMollieIdAsync(mollieId) is { Status: "paid" } payment
+            ? (payment.Identity, payment.AmountCents)
+            : await store.AlertForAsync(mollieId) is { } alert
+                ? (alert.Identity, alert.AmountCents)
+                : throw new SubscriptionRefusedException("That is not a paid payment of ours.");
+        if (amount <= 0)
+        {
+            throw new SubscriptionRefusedException("Nothing was charged, so there is nothing to refund.");
+        }
+
+        var refundId = await mollie.RefundAsync(mollieId, amount, $"Raven Hosting refund for {identity}");
+        await store.AddRefundAsync(mollieId, refundId, identity, amount, by, Now);
+        logger.LogInformation("Payment {mollieId}: {price} refunded to {identity} by {by} ({refundId})", mollieId,
+            Money.Format(amount), identity, by, refundId);
+        return (await store.RefundsAsync(identity))[mollieId];
+    }
+
     /// <summary>The worker, every round: asks after payments still open, whose webhook may not come</summary>
     public async Task SettleOpenAsync()
     {
@@ -415,6 +458,8 @@ public class PaymentService(
                     {
                         logger.LogError("Payment {id} of {price} by {identity} was paid twice: refund {mollieId} in Mollie",
                             payment.Id, Money.Format(payment.AmountCents), payment.Identity, remote.Id);
+                        await store.AddAlertAsync(payment.Id, payment.Identity, remote.Id,
+                            remote.AmountCents ?? payment.AmountCents, "Paid twice: a second payment on the same checkout", Now);
                     }
                     return payment;
                 }
@@ -453,6 +498,8 @@ public class PaymentService(
             catch (SubscriptionRefusedException e)
             {
                 await store.SetStatusAsync(payment.Id, "paid", $"Paid, but not applied: {e.Message}");
+                await store.AddAlertAsync(payment.Id, payment.Identity, remote.Id, payment.AmountCents,
+                    $"Paid, but not applied: {e.Message}", Now);
                 logger.LogError("Payment {id} ({mollieId}) of {price} by {identity} was paid but could not be applied, " +
                                 "so it must be refunded in Mollie: {problem}", payment.Id, remote.Id,
                     Money.Format(payment.AmountCents), payment.Identity, e.Message);

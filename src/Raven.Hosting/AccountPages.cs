@@ -270,11 +270,7 @@ public static class AccountPages
             {
                 return Results.Redirect(SitePages.SignInThen(UpgradePage.NextAccount));
             }
-            string? Field(string name, int most) => Text(form[name])?.Replace("\r", "") is { } value
-                ? value[..Math.Min(value.Length, most)]
-                : null;
-            await billing.SetAsync(new BillingDetails(signedIn.Identity, Field("name", 200), Field("company", 200),
-                Field("address", 500), Field("country", 100), Field("taxId", 100), time.GetUtcNow().ToUnixTimeMilliseconds()));
+            await billing.SetAsync(BillingDetails.FromForm(signedIn.Identity, form, time.GetUtcNow().ToUnixTimeMilliseconds()));
             return Back(done: "Your billing details are saved. They are on your invoices from now on.");
         });
 

@@ -204,6 +204,11 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
         (await SendAsync<PaymentList>(HttpMethod.Get, $"/customers/{Uri.EscapeDataString(customerId)}/payments?limit=50",
             null)).Embedded.Payments.Select(p => p.ToPayment()).ToList();
 
+    /// <summary>Gives the amount back to whoever paid, in full: Mollie's <c>re_</c> Id</summary>
+    public async Task<string> RefundAsync(string paymentId, long amountCents, string description) =>
+        (await SendAsync<IdOnly>(HttpMethod.Post, $"/payments/{Uri.EscapeDataString(paymentId)}/refunds",
+            new { amount = Amount(amountCents), description })).Id;
+
     public async Task<MolliePayment> GetPaymentAsync(string id) =>
         (await SendAsync<PaymentResponse>(HttpMethod.Get, $"/payments/{Uri.EscapeDataString(id)}", null)).ToPayment();
 

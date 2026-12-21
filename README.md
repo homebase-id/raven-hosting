@@ -524,8 +524,15 @@ three groups:
   host not in sync, with add-ons); each one's page with its plan, until when, what it gets with its add-ons, its host (asked as the page opens, so
   "in sync" means the host agrees, and "out of step" says what it has instead; the lists say only "set"),
   whose paid plan it is on, the subscription it pays for (term, auto-renew on or off, members and shares, invoices
-  with **Mark paid** and a reference, **Extend**), add-ons, changing its plan, and its history. **Plans**, their seats
-  and their prices.
+  with **Mark paid** and a reference, **Charge saved card now** (no waiting for the worker, its tries not counted)
+  and **Void**, **Extend**, **End now**: members to free, open invoices voided, nothing refunded), its card payments
+  (each try, what Mollie said, **Refund**), its billing details (as its owner can set them), add-ons, changing its
+  plan, and its history. **Plans**, their seats and their prices. **Payments** (`/admin/payments`): payments Mollie
+  took that the site could not use, kept in `payment_alerts` (paid but not applied, or paid twice on one checkout),
+  with **Refund** and **Mark resolved**. A refund (`POST /admin/payments/refund`) gives the whole amount back at
+  Mollie, is noted in `card_refunds` so it is never given twice, and leaves the plan as it is. **Revenue**
+  (`/admin/revenue`): monthly recurring revenue (each running paid subscription's price ÷ its months), saved-card
+  renewals that failed this month, and invoices paid and refunds by month for 12 months.
 - **Marketing:** invitation codes (make, change, disable, take or give back a use as a signup would, copy the code
   or its sign-up link); **Channels**, the code stats by source, each channel opening to who signed up with it, with which code, and
   the subscription each has now; **Renewals**, paid subscriptions running out in 7, 30
@@ -533,7 +540,8 @@ three groups:
   free, with a CSV export; **Traffic**, the site's own page counts ([Traffic](#traffic)).
 - **Safety:** **Abuse reports**, filed on the site's `/report` page ("Report abuse").
 
-The overview shows how each group stands and the subscriptions that need a look. **Checkout** (who may buy) is a
+The overview shows how each group stands and the subscriptions that need a look. With Mollie on, a badge in the bar
+says **Mollie test mode** (no money moves) or **Mollie live**. **Checkout** (who may buy) is a
 beta switch, not a tab: while it is closed, a strip under the menu says so and links to it.
 
 - **Who:** admins sign in with their own Homebase identity, the same YouAuth sign-in as the upgrade page (one hour).

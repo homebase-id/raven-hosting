@@ -43,6 +43,21 @@ public record CardPayment(
     public bool IsInFlight => Status is "new" or "open" or "pending" or "authorized";
 }
 
+/// <summary>
+/// A payment Mollie took that someone must look at, most likely to refund it: paid but not applied, or paid twice
+/// </summary>
+/// <param name="PaymentId">The payment here it was for</param>
+/// <param name="MollieId">Mollie's payment that took the money: for a second payment on a checkout, not the one kept with
+/// the payment here</param>
+/// <param name="ResolvedAt">When it was refunded or marked resolved; null while open</param>
+public record PaymentAlert(long Id, long PaymentId, string Identity, string MollieId, long AmountCents, string Reason,
+    long CreatedAt, long? ResolvedAt, string? ResolvedBy);
+
+/// <summary>Money given back for one of Mollie's payments, in full, from the admin pages</summary>
+/// <param name="RefundId">Mollie's <c>re_</c> Id</param>
+public record CardRefund(long Id, string MolliePaymentId, string RefundId, string Identity, long AmountCents,
+    long CreatedAt, string MadeBy);
+
 public static class PaymentKind
 {
     public const string Purchase = "purchase";
@@ -275,6 +290,76 @@ public class PaymentStore
     public Task<List<CardPayment>> UnappliedPaidAsync() =>
         SelectAsync(" WHERE status = 'paid' AND applied_at IS NULL ORDER BY id");
 
+    /// <summary>Every payment the identity made, newest first, for its admin page</summary>
+    public Task<List<CardPayment>> OfIdentityAsync(string identity) =>
+        SelectAsync(" WHERE identity = @identity ORDER BY id DESC", ("@identity", identity));
+
+    /// <summary>Renewal charges to saved cards that failed or Mollie refused, made since the time given</summary>
+    public async Task<long> FailedRenewalsSinceAsync(long since) =>
+        (await SelectAsync(" WHERE kind = 'invoice' AND saved_card = 1 AND status IN ('failed', 'error', 'expired', 'canceled') " +
+                           "AND created_at > @since", ("@since", since))).Count;
+
+    /// <summary>Notes a payment that needs a person; one already noted for this Mollie payment stays as it is</summary>
+    public Task AddAlertAsync(long paymentId, string identity, string mollieId, long amountCents, string reason, long now) =>
+        ExecuteAsync("INSERT OR IGNORE INTO payment_alerts (payment_id, identity, mollie_id, amount_cents, reason, created_at) " +
+                     "VALUES (@payment, @identity, @mollie, @cents, @reason, @now);",
+            ("@payment", paymentId), ("@identity", identity), ("@mollie", mollieId), ("@cents", amountCents),
+            ("@reason", reason), ("@now", now));
+
+    /// <summary>Open alerts, oldest first, and the latest resolved ones, newest first</summary>
+    public async Task<(List<PaymentAlert> Open, List<PaymentAlert> Resolved)> AlertsAsync(int resolved)
+    {
+        var open = await AlertsWhereAsync(" WHERE resolved_at IS NULL ORDER BY id");
+        var done = await AlertsWhereAsync(" WHERE resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT @limit",
+            ("@limit", resolved));
+        return (open, done);
+    }
+
+    public async Task<PaymentAlert?> AlertForAsync(string mollieId) =>
+        (await AlertsWhereAsync(" WHERE mollie_id = @mollie", ("@mollie", mollieId))).FirstOrDefault();
+
+    /// <summary>Marks an open alert resolved; false when there is no such open one</summary>
+    public async Task<bool> ResolveAlertAsync(long id, string by, long now) =>
+        await ExecuteAsync("UPDATE payment_alerts SET resolved_at = @now, resolved_by = @by WHERE id = @id AND resolved_at IS NULL;",
+            ("@id", id), ("@by", by), ("@now", now)) == 1;
+
+    /// <summary>Notes a refund; false when this Mollie payment was refunded already</summary>
+    public async Task<bool> AddRefundAsync(string molliePaymentId, string refundId, string identity, long amountCents,
+        string by, long now)
+    {
+        var added = await ExecuteAsync(
+            "INSERT OR IGNORE INTO card_refunds (mollie_payment_id, refund_id, identity, amount_cents, created_at, made_by) " +
+            "VALUES (@payment, @refund, @identity, @cents, @now, @by);",
+            ("@payment", molliePaymentId), ("@refund", refundId), ("@identity", identity), ("@cents", amountCents),
+            ("@now", now), ("@by", by)) == 1;
+        // Its alert, if it had one, is dealt with
+        await ExecuteAsync("UPDATE payment_alerts SET resolved_at = @now, resolved_by = @by " +
+                           "WHERE mollie_id = @payment AND resolved_at IS NULL;",
+            ("@payment", molliePaymentId), ("@now", now), ("@by", by));
+        return added;
+    }
+
+    /// <summary>Refunds by Mollie payment Id: the identity's, or, with no identity, all made since the time given</summary>
+    public async Task<Dictionary<string, CardRefund>> RefundsAsync(string? identity = null, long since = 0)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT id, mollie_payment_id, refund_id, identity, amount_cents, created_at, made_by FROM card_refunds " +
+            "WHERE (@identity IS NULL OR identity = @identity) AND created_at >= @since;";
+        command.Parameters.AddWithValue("@identity", (object?)identity ?? DBNull.Value);
+        command.Parameters.AddWithValue("@since", since);
+        await using var reader = await command.ExecuteReaderAsync();
+        var refunds = new Dictionary<string, CardRefund>();
+        while (await reader.ReadAsync())
+        {
+            var refund = new CardRefund(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                reader.GetInt64(4), reader.GetInt64(5), reader.GetString(6));
+            refunds[refund.MolliePaymentId] = refund;
+        }
+        return refunds;
+    }
+
     public Task SetMollieIdAsync(long id, string mollieId, string status) =>
         UpdateAsync(id, "mollie_id = @mollie, status = @status", ("@mollie", mollieId), ("@status", status));
 
@@ -320,6 +405,41 @@ public class PaymentStore
                 Text(14), Text(15), reader.GetInt64(16) == 1));
         }
         return list;
+    }
+
+    private async Task<List<PaymentAlert>> AlertsWhereAsync(string where, params (string Name, object? Value)[] parameters)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT id, payment_id, identity, mollie_id, amount_cents, reason, created_at, resolved_at, resolved_by " +
+            "FROM payment_alerts" + where + ";";
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+        await using var reader = await command.ExecuteReaderAsync();
+        var list = new List<PaymentAlert>();
+        while (await reader.ReadAsync())
+        {
+            list.Add(new PaymentAlert(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3),
+                reader.GetInt64(4), reader.GetString(5), reader.GetInt64(6), reader.IsDBNull(7) ? null : reader.GetInt64(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
+        }
+        return list;
+    }
+
+    // The rows it changed
+    private async Task<int> ExecuteAsync(string sql, params (string Name, object? Value)[] parameters)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+        return await command.ExecuteNonQueryAsync();
     }
 
     private async Task UpdateAsync(long id, string set, params (string Name, object? Value)[] parameters)
@@ -381,6 +501,26 @@ public class PaymentStore
                         );
                         CREATE INDEX IF NOT EXISTS ix_card_payments_invoice ON card_payments(invoice_id);
                         CREATE INDEX IF NOT EXISTS ix_card_payments_status ON card_payments(status);
+                        CREATE TABLE IF NOT EXISTS payment_alerts (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            payment_id INTEGER NOT NULL,
+                            identity TEXT NOT NULL,
+                            mollie_id TEXT NOT NULL UNIQUE,
+                            amount_cents INTEGER NOT NULL,
+                            reason TEXT NOT NULL,
+                            created_at INTEGER NOT NULL,
+                            resolved_at INTEGER NULL,
+                            resolved_by TEXT NULL
+                        );
+                        CREATE TABLE IF NOT EXISTS card_refunds (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            mollie_payment_id TEXT NOT NULL UNIQUE,
+                            refund_id TEXT NOT NULL,
+                            identity TEXT NOT NULL,
+                            amount_cents INTEGER NOT NULL,
+                            created_at INTEGER NOT NULL,
+                            made_by TEXT NOT NULL
+                        );
                         CREATE TABLE IF NOT EXISTS saved_cards (
                             identity TEXT PRIMARY KEY,
                             customer_id TEXT NOT NULL,

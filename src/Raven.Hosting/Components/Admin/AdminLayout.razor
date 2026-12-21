@@ -19,6 +19,15 @@
             <span class="truncate">Raven Hosting <span class="font-sans text-sm font-semibold text-white/70">admin</span></span>
         </a>
         <div class="flex shrink-0 items-center gap-2 sm:gap-3">
+            @* Which Mollie key the site charges with: test payments take no money *@
+            @if (Admin.MollieTestMode == true)
+            {
+                <span class="rounded-full bg-amber-300 px-2.5 py-0.5 text-xs font-bold text-night" title="Card payments go through Mollie's test mode: no money moves">Mollie test mode</span>
+            }
+            else if (Admin.MollieTestMode == false)
+            {
+                <span class="rounded-full bg-green px-2.5 py-0.5 text-xs font-bold text-white" title="Card payments are real">Mollie live</span>
+            }
             <img src="@PublicProfiles.ImageUrl(Admin.Identity)" alt="" width="32" height="32" referrerpolicy="no-referrer"
                  class="size-8 rounded-full border-2 border-white/70 bg-white/20 object-cover">
             <span class="hidden flex-col leading-tight md:flex">
@@ -115,7 +124,8 @@
     [Parameter, EditorRequired] public string Title { get; set; } = "";
 
     /// <summary>
-    /// Which page is open: home; subscriptions, plans or checkout; codes, channels, renewals or traffic; reports
+    /// Which page is open: home; subscriptions, plans, payments, revenue or checkout; codes, channels, renewals or traffic;
+    /// reports
     /// </summary>
     [Parameter] public string Section { get; set; } = "home";
 
@@ -132,7 +142,8 @@
     [
         new("home", "Overview", AdminPages.Root, [], []),
         new("subscriptions", "Subscriptions", $"{AdminPages.Root}/subscriptions",
-            [("subscriptions", "Subscriptions", $"{AdminPages.Root}/subscriptions"), ("plans", "Plans", $"{AdminPages.Root}/plans")],
+            [("subscriptions", "Subscriptions", $"{AdminPages.Root}/subscriptions"), ("plans", "Plans", $"{AdminPages.Root}/plans"),
+             ("payments", "Payments", $"{AdminPages.Root}/payments"), ("revenue", "Revenue", $"{AdminPages.Root}/revenue")],
             ["checkout"]),
         new("marketing", "Marketing", $"{AdminPages.Root}/codes",
             [("codes", "Codes", $"{AdminPages.Root}/codes"), ("channels", "Channels", $"{AdminPages.Root}/codes/stats"),
