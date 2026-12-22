@@ -11,6 +11,23 @@
         <p class="who">Prices are in US dollars.</p>
     }
 
+    @* Monthly or yearly: two radio buttons, and site.css hides the other term's prices on the cards, so it works
+       without JavaScript. Only when some plan has both terms; yearly first chosen *@
+    @if (ByTerm)
+    {
+        <fieldset class="term-toggle">
+            <legend class="visually-hidden">Show prices paid</legend>
+            <label><input type="radio" name="term" id="term-1" value="1"> Monthly</label>
+            <label>
+                <input type="radio" name="term" id="term-12" value="12" checked> Yearly
+                @if (YearlySaving != null)
+                {
+                    <span class="save">save @(YearlySaving)%</span>
+                }
+            </label>
+        </fieldset>
+    }
+
     <div data-plan-now="@(View.PlanNowPending ? "pending" : "ready")">
     @if (View.OfferVerify && Identity != null)
     {
@@ -28,7 +45,7 @@
         }
         @foreach (var plan in Plans)
         {
-            <PlanCard Plan="plan" IsCurrent="UpgradePage.SamePlan(plan.Id, Now?.PlanId)" Fit="@(Now == null ? null : PlanFit.Of(plan, Now))"
+            <PlanCard Plan="plan" ByTerm="ByTerm" IsCurrent="UpgradePage.SamePlan(plan.Id, Now?.PlanId)" Fit="@(Now == null ? null : PlanFit.Of(plan, Now))"
                       IsRecommended="UpgradePage.SamePlan(plan.Id, Recommended?.Id)">
                 <Action>
                     @if (Identity == null)
@@ -118,6 +135,19 @@
     private IdentityOnHost? Now => View.Now;
     private Plan? Free => View.Free;
     private List<Plan> Plans => View.Plans;
+
+    // A choice between monthly and yearly prices, when some plan has both
+    private bool ByTerm => Plans.Any(p => p.PriceFor(1) != null && p.PriceFor(12) != null);
+
+    // What paying yearly saves, when every plan with a yearly price saves the same on its monthly one; else none
+    private int? YearlySaving
+    {
+        get
+        {
+            var savings = Plans.Where(p => p.PriceFor(12) != null).Select(p => p.Saving(p.PriceFor(12)!)).Distinct().ToList();
+            return savings.Count == 1 ? savings[0] : null;
+        }
+    }
 
     private Plan? Recommended => PlanRecommendation.For(Plans, Now);
 
