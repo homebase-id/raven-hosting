@@ -223,6 +223,49 @@ public class PassTests : GuardTestBase
     }
 
     [Test]
+    public async Task AServerThatBecomesATestOneFreesWhatItUsed()
+    {
+        var limits = High with { DailyCap = 5 };
+        await Set(limits);
+        await Given(5, Scattered, Na);
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Busy));
+        await Set(limits, uncounted: [Na]);
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
+    }
+
+    [Test]
+    public async Task AServerThatIsNoLongerATestOneIsHeldToTheLimitsForWhatItHas()
+    {
+        var limits = High with { IpPerDay = 2 };
+        await Set(limits, uncounted: [Na]);
+        var passes = new List<string>();
+        for (var i = 0; i < 10; i++)
+        {
+            passes.Add((await Request("20.0.0.1", $"flood{i}.example", Na)).PassId!);
+        }
+        await Set(limits);
+        var good = 0;
+        for (var i = 0; i < 10; i++)
+        {
+            good += await Guard.UseAsync(passes[i], $"flood{i}.example", Na) ? 1 : 0;
+        }
+        Assert.That(good, Is.EqualTo(2));
+    }
+
+    [TestCase("20.0.0.1", "20.0.0.0/24")]
+    [TestCase("2a00:1:2:3::9", "2a00:1:2:3::/80")]
+    public async Task AnAddressTrustedLaterKeepsThePassesItHas(string ip, string trusted)
+    {
+        var limits = High with { IpPerDay = 1 };
+        await Set(limits, GuardMode.WatchOnly);
+        await Request(ip);
+        var second = (await Request(ip, "pippin.example")).PassId!;
+        await Set(limits, trusted: [trusted]);
+        Assert.That(await Guard.UseAsync(second, "pippin.example", Eu), Is.True);
+        Assert.That((await Request(ip, "merry.example")).Answer, Is.EqualTo(GuardAnswer.Pass));
+    }
+
+    [Test]
     public async Task AFloodFromVeryManyAddressesIsNotAllKept()
     {
         await Set(High, GuardMode.WatchOnly);

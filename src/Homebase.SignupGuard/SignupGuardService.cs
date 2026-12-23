@@ -1,3 +1,4 @@
+using System.Net;
 using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
@@ -259,9 +260,14 @@ public sealed class SignupGuardService
                     "DELETE FROM signup_guard_alerts WHERE event IN (@name || '_half', @name || '_full');", ("@name", name));
                 changes.Add(new SettingChange(now, by, name, old[name], value));
             }
-            if (before.Mode == GuardMode.WatchOnly && after.Mode == GuardMode.On)
+            if ((before.Mode == GuardMode.WatchOnly && after.Mode == GuardMode.On) ||
+                !before.TrustedIps.SequenceEqual(after.TrustedIps) ||
+                !before.UncountedServers.SequenceEqual(after.UncountedServers))
             {
-                await JudgeAgainAsync(connection, after.Limits, now);
+                await JudgeAgainAsync(connection, after, now);
+                // The caps may have room again, and then fill anew
+                await connection.ExecuteAsync(
+                    "DELETE FROM signup_guard_alerts WHERE event IN ('daily_cap_half', 'daily_cap_full', 'hourly_cap_half', 'hourly_cap_full');");
             }
             await transaction.CommitAsync();
         }
@@ -389,17 +395,19 @@ public sealed class SignupGuardService
             "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = @counted AND given_at > @since;",
             ("@counted", counted), ("@since", Before(now, Day))) >= MostKept;
 
-    // Goes over the passes given in Watch only as if the guard had been on with these limits. They were given under other
-    // limits, or none: a flood would fill the caps for everyone else, and its passes would stay good.
-    private static async Task JudgeAgainAsync(SqliteConnection connection, GuardLimits limits, long now)
+    // Goes over the passes already given as if these had been the settings then. In Watch only they were given under other
+    // limits, or none: a flood would fill the caps for everyone else, and its passes would stay good. And a server or
+    // address that joins or leaves its list does so with what it already has.
+    private static async Task JudgeAgainAsync(SqliteConnection connection, GuardSettings settings, long now)
     {
-        var most = limits.All.ToDictionary(l => l.Name, l => l.Value);
+        var most = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
         var given = new Dictionary<(string Rule, object? Value), Queue<long>>();
-        var changed = new List<(string Id, string? Over)>();
+        var changed = new List<(string Id, bool Counted, bool Trusted, string? Over)>();
+        var trustedByIp = new Dictionary<string, bool>();
         await using (var command = connection.Command(
             """
-            SELECT id, given_at, ip, subnet, network, trusted, over_limit FROM signup_guard_passes
-            WHERE counted = 1 AND given_at > @since ORDER BY given_at, rowid;
+            SELECT id, given_at, ip, subnet, network, trusted, over_limit, server, counted FROM signup_guard_passes
+            WHERE given_at > @since ORDER BY given_at, rowid;
             """, ("@since", Before(now, Rules.Max(r => r.Window)))))
         {
             await using var reader = await command.ExecuteReaderAsync();
@@ -408,16 +416,23 @@ public sealed class SignupGuardService
                 var at = reader.GetInt64(1);
                 var room = new List<Queue<long>>();
                 string? over = null;
-                foreach (var rule in Rules)
+                var ip = reader.GetString(2);
+                if (!trustedByIp.TryGetValue(ip, out var trusted))
+                {
+                    // An IPv6 one is kept as its /64
+                    trustedByIp[ip] = trusted = IpRanges.Contain(settings.TrustedIps, IPAddress.Parse(ip.Split('/')[0]));
+                }
+                var counted = IsCounted(settings, reader.GetString(7));
+                foreach (var rule in counted ? Rules : [])
                 {
                     object? value = rule.Column switch
                     {
-                        "ip" => reader.GetString(2),
+                        "ip" => ip,
                         "subnet" => reader.GetString(3),
                         "network" => reader.IsDBNull(4) ? null : reader.GetInt64(4),
                         _ => null,
                     };
-                    if (rule.Column != null && (value == null || reader.GetBoolean(5)))
+                    if (rule.Column != null && (value == null || trusted))
                     {
                         continue;
                     }
@@ -440,16 +455,18 @@ public sealed class SignupGuardService
                 {
                     room.ForEach(times => times.Enqueue(at));
                 }
-                if (over != (reader.IsDBNull(6) ? null : reader.GetString(6)))
+                if (over != (reader.IsDBNull(6) ? null : reader.GetString(6)) || trusted != reader.GetBoolean(5) ||
+                    counted != reader.GetBoolean(8))
                 {
-                    changed.Add((reader.GetString(0), over));
+                    changed.Add((reader.GetString(0), counted, trusted, over));
                 }
             }
         }
-        foreach (var (id, over) in changed)
+        foreach (var (id, counted, trusted, over) in changed)
         {
-            await connection.ExecuteAsync("UPDATE signup_guard_passes SET over_limit = @over WHERE id = @id;",
-                ("@over", over), ("@id", id));
+            await connection.ExecuteAsync(
+                "UPDATE signup_guard_passes SET counted = @counted, trusted = @trusted, over_limit = @over WHERE id = @id;",
+                ("@counted", counted), ("@trusted", trusted), ("@over", over), ("@id", id));
         }
     }
 

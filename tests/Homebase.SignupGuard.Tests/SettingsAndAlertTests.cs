@@ -72,6 +72,18 @@ public class SettingsAndAlertTests : GuardTestBase
     }
 
     [Test]
+    public async Task ACapThatFillsAgainOnceTheGuardIsOnAlertsAgain()
+    {
+        var limits = High with { DailyCap = 10, IpPerDay = 2 };
+        await Set(High with { DailyCap = 10 }, GuardMode.WatchOnly);
+        await Given(12, _ => "20.0.0.1");
+        Assert.That(Alerts("daily_cap_full"), Has.Count.EqualTo(1));
+        await Set(limits);
+        await Given(8, i => Scattered(i + 300));
+        Assert.That(Alerts("daily_cap_full"), Has.Count.EqualTo(2));
+    }
+
+    [Test]
     public async Task ARaisedCapAlertsAgainWhenItFillsToo()
     {
         await Set(High with { DailyCap = 2 });

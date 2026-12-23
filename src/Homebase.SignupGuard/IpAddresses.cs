@@ -65,7 +65,9 @@ internal static class IpRanges
         {
             throw new InvalidGuardInputException($"'{range}' is too wide to trust: /16 at most, or /32 for IPv6");
         }
-        return network.ToString();
+        return network.BaseAddress.AddressFamily == AddressFamily.InterNetworkV6 && network.PrefixLength > 64
+            ? VisitorAddress.Parse(network.BaseAddress.ToString()).Key
+            : network.ToString();
     }
 
     public static bool Contain(IEnumerable<string> ranges, IPAddress ip) =>
