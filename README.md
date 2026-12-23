@@ -361,6 +361,19 @@ no other card form. Not yet known: whether accounts may use it live, and whether
 USD. Mollie says its test mode is limited: there every card shows as Mastercard (its docs say so), and the expiry
 shown has not matched the one entered.
 
+**What went wrong is in the log:**
+
+- why Mollie says a card did not work (`insufficient_funds (...)`), with Mollie's payment and checkout session;
+- that the card form did not load, or was sent, as the page tells (`POST /upgrade/card-form-event`), never with anything of
+  the card. Mollie's form shows its own errors in its own frame, and tells the page none of them;
+- `got nowhere`: the form was sent, but two minutes later Mollie had made no payment at all. Usually the Mollie account
+  or its form is the cause: look the session up with Mollie. The chat group is told too (`payment_stuck`), once for
+  each payment and once an hour for each identity. One sent again after a payment on the same session failed is not noticed.
+
+**Admins see it** on **Payments** (`/admin/payments`), under Recent attempts: every purchase, renewal, card saved and $0 card
+check of the last 7, 30 or 90 days, how it came out and why not, with Mollie's Ids; all, those that failed, or those that got
+nowhere. Overview counts the failed ones of the last 7 days, and an identity's Billing tab lists its card checks.
+
 Renewals: once an invoice is due, the worker charges it to the saved card (a **recurring** payment), up to 3 times,
 a day apart; owners can also pay an open invoice on Billing (`/account/billing`), which charges the saved card the same way, or pay it
 with a new card (`/account/invoices/<id>/card`: a first payment, which saves that card for the renewals after). Never
