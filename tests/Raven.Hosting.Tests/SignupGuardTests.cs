@@ -1,0 +1,298 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+using System.Web;
+using Homebase.SignupGuard;
+using Homebase.SignupGuard.Chat;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Raven.Hosting.Tests;
+
+/// <summary>
+/// The sign-up guard over HTTP: the API the identity hosts call, and its admin page. What it counts and refuses is in
+/// Homebase.SignupGuard.Tests.
+/// </summary>
+public class SignupGuardTests
+{
+    private const string Root = "/api/v1/signup-guard";
+    private const string Page = "/admin/signup-guard";
+    private const string Frodo = "frodo.dotyou.cloud";
+    private const string Eu = "createme.eu.example";
+
+    private static readonly (string, string)[] Limits =
+    [
+        ("daily_cap", "2"), ("hourly_cap", "100"), ("ip_per_day", "100"), ("ip_per_30_days", "100"),
+        ("subnet_per_day", "100"), ("network_per_day", "100"),
+    ];
+
+    private InvitationCodeServer _server = null!;
+    private HttpClient _host = null!;
+    private HttpClient _browser = null!;
+
+    [SetUp]
+    public void SetUp()
+    {
+        // 100 requests a minute for each address, which the guard's calls are not held to
+        _server = new InvitationCodeServer(requestsPerMinutePerIp: 100);
+        _host = _server.ClientWithKey(InvitationCodeServer.SignupKey);
+        _browser = _server.Browser();
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        _host.Dispose();
+        _browser.Dispose();
+        _server.Dispose();
+    }
+
+    private SignupGuardService Guard => _server.Services.GetRequiredService<SignupGuardService>();
+
+    private Task TurnOnAsync(int dailyCap = 2) => Guard.ChangeSettingsAsync(s => s with
+    {
+        Mode = GuardMode.On,
+        Limits = new GuardLimits(dailyCap, 1000, 1000, 1000, 1000, 1000),
+    }, Frodo);
+
+    private async Task<T> PostAsync<T>(string path, object body)
+    {
+        var response = await _host.PostAsJsonAsync(Root + path, body);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<T>())!;
+    }
+
+    private Task<GuardAnswerResponse> RequestAsync(string domain, string? passId = null) =>
+        PostAsync<GuardAnswerResponse>("/request", new { domain, ip = "20.0.0.1", server = Eu, passId });
+
+    [Test]
+    public async Task ASignupTakesAPassUsesItAndMayGiveItBack()
+    {
+        await TurnOnAsync();
+        Assert.That((await PostAsync<GuardAnswerResponse>("/check", new { ip = "20.0.0.1", server = Eu })).Answer, Is.EqualTo("pass"));
+        var pass = await RequestAsync("sam.example");
+        Assert.That(pass.Answer, Is.EqualTo("pass"));
+        Assert.That(await RequestAsync("sam.example", pass.PassId), Is.EqualTo(pass));
+
+        var use = new { passId = pass.PassId, domain = "sam.example" };
+        Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.True);
+        Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.False);
+        var undone = await _host.PostAsJsonAsync(Root + "/undo-use", new { passId = pass.PassId });
+        Assert.That(undone.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.True);
+    }
+
+    [Test]
+    public async Task OverTheCapItSaysBusyAndGivesNoPass()
+    {
+        await TurnOnAsync(dailyCap: 1);
+        await RequestAsync("sam.example");
+        Assert.That(await RequestAsync("pippin.example"), Is.EqualTo(new GuardAnswerResponse("busy")));
+        Assert.That((await PostAsync<GuardAnswerResponse>("/check", new { ip = "30.0.0.1", server = Eu })).Answer, Is.EqualTo("busy"));
+    }
+
+    [TestCase("/check")]
+    [TestCase("/request")]
+    [TestCase("/use")]
+    [TestCase("/undo-use")]
+    public async Task OnlyTheSignupKeyWorks(string path)
+    {
+        using var none = _server.ClientWithKey(null);
+        using var create = _server.ClientWithKey(InvitationCodeServer.CreateKey);
+        Assert.That((await none.PostAsJsonAsync(Root + path, new { })).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That((await create.PostAsJsonAsync(Root + path, new { })).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test]
+    public async Task ARequestWithoutTheVisitorsAddressIsABadRequest()
+    {
+        var response = await _host.PostAsJsonAsync(Root + "/request", new { domain = "sam.example", server = Eu });
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+    }
+
+    [Test]
+    public async Task EveryVisitorOfOneHostIsNotHeldToOneAddresssRequestLimit()
+    {
+        for (var i = 0; i < 120; i++)
+        {
+            await PostAsync<GuardAnswerResponse>("/check", new { ip = "20.0.0.1", server = Eu });
+        }
+    }
+
+    [Test]
+    public async Task OnlyAdminsSeeThePage()
+    {
+        Assert.That((await _browser.GetAsync(Page)).StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
+        await SignInAsync(admin: false);
+        Assert.That((await _browser.GetAsync(Page)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
+    public async Task AnAdminSetsTheLimitsThenTurnsItOn()
+    {
+        await SignInAsync(admin: true);
+        var page = await GetPageAsync();
+        Assert.That(page, Does.Contain("Watch only").And.Contain("Set every limit to turn it on").And.Not.Contain("Turn on</button>"));
+
+        var saved = await PostFormAsync(Page, page,
+            [.. Limits, ("trusted_ips", "203.0.113.0/24\r\n20.0.0.9\r\n"), ("uncounted_servers", "Bleeding.example")]);
+        Assert.That(saved.StatusCode, Is.EqualTo(HttpStatusCode.Redirect), await saved.Content.ReadAsStringAsync());
+        page = await GetPageAsync();
+        Assert.That(page, Does.Contain("Turn on</button>").And.Contain("203.0.113.0/24"));
+
+        await PostFormAsync($"{Page}/mode", page, ("mode", "on"));
+        var settings = await Guard.GetSettingsAsync();
+        Assert.That(settings.Mode, Is.EqualTo(GuardMode.On));
+        Assert.That(settings.Limits.DailyCap, Is.EqualTo(2));
+        Assert.That(settings.TrustedIps, Is.EqualTo(new[] { "203.0.113.0/24", "20.0.0.9" }));
+        Assert.That(settings.UncountedServers, Is.EqualTo(new[] { "bleeding.example" }));
+        Assert.That((await Guard.ChangesAsync())[0].ChangedBy, Is.EqualTo(Frodo));
+
+        page = await GetPageAsync();
+        Assert.That(page, Does.Contain("Switch to Watch only").And.Contain(Frodo));
+    }
+
+    [Test]
+    public async Task ARefusedFormComesBackAsItWasTyped()
+    {
+        await SignInAsync(admin: true);
+        var refused = await PostFormAsync(Page, await GetPageAsync(), [.. Limits[1..], ("daily_cap", "77"), ("trusted_ips", "0.0.0.0/0")]);
+        var html = await refused.Content.ReadAsStringAsync();
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(html, Does.Contain("too wide to trust").And.Contain("value=\"77\"").And.Contain("0.0.0.0/0</textarea>"));
+        Assert.That((await Guard.GetSettingsAsync()).Limits, Is.EqualTo(new GuardLimits()));
+    }
+
+    [Test]
+    public async Task ItCannotBeTurnedOnByHandWithoutLimits()
+    {
+        await SignInAsync(admin: true);
+        await PostFormAsync($"{Page}/mode", await GetPageAsync(), ("mode", "on"));
+        Assert.That((await Guard.GetSettingsAsync()).Mode, Is.EqualTo(GuardMode.WatchOnly));
+        Assert.That((await _browser.PostAsync($"{Page}/mode", new FormUrlEncodedContent([new("mode", "on")]))).StatusCode,
+            Is.EqualTo(HttpStatusCode.BadRequest), "no antiforgery token");
+    }
+
+    [Test]
+    public async Task AnAdminConnectsAnIdentityPicksItsGroupAndTurnsTheAlertsOn()
+    {
+        _server.ChatIdentity.Accept(_server.YouAuthIdentity.Token, _server.YouAuthIdentity.SharedSecret);
+        var group = _server.ChatIdentity.AddGroup("Ops & <team>", Alerts, Frodo);
+        await SignInAsync(admin: true);
+        await ConnectChatAsync();
+        var page = await GetPageAsync(ChatPage);
+        Assert.That(page, Does.Contain("Ops &amp; &lt;team&gt;").And.Contain(Frodo).And.Not.Contain("Turn on</button>"));
+        await PostFormAsync($"{ChatPage}/enabled", page, ("enabled", "true"));
+        Assert.That((await Chat.StatusAsync())!.Enabled, Is.False, "there is no group yet");
+
+        await PostFormAsync($"{ChatPage}/group", page, ("group", group.ToString()));
+        await PostFormAsync($"{ChatPage}/test", page);
+        Assert.That(_server.ChatIdentity.Messages.Single().Text, Does.Contain("Test message"));
+        await PostFormAsync($"{ChatPage}/enabled", page, ("enabled", "true"));
+        await TurnOnAsync();
+        Assert.That(() => _server.ChatIdentity.Messages.Select(m => m.Text),
+            Has.Some.Contain("The sign-up guard is now on").After(5000, 50));
+        Assert.That(await GetPageAsync(), Does.Contain($"by {Alerts}."));
+
+        await PostFormAsync($"{ChatPage}/disconnect", page);
+        Assert.That(await Chat.StatusAsync(), Is.Null);
+        Assert.That(await GetPageAsync(ChatPage), Does.Contain("Connect an identity"));
+    }
+
+    [Test]
+    public async Task ChatGroupsThatCannotBeReadSayWhy()
+    {
+        await SignInAsync(admin: true);
+        await ConnectChatAsync();
+        _server.ChatIdentity.Refuse = HttpStatusCode.Forbidden;
+        Assert.That(await GetPageAsync(ChatPage), Does.Contain("Connect it again"));
+    }
+
+    [Test]
+    public async Task OnlyAdminsReachTheChatAlerts()
+    {
+        await SignInAsync(admin: false);
+        Assert.That((await _browser.GetAsync(ChatPage)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That((await _browser.GetAsync($"{ChatPage}/callback?state=x")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    [Test]
+    public async Task ALoginToTheUpgradePageCannotBeFinishedAsTheChatConnectionNorTheOtherWay()
+    {
+        await SignInAsync(admin: true);
+        var upgrade = await _browser.GetAsync($"/upgrade?id=sam.example&host={InvitationCodeServer.Hosts[0]}");
+        var upgradeAnswer = new Uri(_server.YouAuthIdentity.Authorize(Location(upgrade))).Query;
+        await _browser.GetAsync($"{ChatPage}/callback{upgradeAnswer}");
+        Assert.That(await Chat.StatusAsync(), Is.Null);
+
+        var connect = await PostFormAsync($"{ChatPage}/connect", await GetPageAsync(ChatPage), ("identity", Alerts));
+        var connectAnswer = new Uri(_server.YouAuthIdentity.Authorize(Location(connect))).Query;
+        var asked = _server.YouAuthIdentity.TokenRequests.Count;
+        var login = _server.Services.GetRequiredService<YouAuthLogin>();
+        var query = HttpUtility.ParseQueryString(connectAnswer);
+        var result = await login.CompleteAsync(query["state"], query["public_key"], query["salt"], null, null);
+        Assert.That(result.Error, Is.Not.Null);
+        Assert.That(_server.YouAuthIdentity.TokenRequests, Has.Count.EqualTo(asked));
+        await _browser.GetAsync($"{ChatPage}/callback{connectAnswer}");
+        Assert.That((await Chat.StatusAsync())!.Identity, Is.EqualTo(Alerts), "trying it the wrong way did not use it up");
+    }
+
+    [Test]
+    public async Task WhatTheIdentityIsCalledWithIsNotReadableInTheDatabase()
+    {
+        await SignInAsync(admin: true);
+        await ConnectChatAsync();
+        await using var connection = new SqliteConnection($"Data Source={_server.GuardDatabasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT secrets FROM signup_guard_chat;";
+        var stored = (string)(await command.ExecuteScalarAsync())!;
+        Assert.That(stored, Does.Not.Contain(Convert.ToBase64String(_server.YouAuthIdentity.Token)).And.Not.Contain(Alerts));
+    }
+
+    private const string ChatPage = $"{Page}/chat";
+    private const string Alerts = "alerts.example";
+
+    private ChatAlerts Chat => _server.Services.GetRequiredService<ChatAlerts>();
+
+    private static string Location(HttpResponseMessage response) => response.Headers.Location!.ToString();
+
+    private async Task ConnectChatAsync()
+    {
+        _server.ChatIdentity.Accept(_server.YouAuthIdentity.Token, _server.YouAuthIdentity.SharedSecret);
+        var redirect = await PostFormAsync($"{ChatPage}/connect", await GetPageAsync(ChatPage), ("identity", $" {Alerts.ToUpperInvariant()} "));
+        var callback = _server.YouAuthIdentity.Authorize(Location(redirect));
+        var done = await _browser.GetAsync(new Uri(callback).PathAndQuery);
+        Assert.That(Location(done), Does.StartWith($"{ChatPage}?done="));
+    }
+
+    private async Task<string> GetPageAsync(string path = Page)
+    {
+        var response = await _browser.GetAsync(path);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), html);
+        return html;
+    }
+
+    private async Task SignInAsync(bool admin)
+    {
+        _server.IdentityHosts.Serve(InvitationCodeServer.Hosts[0], Frodo, "free");
+        if (admin)
+        {
+            using var client = _server.ClientWithKey(InvitationCodeServer.CreateKey);
+            (await client.PutAsync($"/api/v1/admins/{Frodo}", null)).EnsureSuccessStatusCode();
+        }
+        var redirect = await _browser.GetAsync($"/upgrade?id={Frodo}&host={InvitationCodeServer.Hosts[0]}");
+        var callback = _server.YouAuthIdentity.Authorize(redirect.Headers.Location!.ToString());
+        Assert.That((await _browser.GetAsync(new Uri(callback).PathAndQuery)).StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
+    }
+
+    private async Task<HttpResponseMessage> PostFormAsync(string path, string page, params (string Name, string Value)[] fields)
+    {
+        var token = Regex.Match(page, "name=\"(?<name>__RequestVerificationToken)\" value=\"(?<value>[^\"]+)\"");
+        Assert.That(token.Success, Is.True, "the page has an antiforgery token");
+        var form = fields.Select(f => new KeyValuePair<string, string>(f.Name, f.Value))
+            .Append(new(token.Groups["name"].Value, HttpUtility.HtmlDecode(token.Groups["value"].Value)));
+        return await _browser.PostAsync(path, new FormUrlEncodedContent(form));
+    }
+}

@@ -23,6 +23,10 @@ public sealed class FakeYouAuthIdentity : HttpMessageHandler
 
     public ConcurrentQueue<(string Host, string Path)> TokenRequests { get; } = new();
 
+    /// <summary>What every login is given: the token's bytes, and the secret its calls are encrypted with</summary>
+    public byte[] Token { get; } = RandomNumberGenerator.GetBytes(33);
+    public byte[] SharedSecret { get; } = RandomNumberGenerator.GetBytes(16);
+
     /// <summary>
     /// What the identity does with the browser at the authorize URL when its owner is signed in and consents: makes
     /// its own key pair and salt, keeps the token for the exchange secret's digest, and sends the browser back to
@@ -31,11 +35,19 @@ public sealed class FakeYouAuthIdentity : HttpMessageHandler
     public string Authorize(string authorizeUrl)
     {
         var uri = new Uri(authorizeUrl);
-        Assert.That(uri.AbsolutePath, Is.EqualTo("/api/owner/v1/youauth/authorize"));
         var query = HttpUtility.ParseQueryString(uri.Query);
-        Assert.That(query["client_type"], Is.EqualTo("domain"));
-        Assert.That(new Uri(query["redirect_uri"]!).Host, Is.EqualTo(query["client_id"]),
-            "odin-core refuses a domain client whose redirect is not on its own domain");
+        if (query["client_type"] == "app")
+        {
+            Assert.That(uri.AbsolutePath, Is.EqualTo("/api/v2/youauth/authorize"));
+            Assert.That(Guid.TryParse(query["client_id"], out _), Is.True, "an app's client id is its app id");
+        }
+        else
+        {
+            Assert.That(uri.AbsolutePath, Is.EqualTo("/api/owner/v1/youauth/authorize"));
+            Assert.That(query["client_type"], Is.EqualTo("domain"));
+            Assert.That(new Uri(query["redirect_uri"]!).Host, Is.EqualTo(query["client_id"]),
+                "odin-core refuses a domain client whose redirect is not on its own domain");
+        }
 
         using var key = YouAuthCrypto.NewKey();
         var salt = RandomNumberGenerator.GetBytes(16);
@@ -51,7 +63,7 @@ public sealed class FakeYouAuthIdentity : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         TokenRequests.Enqueue((request.RequestUri!.Host, request.RequestUri.AbsolutePath));
-        if (request.Method != HttpMethod.Post || request.RequestUri.AbsolutePath != "/api/owner/v1/youauth/token")
+        if (request.Method != HttpMethod.Post || request.RequestUri.AbsolutePath is not ("/api/owner/v1/youauth/token" or "/api/v2/youauth/token"))
         {
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
@@ -63,8 +75,8 @@ public sealed class FakeYouAuthIdentity : HttpMessageHandler
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        var (sharedSecretIv, sharedSecretCipher) = YouAuthCrypto.SealGcm(secret, RandomNumberGenerator.GetBytes(16));
-        var (catIv, catCipher) = YouAuthCrypto.SealGcm(secret, RandomNumberGenerator.GetBytes(49));
+        var (sharedSecretIv, sharedSecretCipher) = YouAuthCrypto.SealGcm(secret, SharedSecret);
+        var (catIv, catCipher) = YouAuthCrypto.SealGcm(secret, Token);
         return new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = JsonContent.Create(new

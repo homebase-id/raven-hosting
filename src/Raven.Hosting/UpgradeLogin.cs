@@ -58,12 +58,21 @@ public record UpgradeLoginResult(string? Identity, string? HostHint, string? Err
     public static UpgradeLoginResult Failed(string error) => new(null, null, error);
 }
 
+/// <summary>An app this service signs in to an identity as, to act there: what the owner is shown and asked to allow</summary>
+/// <param name="PermissionRequest">odin-core <c>YouAuthAppParameters</c>, as JSON</param>
+public record YouAuthApp(Guid Id, string CallbackUrl, string PermissionRequest);
+
+/// <summary>What an app calls the identity with after signing in, or why it did not</summary>
+/// <param name="Token">The client access token, as it is sent: base64</param>
+public record YouAuthAppResult(string? Identity, string? Token, byte[]? SharedSecret, string? Error);
+
 /// <summary>
 /// Signs an identity's owner in with YouAuth, as a domain client, entirely on the server
 /// (odin-core docs/youauth-unified-authorization.md): <see cref="BeginAsync"/> is steps [010] and [030],
 /// <see cref="CompleteAsync"/> steps [090] to [150]. The identity is the one this service stored with the state
 /// when it began, never what the callback says: a completed token exchange with that identity is the proof its
-/// owner is here.
+/// owner is here. <see cref="BeginAppAsync"/> and <see cref="CompleteAppAsync"/> are the same as an app client, and keep
+/// the token.
 /// </summary>
 public class YouAuthLogin(
     YouAuthLoginStore store,
@@ -80,30 +89,48 @@ public class YouAuthLogin(
 
     private readonly IDataProtector _keyProtector = dataProtection.CreateProtector("youauth-login-private-key");
 
+    // Starts an app's states, so neither kind of login can be finished as the other: a domain's state, which anyone can
+    // get, must not connect their identity as an app. A state is base64url, which has no dot.
+    private const string AppStatePrefix = "app.";
+
     /// <summary>
     /// Makes a key pair and a single-use state for <paramref name="identity"/>, and returns the identity's authorize
     /// URL to send the browser to
     /// </summary>
-    public async Task<string> BeginAsync(string identity, string? hostHint)
-    {
-        using var key = YouAuthCrypto.NewKey();
-        var state = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        var protectedKey = Convert.ToBase64String(_keyProtector.Protect(key.ExportECPrivateKey()));
-        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
-        await store.SaveAsync(state, identity, hostHint, protectedKey, now + (long)StateLifetime.TotalMilliseconds, now);
-
-        var query = new Dictionary<string, string>
+    public Task<string> BeginAsync(string identity, string? hostHint) =>
+        BeginAsync(identity, hostHint, "", "/api/owner/v1/youauth/authorize", new Dictionary<string, string>
         {
             ["client_id"] = options.PublicDomain,
             ["client_type"] = "domain",
             ["client_info"] = "",
             ["redirect_uri"] = options.CallbackUrl,
             ["permission_request"] = "",
-            ["public_key"] = YouAuthCrypto.PublicKeyJwkBase64Url(key),
-            ["state"] = state,
-            ["cipher"] = YouAuthCrypto.CipherAesGcm,
-        };
-        return $"https://{identity}/api/owner/v1/youauth/authorize?" +
+        });
+
+    /// <summary>As <see cref="BeginAsync(string, string?)"/>, for an app: the owner is asked to install it the first time</summary>
+    public Task<string> BeginAppAsync(string identity, YouAuthApp app) =>
+        BeginAsync(identity, null, AppStatePrefix, "/api/v2/youauth/authorize", new Dictionary<string, string>
+        {
+            ["client_id"] = app.Id.ToString(),
+            ["client_type"] = "app",
+            ["client_info"] = "",
+            ["redirect_uri"] = app.CallbackUrl,
+            ["permission_request"] = app.PermissionRequest,
+        });
+
+    private async Task<string> BeginAsync(string identity, string? hostHint, string statePrefix, string authorizePath,
+        Dictionary<string, string> query)
+    {
+        using var key = YouAuthCrypto.NewKey();
+        var state = statePrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var protectedKey = Convert.ToBase64String(_keyProtector.Protect(key.ExportECPrivateKey()));
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        await store.SaveAsync(state, identity, hostHint, protectedKey, now + (long)StateLifetime.TotalMilliseconds, now);
+
+        query["public_key"] = YouAuthCrypto.PublicKeyJwkBase64Url(key);
+        query["state"] = state;
+        query["cipher"] = YouAuthCrypto.CipherAesGcm;
+        return $"https://{identity}{authorizePath}?" +
                string.Join("&", query.Select(q => $"{q.Key}={Uri.EscapeDataString(q.Value)}"));
     }
 
@@ -114,7 +141,31 @@ public class YouAuthLogin(
     public async Task<UpgradeLoginResult> CompleteAsync(string? state, string? publicKey, string? salt, string? error,
         string? errorDescription)
     {
-        var login = string.IsNullOrEmpty(state)
+        var done = await CompleteAsync(false, state, publicKey, salt, error, errorDescription);
+        return done.Error != null
+            ? UpgradeLoginResult.Failed(done.Error)
+            : new UpgradeLoginResult(done.Login!.Identity, done.Login.HostHint, null);
+    }
+
+    /// <summary>As <see cref="CompleteAsync(string?, string?, string?, string?, string?)"/>, for a login begun as an app</summary>
+    public async Task<YouAuthAppResult> CompleteAppAsync(string? state, string? publicKey, string? salt, string? error,
+        string? errorDescription)
+    {
+        var done = await CompleteAsync(true, state, publicKey, salt, error, errorDescription);
+        return done.Error != null
+            ? new YouAuthAppResult(null, null, null, done.Error)
+            : new YouAuthAppResult(done.Login!.Identity, Convert.ToBase64String(done.Token!), done.SharedSecret, null);
+    }
+
+    private record Completed(YouAuthLoginState? Login, byte[]? Token, byte[]? SharedSecret, string? Error)
+    {
+        public static Completed Failed(string error) => new(null, null, null, error);
+    }
+
+    private async Task<Completed> CompleteAsync(bool app, string? state, string? publicKey, string? salt, string? error,
+        string? errorDescription)
+    {
+        var login = string.IsNullOrEmpty(state) || state.StartsWith(AppStatePrefix, StringComparison.Ordinal) != app
             ? null
             : await store.TakeAsync(state, time.GetUtcNow().ToUnixTimeMilliseconds());
 
@@ -122,19 +173,19 @@ public class YouAuthLogin(
         {
             logger.LogInformation("YouAuth for {identity} came back with {error}: {description}",
                 login?.Identity ?? "(unknown)", error, errorDescription);
-            return UpgradeLoginResult.Failed(error == "cancelled-by-user"
+            return Completed.Failed(error == "cancelled-by-user"
                 ? "You cancelled signing in."
                 : "Your identity did not let you sign in" + (string.IsNullOrWhiteSpace(errorDescription) ? "." : $": {errorDescription}"));
         }
 
         if (login == null)
         {
-            return UpgradeLoginResult.Failed("This sign-in link has expired or was already used. Please start again.");
+            return Completed.Failed("This sign-in link has expired or was already used. Please start again.");
         }
 
         if (string.IsNullOrEmpty(publicKey) || string.IsNullOrEmpty(salt))
         {
-            return UpgradeLoginResult.Failed("Your identity's answer was incomplete. Please start again.");
+            return Completed.Failed("Your identity's answer was incomplete. Please start again.");
         }
 
         try
@@ -144,33 +195,33 @@ public class YouAuthLogin(
             var exchangeSecret = YouAuthCrypto.ExchangeSecret(key, publicKey, Convert.FromBase64String(salt));
 
             using var response = await httpClientFactory.CreateClient(HttpClientName).PostAsJsonAsync(
-                $"https://{login.Identity}/api/owner/v1/youauth/token",
+                $"https://{login.Identity}/api/{(app ? "v2" : "owner/v1")}/youauth/token",
                 new Dictionary<string, string> { ["secret_digest"] = YouAuthCrypto.SecretDigest(exchangeSecret) });
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 logger.LogWarning("YouAuth token exchange with {identity} answered {status}", login.Identity, (int)response.StatusCode);
-                return UpgradeLoginResult.Failed("Your identity did not confirm the sign-in. Please start again.");
+                return Completed.Failed("Your identity did not confirm the sign-in. Please start again.");
             }
 
             var token = await response.Content.ReadFromJsonAsync<TokenResponse>(JsonSerializerOptions.Web)
                         ?? throw new CryptographicException("No token");
 
             // Opening both fields authenticates them: GCM fails on a wrong key or any changed byte
-            YouAuthCrypto.OpenGcm(token.Cipher, exchangeSecret,
+            var sharedSecret = YouAuthCrypto.OpenGcm(token.Cipher, exchangeSecret,
                 Convert.FromBase64String(token.Base64SharedSecretIv ?? ""),
                 Convert.FromBase64String(token.Base64SharedSecretCipher ?? ""));
-            YouAuthCrypto.OpenGcm(token.Cipher, exchangeSecret,
+            var clientAuthToken = YouAuthCrypto.OpenGcm(token.Cipher, exchangeSecret,
                 Convert.FromBase64String(token.Base64ClientAuthTokenIv ?? ""),
                 Convert.FromBase64String(token.Base64ClientAuthTokenCipher ?? ""));
 
-            logger.LogInformation("{identity} signed in to the upgrade page", login.Identity);
-            return new UpgradeLoginResult(login.Identity, login.HostHint, null);
+            logger.LogInformation("{identity} signed in{as}", login.Identity, app ? " for the chat alerts" : " to the upgrade page");
+            return new Completed(login, clientAuthToken, sharedSecret, null);
         }
         catch (Exception e) when (e is CryptographicException or FormatException or JsonException or HttpRequestException
                                       or TaskCanceledException or KeyNotFoundException or InvalidOperationException)
         {
             logger.LogWarning(e, "YouAuth sign-in for {identity} failed", login.Identity);
-            return UpgradeLoginResult.Failed("We could not confirm the sign-in with your identity. Please start again.");
+            return Completed.Failed("We could not confirm the sign-in with your identity. Please start again.");
         }
     }
 

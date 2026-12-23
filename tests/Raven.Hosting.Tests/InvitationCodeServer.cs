@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using Homebase.SignupGuard.Tests;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,16 +44,23 @@ public sealed class InvitationCodeServer(int requestsPerMinutePerIp = 100_000, b
     public const string PublicDomain = "invites.test.example";
 
     private readonly string _path = TempDatabase.NewPath();
+    private readonly string _guardPath = TempDatabase.NewPath();
 
     public FakeIdentityHosts IdentityHosts { get; } = new();
 
     /// <summary>The identities' YouAuth endpoints, faked</summary>
     public FakeYouAuthIdentity YouAuthIdentity { get; } = new();
 
+    /// <summary>The Chat drive of the identity the guard's alerts are posted as, faked</summary>
+    public FakeChatIdentity ChatIdentity { get; } = new();
+
     public MovableTime Time { get; } = new();
 
     /// <summary>The database file, for a test that puts in what the API would refuse, e.g. an older code</summary>
     public string DatabasePath => _path;
+
+    /// <summary>The sign-up guard's database file</summary>
+    public string GuardDatabasePath => _guardPath;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -62,6 +70,8 @@ public sealed class InvitationCodeServer(int requestsPerMinutePerIp = 100_000, b
         builder.UseSetting("RavenHosting:DatabasePath", _path);
         builder.UseSetting("RavenHosting:SignupApiKey", SignupKey);
         builder.UseSetting("RavenHosting:CreateApiKey", CreateKey);
+        builder.UseSetting("RavenHosting:SignupGuardDatabasePath", _guardPath);
+        builder.UseSetting("RavenHosting:NetworkListUrl", "");
         builder.UseSetting("RavenHosting:RequestsPerMinutePerIp", requestsPerMinutePerIp.ToString());
         for (var i = 0; i < Hosts.Length; i++)
         {
@@ -77,6 +87,7 @@ public sealed class InvitationCodeServer(int requestsPerMinutePerIp = 100_000, b
         {
             services.AddHttpClient(PlanService.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => IdentityHosts);
             services.AddHttpClient(YouAuthLogin.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => YouAuthIdentity);
+            services.AddHttpClient(ChatSecrets.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => ChatIdentity);
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Time);
         });
@@ -145,5 +156,6 @@ public sealed class InvitationCodeServer(int requestsPerMinutePerIp = 100_000, b
     {
         base.Dispose(disposing);
         TempDatabase.Delete(_path);
+        TempDatabase.Delete(_guardPath);
     }
 }

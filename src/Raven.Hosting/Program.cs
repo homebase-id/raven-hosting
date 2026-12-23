@@ -2,6 +2,8 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
+using Homebase.SignupGuard;
+using Homebase.SignupGuard.Chat;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -55,6 +57,34 @@ var analyticsDatabasePath = builder.Configuration["RavenHosting:AnalyticsDatabas
 builder.Services.AddSingleton(new AnalyticsStore(analyticsDatabasePath));
 builder.Services.AddSingleton<Analytics>();
 builder.Services.AddHostedService<AnalyticsWorker>();
+// The sign-up guard, in its own file beside the main one unless said otherwise (README, "Sign-up guard")
+var signupGuardDatabasePath = builder.Configuration["RavenHosting:SignupGuardDatabasePath"] is { Length: > 0 } guardPath
+    ? guardPath
+    : Path.Combine(Path.GetDirectoryName(databasePath) ?? "", "signup-guard.db");
+// Its alerts always go to the log, and to every IGuardAlertRecipient: the chat group an admin connected, if any
+builder.Services.AddSingleton<IChatSecrets, ChatSecrets>();
+builder.Services.AddSingleton(services => new ChatAlerts(signupGuardDatabasePath,
+    services.GetRequiredService<IHttpClientFactory>().CreateClient(ChatSecrets.HttpClientName),
+    services.GetRequiredService<IChatSecrets>(), services.GetRequiredService<TimeProvider>(),
+    services.GetRequiredService<ILogger<ChatAlerts>>()));
+builder.Services.AddSingleton<IGuardAlertRecipient>(services => services.GetRequiredService<ChatAlerts>());
+builder.Services.AddHttpClient(ChatSecrets.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15))
+    // Kept for as long as the service runs, so it looks the identity's address up again by itself
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        AllowAutoRedirect = false,
+    })
+    .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+builder.Services.AddSingleton(services => new SignupGuardService(signupGuardDatabasePath,
+    services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<SignupGuardService>>(),
+    services.GetServices<IGuardAlertRecipient>()));
+var networkListUrl = builder.Configuration["RavenHosting:NetworkListUrl"] ?? NetworkListOptions.DefaultUrl;
+builder.Services.AddSingleton(new NetworkListOptions(
+    Path.Combine(Path.GetDirectoryName(signupGuardDatabasePath) ?? "", "ip2asn-combined.tsv.gz"),
+    networkListUrl == "" ? null : new Uri(networkListUrl)));
+builder.Services.AddHostedService<SignupGuardWorker>();
+builder.Services.AddHttpClient(SignupGuardWorker.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(5));
 builder.Services.AddHttpClient(PlanService.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
 
 // The upgrade page: YouAuth logins in progress and the keys sealing them and its session cookie, in the database
@@ -158,6 +188,7 @@ SitePages.Map(app);
 AccountPages.Map(app);
 VerifyPages.Map(app);
 AdminPages.Map(app);
+SignupGuardApi.Map(app, new ApiKey(signupApiKey));
 
 // The reports filed on the site's report page, newest first
 app.MapGet(ReportApi.Root, async (int? sinceDays) =>

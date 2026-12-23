@@ -552,7 +552,8 @@ three groups:
   the subscription each has now; **Renewals**, paid subscriptions running out in 7, 30
   or 90 days or in their grace, with their owner, seats, auto-renew and any open invoice, and those moved back to
   free, with a CSV export; **Traffic**, the site's own page counts ([Traffic](#traffic)).
-- **Safety:** **Abuse reports**, filed on the site's `/report` page ("Report abuse").
+- **Safety:** **Abuse reports**, filed on the site's `/report` page ("Report abuse"); **Sign-up guard**, its limits and
+  whether it refuses anyone ([Sign-up guard](#sign-up-guard)).
 
 The overview shows how each group stands and the subscriptions that need a look. With Mollie on, a badge in the bar
 says **Mollie test mode** (no money moves) or **Mollie live**. **Checkout** (who may buy) is a
@@ -571,6 +572,77 @@ beta switch, not a tab: while it is closed, a strip under the menu says so and l
   an admin page's classes, run `./build-admin-css.sh` (it fetches Tailwind's standalone CLI, pinned and checksummed,
   into `.tools/`; no Node). CI fails when the committed stylesheet is not what the sources build
   (`./build-admin-css.sh --check`).
+
+## Sign-up guard
+
+Limits how many identities can be created, so nobody can mass-create junk ones. Its own library,
+`src/Homebase.SignupGuard`, which knows nothing of this service or the web. Creating an identity takes a **pass**, and
+only so many are given:
+
+| Limit | Counts | Over it |
+|---|---|---|
+| Daily and hourly cap | everyone, on every identity host | `busy` |
+| Address, in a day and in 30 days | one IP address; for IPv6 its /64 | `later` |
+| Subnet, in a day | `a.b.c.*`; for IPv6 the /48 | `busy` |
+| Network, in a day | one internet or hosting provider (AS number) | `busy` |
+
+- **Admins** set the limits on **Safety -> Sign-up guard** (`/admin/signup-guard`). There are no defaults. A new guard is
+  in **Watch only**: it counts and alerts but refuses nobody. It can be turned **On** once every limit is set. Trusted IP
+  addresses skip all but the caps; test servers' sign-ups are never refused or counted. Every change is kept with who
+  made it.
+- **Windows roll:** the last 24 hours, not the calendar day. A pass counts from when it is given, used or not. It works
+  once, for one name, for an hour (7 days for someone's own domain).
+- **Networks** come from [iptoasn.com](https://iptoasn.com)'s list (public domain), fetched weekly and searched here: no
+  visitor's address is sent anywhere. Without the list that one limit is skipped.
+- **Where:** its own SQLite file, `RavenHosting__SignupGuardDatabasePath`, by default `signup-guard.db` beside the main
+  database. **Back it up too:** it holds the limits. If it is lost, the guard starts again in Watch only, with no chat connected. Its tables are
+  made and changed by the numbered list in `GuardDatabase.Migrations`; add to it, never edit one that has shipped.
+- **How long:** sign-up records, which hold IP addresses and emails, are deleted after 90 days.
+
+### Alerts
+
+Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do not change:
+
+`SIGNUP_GUARD_ALERT event=daily_cap_half count=250 cap=500 region=createme.eu.example:200,createme.na.example:50 top_network=AS64500:180`
+
+Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale`, `not_configured`,
+`visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day
+(once an hour for the hourly cap); and `mode_changed` and `limit_changed`, every time.
+
+### Chat alerts
+
+They can also be posted to a Homebase chat group, by an identity that is a member of it. An admin sets this up on
+**Safety -> Sign-up guard -> Chat alerts** (`/admin/signup-guard/chat`):
+
+1. **Connect** the identity: its owner signs in there and allows the app **Raven Alerts**.
+2. Choose one of its groups, send a test message, and turn it on.
+
+- **Use an identity made only for this.** The app can read all of that identity's chats, which it needs to see who is in
+  the group. Every other member has to be connected to it.
+- **It ends after a year**, however much it is used. From 30 days before, an alert (`chat_connection_ending`, weekly)
+  says to connect it again; that keeps the group.
+- **The log has every alert too.** One that cannot be posted is tried three times, then logged as `event=chat_failed`
+  and shown on the page. It is not posted later. While alerts are on, the connection is checked once a day.
+- **What is stored**, in the guard's database: the identity, the group's id and name, and the token and secret the
+  identity is called with, encrypted with this service's own keys. Removing Raven Alerts at the identity makes them
+  useless.
+- **Code:** `src/Homebase.SignupGuard/Chat`, which follows chat-kmp's message format and odin-core's V2 drive API; the
+  sign-in is `ChatAlertsApp` and `YouAuthLogin`. It works while the Chat drive is a Server Share drive, and has to change
+  with it when it becomes Private.
+
+To send alerts anywhere else, register another `IGuardAlertRecipient` in `Program.cs`.
+
+### API (`/api/v1/signup-guard`, signup key)
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /check` | `ip`, `server` | `answer`: `pass`, `busy` or `later`. Only looks |
+| `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, gives the same one |
+| `POST /use` | `passId`, `domain` | `used`. In Watch only always true |
+| `POST /undo-use` | `passId` | 204; the pass can be used again |
+
+`ip` is the visitor's address and `server` the identity host's provisioning domain. A `passId` is a secret: whoever has it
+can use the pass.
 
 ## Traffic
 
@@ -596,6 +668,8 @@ more than 10,000 waiting, new ones are dropped and logged; a failed write is log
 
 | Key | Value |
 |---|---|
+| `RavenHosting__SignupGuardDatabasePath` | optional; the [sign-up guard](#sign-up-guard). Defaults to `signup-guard.db` beside the database |
+| `RavenHosting__NetworkListUrl` | optional; the sign-up guard's network list. Defaults to iptoasn.com's; empty: none, and no network limit |
 | `RavenHosting__DatabasePath` | required; e.g. `/data/invitation-codes.db`, on a persistent volume |
 | `RavenHosting__AnalyticsDatabasePath` | optional; the [traffic](#traffic) counts. Defaults to `analytics.db` beside the database |
 | `RavenHosting__SignupApiKey` | required; the signup key, for the identity hosts |
@@ -613,7 +687,8 @@ more than 10,000 waiting, new ones are dropped and logged; a failed write is log
 | `RavenHosting__Mollie__ApiKey` | optional, secret; a Mollie `test_` or `live_` API key. Neither Mollie setting: [payments](#payments) are off and the checkout is a test one; only one: startup fails |
 | `RavenHosting__Mollie__ProfileId` | required with the key; the website profile's `pfl_` Id, public |
 
-SQLite means **one instance**, and the database file should be backed up (the analytics file need not be).
+SQLite means **one instance**, and the database file and the sign-up guard's should be backed up (the analytics file need
+not be).
 
 Against junk traffic: a request without the right key is refused before its body is read, a body over 4 KB
 is a 413, and each client IP gets `RequestsPerMinutePerIp`. The client IP comes from Caddy's `X-Forwarded-For`,
