@@ -65,22 +65,47 @@ public sealed partial class SignupGuardService
     // Sign-up
     //
 
-    /// <summary>Whether this visitor could sign up now. Only looks: nothing is counted and no pass is given.</summary>
+    /// <summary>Whether this visitor could sign up now. No pass is given, and nothing counts towards a limit.</summary>
     /// <param name="passId">The pass they already have, if any: while it is good they can go on, whatever the limits are at</param>
     public async Task<GuardAnswer> CheckAsync(string? ip, string? server, string? passId = null)
     {
         var visitor = VisitorAddress.Parse(ip);
+        string? over;
         await using var connection = await _database.OpenAsync();
-        await using var transaction = connection.BeginTransaction(deferred: true);
-        var settings = await ReadSettingsAsync(connection);
-        if (NeverRefuses(settings, Server(server)) ||
-            await GoodPassAsync(connection, settings, passId, null, Server(server), Now) != null)
+        await using (connection.BeginTransaction(deferred: true))
         {
-            return GuardAnswer.Pass;
+            var settings = await ReadSettingsAsync(connection);
+            if (NeverRefuses(settings, Server(server)) ||
+                await GoodPassAsync(connection, settings, passId, null, Server(server), Now) != null)
+            {
+                return GuardAnswer.Pass;
+            }
+            over = await OverLimitAsync(connection, settings, visitor, _networks?.Find(visitor.Ip), Now);
         }
-        var over = await OverLimitAsync(connection, settings, visitor, _networks?.Find(visitor.Ip), Now);
+        if (over != null)
+        {
+            // They are not shown the form, so this is the only time they are heard of
+            using (await WriterAsync(default))
+            {
+                await CountRefusalAsync(connection, over, visitor, Server(server), Now);
+            }
+        }
         return AnswerFor(over);
     }
+
+    // By address and hour, not a row each, so a flood of refusals cannot fill the disk
+    private static Task CountRefusalAsync(SqliteConnection connection, string over, VisitorAddress visitor, string server, long now) =>
+        connection.ExecuteAsync(
+            """
+            INSERT INTO signup_guard_refusals (hour, over_limit, ip, server, times)
+            VALUES (@hour, @over,
+                CASE WHEN (SELECT COUNT(*) FROM signup_guard_refusals WHERE hour > @dayAgo) < @most
+                    THEN @ip ELSE 'other' END,
+                @server, 1)
+            ON CONFLICT DO UPDATE SET times = times + 1;
+            """,
+            ("@hour", now - now % (long)Hour.TotalMilliseconds), ("@over", over), ("@ip", visitor.Key),
+            ("@server", server), ("@dayAgo", Before(now, Day)), ("@most", MostKept));
 
     /// <summary>
     /// Gives a pass for the name, or says why not. Asked again with a pass that is still good for the name, or from the
@@ -119,18 +144,7 @@ public sealed partial class SignupGuardService
 
             if (over != null && settings.Mode == GuardMode.On)
             {
-                // Counted by address and hour, not a row each, so a flood of refusals cannot fill the disk
-                await connection.ExecuteAsync(
-                    """
-                    INSERT INTO signup_guard_refusals (hour, over_limit, ip, server, times)
-                    VALUES (@hour, @over,
-                        CASE WHEN (SELECT COUNT(*) FROM signup_guard_refusals WHERE hour > @dayAgo) < @most
-                            THEN @ip ELSE 'other' END,
-                        @server, 1)
-                    ON CONFLICT DO UPDATE SET times = times + 1;
-                    """,
-                    ("@hour", now - now % (long)Hour.TotalMilliseconds), ("@over", over), ("@ip", visitor.Key),
-                    ("@server", server), ("@dayAgo", Before(now, Day)), ("@most", MostKept));
+                await CountRefusalAsync(connection, over, visitor, server, now);
                 result = new GuardResult(AnswerFor(over));
             }
             else

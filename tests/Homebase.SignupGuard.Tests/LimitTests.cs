@@ -168,7 +168,7 @@ public class LimitTests : GuardTestBase
     }
 
     [Test]
-    public async Task CheckOnlyLooks()
+    public async Task CheckTakesNoRoomAndCountsWhoIsTurnedAway()
     {
         await Set(High with { DailyCap = 1 });
         for (var i = 0; i < 5; i++)
@@ -177,7 +177,7 @@ public class LimitTests : GuardTestBase
         }
         await Request("20.0.0.1");
         Assert.That(await Guard.CheckAsync("20.0.0.1", Eu), Is.EqualTo(GuardAnswer.Busy));
-        Assert.That((await Guard.UseOfLimitsAsync())[0], Is.EqualTo(new LimitUse("daily_cap", 1, null, 0)));
+        Assert.That((await Guard.UseOfLimitsAsync())[0], Is.EqualTo(new LimitUse("daily_cap", 1, null, 1)));
     }
 
     [TestCase("", Eu, "sam.example")]

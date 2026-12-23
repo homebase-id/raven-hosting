@@ -84,6 +84,20 @@ public class ReportTests : GuardTestBase
     }
 
     [Test]
+    public async Task VisitorsTurnedAwayWhenThePageLoadsAreInTheSummary()
+    {
+        await Set(High with { IpPerDay = 1 });
+        await Request("20.0.0.1");
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.That(await Guard.CheckAsync("20.0.0.1", Eu), Is.Not.EqualTo(GuardAnswer.Pass));
+        }
+        Time.Now = Tuesday.AddDays(1).AddHours(13);
+        await Guard.ReportAsync([]);
+        Assert.That(Reports("daily_summary").Single(), Does.Contain("over_limit=3"));
+    }
+
+    [Test]
     public async Task ACapThatStaysFullIsInTheNextDaysSummaryThoughNobodyAskedAgain()
     {
         await Set(High with { DailyCap = 2 });
