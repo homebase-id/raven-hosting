@@ -502,6 +502,9 @@ public sealed partial class SignupGuardService
         await transaction.CommitAsync();
     }
 
+    /// <summary>Alerts of something found outside the guard, each time</summary>
+    public void Alert(GuardAlert alert) => Raise([alert]);
+
     /// <summary>Alerts of something found outside the guard, at most once in the given time</summary>
     public async Task AlertAsync(string name, IReadOnlyList<(string Name, string Value)> fields, TimeSpan every)
     {

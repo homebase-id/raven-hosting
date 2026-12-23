@@ -270,6 +270,104 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task EachAbuseReportIsToldInTheChatGroupWithoutWhatTheyWrote()
+    {
+        _server.ChatIdentity.Accept(_server.YouAuthIdentity.Token, _server.YouAuthIdentity.SharedSecret);
+        var group = _server.ChatIdentity.AddGroup("Ops", Alerts, Frodo);
+        await SignInAsync(admin: true);
+        await ConnectChatAsync();
+        await Chat.ChooseGroupAsync(group, default);
+        await Chat.SetEnabledAsync(true);
+
+        await FileReportAsync();
+        await FileReportAsync();
+        Assert.That(() => _server.ChatIdentity.Messages.Select(m => m.Text).ToList(), Has.Count.EqualTo(2).After(5000, 50));
+        var messages = _server.ChatIdentity.Messages.Select(m => m.Text).ToList();
+        Assert.That(messages, Has.Some.Contain("New abuse report: #1").And.Some.Contain("New abuse report: #2"));
+        Assert.That(messages, Has.All.Contain($"https://{InvitationCodeServer.PublicDomain}/admin/reports").And.None.Contain("secret"));
+    }
+
+    [Test]
+    public async Task AFloodOfReportsDoesNotFloodTheAlerts()
+    {
+        var told = new List<string>();
+        var guard = new SignupGuardService(_server.GuardDatabasePath, _server.Time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SignupGuardService>.Instance, [new Recipient(told)]);
+        var alerts = new ReportAlerts(guard, new UpgradeOptions(InvitationCodeServer.PublicDomain, null), _server.Time);
+        for (var i = 1; i <= 50; i++)
+        {
+            alerts.Tell(i);
+        }
+        Assert.That(() => Told().Count, Is.EqualTo(ReportAlerts.MostPerHour + 1).After(5000, 50));
+        await Task.Delay(200);
+        Assert.That(Told().Count(e => e == "abuse_report"), Is.EqualTo(5));
+        Assert.That(Told().Count(e => e == "abuse_reports_many"), Is.EqualTo(1));
+
+        _server.Time.Offset += TimeSpan.FromHours(1);
+        alerts.Tell(51);
+        Assert.That(() => Told().Count(e => e == "abuse_report"), Is.EqualTo(6).After(5000, 50));
+
+        List<string> Told()
+        {
+            lock (told)
+            {
+                return [.. told];
+            }
+        }
+    }
+
+    private sealed class Recipient(List<string> told) : IGuardAlertRecipient
+    {
+        public Task SendAsync(GuardAlert alert, CancellationToken cancellationToken)
+        {
+            lock (told)
+            {
+                told.Add(alert.Event);
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    [Test]
+    public async Task AnAdminDeletesAReport()
+    {
+        await FileReportAsync();
+        await FileReportAsync();
+        await SignInAsync(admin: true);
+        var page = await GetPageAsync(ReportsPage);
+        Assert.That(page, Does.Contain("#1: secret").And.Contain("#2: secret"));
+
+        var done = await PostFormAsync($"{ReportsPage}/1/delete", page);
+        page = await GetPageAsync(Location(done));
+        Assert.That(page, Does.Contain("Report #1 is deleted").And.Not.Contain("#1: secret").And.Contain("#2: secret"));
+        Assert.That(await GetPageAsync(Location(await PostFormAsync($"{ReportsPage}/1/delete", page))), Does.Contain("There is no report #1 any more"));
+        Assert.That(Location(await PostFormAsync($"{ReportsPage}/1/delete", page, ("days", "7"))), Does.StartWith($"{ReportsPage}?days=7&"));
+        await FileReportAsync();
+        Assert.That(await GetPageAsync(ReportsPage), Does.Contain("#3: secret"), "a number is never used again");
+        Assert.That((await _browser.PostAsync($"{ReportsPage}/2/delete", new FormUrlEncodedContent([]))).StatusCode,
+            Is.EqualTo(HttpStatusCode.BadRequest), "no antiforgery token");
+    }
+
+    [Test]
+    public async Task OnlyAdminsDeleteReports()
+    {
+        await FileReportAsync();
+        await SignInAsync(admin: false);
+        var refused = await PostFormAsync($"{ReportsPage}/1/delete", await GetPageAsync("/report"));
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await _server.Services.GetRequiredService<ReportStore>().ListAsync(), Has.Count.EqualTo(1));
+    }
+
+    private const string ReportsPage = "/admin/reports";
+
+    private async Task FileReportAsync()
+    {
+        var filed = await PostFormAsync("/report", await GetPageAsync("/report"), ("ContactInfo", "secret@example.com"),
+            ("ContentType", "a secret post"), ("Violation", "secret"), ("ContentAuthor", "secret.example"), ("Evidence", "secret link"));
+        Assert.That(Location(filed), Is.EqualTo("/report?sent=true"));
+    }
+
+    [Test]
     public async Task ChatGroupsThatCannotBeReadSayWhy()
     {
         await SignInAsync(admin: true);

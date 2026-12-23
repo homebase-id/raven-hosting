@@ -102,6 +102,7 @@ builder.Services.AddHttpClient(YouAuthLogin.HttpClientName, client => client.Tim
 var reportMailOptions = ReportMailOptions.FromConfiguration(builder.Configuration, upgradeOptions);
 builder.Services.AddSingleton(reportMailOptions);
 builder.Services.AddSingleton<ReportMailer>();
+builder.Services.AddSingleton<ReportAlerts>();
 builder.Services.AddHttpClient(ReportMailer.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
 // Card payments by Mollie; off without RavenHosting:Mollie, and the checkout is the test one (README, "Payments")
 var mollieOptions = MollieOptions.FromConfiguration(builder.Configuration);

@@ -79,7 +79,7 @@ public static class SitePages
 
         // A filed report is stored for admins (raven.sh reports); the form is the antiforgery-checked kind
         app.MapPost("/report", async (HttpContext context, IFormCollection form, UpgradeOptions options,
-                ReportStore reports, ReportMailer mailer, TimeProvider time, IAntiforgery antiforgery,
+                ReportStore reports, ReportMailer mailer, ReportAlerts alerts, TimeProvider time, IAntiforgery antiforgery,
                 ILogger<ReportStore> logger) =>
             {
                 if (!options.Enabled)
@@ -104,6 +104,7 @@ public static class SitePages
                 var filedAt = time.GetUtcNow().ToUnixTimeMilliseconds();
                 var id = await reports.AddAsync(report, filedAt);
                 logger.LogWarning("Content report {id} filed; read it with raven.sh reports", id);
+                alerts.Tell(id);
 
                 // The report is kept already, so a mail that fails is logged and the person reporting still sees it sent
                 try

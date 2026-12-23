@@ -1,7 +1,7 @@
 @using Homebase.SignupGuard.Chat
 @* The sign-up guard's alerts in a chat group: connect an identity, choose one of its groups, test it, turn it on *@
 <AdminLayout Admin="Admin" Title="Chat alerts" Section="signup-guard">
-    <p class="mb-6 text-sm text-muted">Posts the <a class="link" href="@($"{AdminPages.Root}/signup-guard")">sign-up guard</a>'s alerts to a Homebase chat group, as an identity that is a member of it. The log always has them too.</p>
+    <p class="mb-6 text-sm text-muted">Posts the <a class="link" href="@($"{AdminPages.Root}/signup-guard")">sign-up guard</a>'s alerts and new <a class="link" href="@($"{AdminPages.Root}/reports")">abuse reports</a> to a Homebase chat group, as an identity that is a member of it. The log always has them too.</p>
 
     @if (Status == null)
     {
