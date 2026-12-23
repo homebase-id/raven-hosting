@@ -1128,7 +1128,7 @@ public static class AdminPages
                     error = e.Message;
                 }
             }
-            return await Show<AdminChatAlerts>(context, new { Status = status, Groups = groups }, error);
+            return await Show<AdminChatAlerts>(context, new { Status = status, Groups = groups, Hidden = await chat.HiddenAsync() }, error);
         });
 
         admin.MapPost("/signup-guard/chat/connect", async (HttpContext context, IFormCollection form, YouAuthLogin login,
@@ -1165,6 +1165,12 @@ public static class AdminPages
             var group = await chat.ChooseGroupAsync(id, context.RequestAborted);
             Log(context, "chose the chat group {Group} for the sign-up guard's alerts", group.Id);
             return $"Alerts go to {group.Name}.";
+        });
+        MapChat("choices", async (context, form, chat) =>
+        {
+            await chat.ShowOnlyAsync([.. form["show"].OfType<string>()]);
+            Log(context, "changed what is posted to the chat group");
+            return "Saved.";
         });
         MapChat("test", async (context, _, chat) =>
         {

@@ -1,7 +1,7 @@
 @using Homebase.SignupGuard.Chat
 @* The sign-up guard's alerts in a chat group: connect an identity, choose one of its groups, test it, turn it on *@
 <AdminLayout Admin="Admin" Title="Chat alerts" Section="signup-guard">
-    <p class="mb-6 text-sm text-muted">Posts the <a class="link" href="@($"{AdminPages.Root}/signup-guard")">sign-up guard</a>'s alerts and new <a class="link" href="@($"{AdminPages.Root}/reports")">abuse reports</a> to a Homebase chat group, as an identity that is a member of it. The log always has them too.</p>
+    <p class="mb-6 text-sm text-muted">Posts the <a class="link" href="@($"{AdminPages.Root}/signup-guard")">sign-up guard</a>'s alerts, new identities, plans bought and new <a class="link" href="@($"{AdminPages.Root}/reports")">abuse reports</a> to a Homebase chat group, as an identity that is a member of it.</p>
 
     @if (Status == null)
     {
@@ -83,6 +83,32 @@
         }
 
         <section class="panel mt-6">
+            <h2 class="panel-title">What is posted</h2>
+            <form method="post" action="@($"{ChatAlertsApp.Path}/choices")">
+                <Csrf Admin="Admin" />
+                <ul class="divide-y divide-line">
+                    @foreach (var kind in ChatChoices.Kinds)
+                    {
+                        <li class="py-3">
+                            <label class="check"><input type="checkbox" name="show" value="@kind.Name" checked="@(!Hidden.Contains(kind.Name))"> @kind.Label</label>
+                            @if (kind.Details.Count > 0)
+                            {
+                                <div class="ml-7 mt-2 space-y-1">
+                                    @foreach (var detail in kind.Details)
+                                    {
+                                        <label class="check font-normal"><input type="checkbox" name="show" value="@kind.NameOf(detail)" checked="@(!Hidden.Contains(kind.NameOf(detail)))"> @detail.Label</label>
+                                    }
+                                </div>
+                            }
+                        </li>
+                    }
+                </ul>
+                <p class="mt-3 text-sm text-muted">A new identity is posted five minutes after it signs up, and at most @ChatNews.MostSignupsPerHour an hour one by one. That this connection is about to end is always posted.</p>
+                <button type="submit" class="btn mt-4">Save</button>
+            </form>
+        </section>
+
+        <section class="panel mt-6">
             <h2 class="panel-title">Connection</h2>
             <p class="mb-4 text-sm text-muted">@Status.Identity, connected @AdminForm.Day(Status.ConnectedAt) by @Status.ConnectedBy. It ends on @AdminForm.Day(Status.EndsAt); connect it again before then.</p>
             @ConnectForm(Status.Identity)
@@ -100,6 +126,9 @@
 
     /// <summary>Null when no identity is connected</summary>
     [Parameter] public ChatStatus? Status { get; set; }
+
+    /// <summary>What an admin chose not to have posted</summary>
+    [Parameter] public IReadOnlySet<string> Hidden { get; set; } = new HashSet<string>();
 
     /// <summary>The groups to choose from; null when not choosing, or they could not be read</summary>
     [Parameter] public List<ChatGroup>? Groups { get; set; }

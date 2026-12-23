@@ -14,6 +14,12 @@ public sealed record ChatGroup(Guid Id, string Name, IReadOnlyList<string> Membe
 /// <param name="passing">Whether trying again shortly may work</param>
 public sealed class ChatException(string message, bool passing = false, Exception? inner = null) : Exception(message, inner)
 {
+    /// <summary>The identity's server said it did not take it</summary>
+    public bool NotTaken { get; init; }
+
+    /// <summary>A try to send the message got no clear answer, so it may be there</summary>
+    public bool MaybePosted { get; set; }
+
     public bool Passing => passing;
 }
 

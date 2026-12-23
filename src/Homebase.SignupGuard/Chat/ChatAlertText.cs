@@ -3,7 +3,7 @@ namespace Homebase.SignupGuard.Chat;
 /// <summary>An alert as a chat message, in markdown</summary>
 internal static class ChatAlertText
 {
-    public const string Test = "**Test message**\nSign-up guard alerts and new abuse reports will be posted here.";
+    public const string Test = "**Test message**\nWhat you choose on the Chat alerts page will be posted here.";
 
     // Room for the message's JSON around it and its encryption, under the 7,000 bytes a message's header may hold; a
     // character can take six bytes there
@@ -25,7 +25,14 @@ internal static class ChatAlertText
             "limit_changed" => $"**A sign-up limit changed**\n{Plain(Field("limit"))}: {Plain(Field("old"))} to {Plain(Field("new"))}, by {Plain(Field("by"))}.",
             "limit_reset" => $"**A sign-up limit was reset**\n{Plain(Field("limit"))} counts from zero again, by {Plain(Field("by"))}.",
             "abuse_report" => $"🚩 **New abuse report: #{Plain(Field("id"))}**\nRead it at {Field("read_at")}",
-            "abuse_reports_many" => $"🚩 **More abuse reports are coming in**\nThey are not all posted here for the next hour. Read them at {Field("read_at")}",
+            "abuse_reports_many" => $"🚩 **More abuse reports are coming in**\nThey are not all posted here for now. Read them at {Field("read_at")}",
+            GuardAlert.NewIdentity => Titled("🆕", "New identity", "identity") + Line("Plan", "plan") +
+                Line("Invitation code", "code", fields.TryGetValue("uses_left", out var left) ? $" (uses left: {Plain(left)})" : "") +
+                Line("Code from", "code_from") + Line("Server", "server", Field("test") == "yes" ? " (test server)" : "") + Link(),
+            GuardAlert.NewIdentitiesMany => "🆕 **More new identities are coming in**\nThey are not all posted here for now.",
+            GuardAlert.PurchasesMany => "💳 **More plans are being bought**\nThey are not all posted here for now.",
+            GuardAlert.Purchase => Titled("💳", "Plan bought", "plan") + Line("By", "identity") + Line("Price", "price") +
+                Line("Paid by", "paid_by") + Line("Plan before", "was") + Link(),
             "network_list_stale" => "**The list of internet providers is missing or old**\nThe limit per provider may not work well until it is fetched again.",
             "not_configured" => "**The sign-up guard has limits that are not set**\nSet them on the Sign-up guard admin page.",
             "visitor_ip_private" => "**The sign-up guard sees private addresses instead of visitors' own**\nThe limits per address do not work until this is fixed.",
@@ -41,6 +48,13 @@ internal static class ChatAlertText
             _ => Plain(alert.ToString()),
         };
         return text.Length <= MostCharacters ? text : text[..(MostCharacters - 1)] + "…";
+
+        // Those an admin chose to leave out are not there
+        string Titled(string icon, string title, string name) =>
+            fields.TryGetValue(name, out var value) ? $"{icon} **{title}: {Plain(value)}**" : $"{icon} **{title}**";
+        string Line(string label, string name, string after = "") =>
+            fields.TryGetValue(name, out var value) ? $"\n{label}: {Plain(value)}{after}" : "";
+        string Link() => fields.TryGetValue("link", out var link) ? $"\n{link}" : "";
 
         string New() => Field("new") == "1" ? "1 new identity" : $"{Plain(Field("new"))} new identities";
         string Servers() => Field("region") == "none" ? "" : $"By server: {Plain(Field("region").Replace(",", ", ").Replace(":", " "))}. ";

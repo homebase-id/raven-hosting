@@ -234,6 +234,8 @@ public sealed partial class SignupGuardService
                 ON CONFLICT DO NOTHING;
                 """, ("@domain", Domain(domain)), ("@server", Server(server)), ("@now", Now), ("@id", passId));
         }
+        await NoteSignupAsync(connection, Domain(domain), null, passId,
+            [("server", Server(server)), ("test", IsCounted(settings, Server(server)) ? "no" : "yes")]);
         await transaction.CommitAsync();
         return true;
     }
@@ -251,6 +253,7 @@ public sealed partial class SignupGuardService
             UPDATE signup_guard_passes SET used_at = NULL, expires_at = max(expires_at, min(longest_until, @retry))
             WHERE id = @id AND domain = @domain AND server = @server AND used_at IS NOT NULL;
             DELETE FROM signup_guard_identities WHERE domain = @domain AND server = @server AND pass_id IS @id;
+            DELETE FROM signup_guard_news WHERE event = 'new_identity' AND identity = @domain AND pass_id IS @id;
             """,
             ("@id", passId), ("@domain", Domain(domain)), ("@server", Server(server)), ("@retry", Now + (long)RetryTime.TotalMilliseconds));
     }

@@ -296,7 +296,10 @@ internal sealed class ChatClient(HttpClient http, ChatCredentials credentials)
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
                 new ChatException($"{credentials.Identity} does not accept the connection any more. Connect it again."),
             HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError =>
-                new ChatException($"{credentials.Identity} answered {(int)status}.", passing: true),
+                new ChatException($"{credentials.Identity} answered {(int)status}.", passing: true)
+                {
+                    NotTaken = status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable,
+                },
             _ => new ChatException($"{credentials.Identity} refused it ({(int)status}{(ErrorCode(answer) is { } code ? $", {code}" : "")})."),
         };
     }

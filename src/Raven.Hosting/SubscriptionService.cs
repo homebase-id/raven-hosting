@@ -50,6 +50,7 @@ public class SubscriptionService(
     PlanService plans,
     PlanStore planStore,
     PaymentStore payments,
+    ChatNews news,
     TimeProvider time,
     ILogger<SubscriptionService> logger)
 {
@@ -135,6 +136,15 @@ public class SubscriptionService(
     public async Task<Subscription> BuyAsync(string owner, Plan plan, PlanPrice price, string? host, string paidBy,
         string? reference = null, string? madeBy = null)
     {
+        var (bought, was) = await BuyOrChangeAsync(owner, plan, price, host, paidBy, reference, madeBy);
+        await news.BoughtAsync(owner, plan, price, paidBy, was);
+        return bought;
+    }
+
+    // Also the name of the plan it replaces, if any
+    private async Task<(Subscription Bought, string? Was)> BuyOrChangeAsync(string owner, Plan plan, PlanPrice price, string? host, string paidBy,
+        string? reference, string? madeBy)
+    {
         await _lock.WaitAsync();
         try
         {
@@ -147,7 +157,7 @@ public class SubscriptionService(
                     BillingTerm.Name(price.Months), created.Id, paidBy);
                 await AddSeatAsync(created, owner, ShareForNewSeat(await ViewOfAsync(created)), host,
                     $"Bought {plan.Name}, {price.Text}");
-                return created;
+                return (created, null);
             }
 
             // A plan change: the members it has must fit the new one
@@ -201,7 +211,7 @@ public class SubscriptionService(
                 await AddSeatAsync(changed, owner, ShareForNewSeat(await ViewOfAsync(changed)), host,
                     $"Bought {plan.Name}, {price.Text}");
             }
-            return changed;
+            return (changed, oldName);
         }
         finally
         {

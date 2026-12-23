@@ -288,6 +288,172 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task ANewIdentityAndAPlanBoughtAreToldInTheChatGroup()
+    {
+        await PostingAsync();
+        var code = await _server.CreateCodeAsync(maxUses: 5, owner: "sam.example", source: "launch");
+        using var host = _server.ClientWithKey(InvitationCodeServer.SignupKey);
+        await PostAsync<GuardUseResponse>("/use", new { domain = "pippin.example", server = Eu });
+        (await host.PostAsJsonAsync($"{InvitationCodeServer.Root}/use", new { code = code.Code, identity = "pippin.example" })).EnsureSuccessStatusCode();
+        // This one fails, and is given back
+        (await host.PostAsJsonAsync($"{InvitationCodeServer.Root}/use", new { code = code.Code, identity = "merry.example" })).EnsureSuccessStatusCode();
+        (await host.PostAsJsonAsync($"{InvitationCodeServer.Root}/undo-use", new { code = code.Code })).EnsureSuccessStatusCode();
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Is.Empty, "not before its sign-up can have failed");
+
+        _server.Time.Offset += SignupGuardService.NewsDelay;
+        await News.SendAsync(default);
+        Assert.That(() => _server.ChatIdentity.Messages.Count, Is.EqualTo(1).After(5000, 50));
+        var link = $"https://{InvitationCodeServer.PublicDomain}/admin/subscriptions";
+        Assert.That(_server.ChatIdentity.Messages.Single().Text, Is.EqualTo(
+            $"🆕 **New identity: pippin.example**\nPlan: Free, 60 GB\nInvitation code: {code.Code} (uses left: 4)\n" +
+            $"Code from: sam.example (launch)\nServer: {Eu}\n{link}/pippin.example"));
+
+        var plan = (await _server.Services.GetRequiredService<PlanStore>().GetAsync("veterans"))!;
+        await _server.Services.GetRequiredService<SubscriptionService>().BuyAsync(Frodo, plan, plan.Prices.Single(p => p.Months == 12), null, "mollie");
+        await News.SendAsync(default);
+        Assert.That(() => _server.ChatIdentity.Messages.Select(m => m.Text), Has.Some.EqualTo(
+            $"💳 **Plan bought: Veterans, 1 TB**\nBy: {Frodo}\nPrice: $50 / year\nPaid by: card\n{link}/{Frodo}").After(5000, 50));
+    }
+
+    [Test]
+    public async Task AnAdminChoosesWhatIsPosted()
+    {
+        await PostingAsync();
+        var page = await GetPageAsync(ChatPage);
+        Assert.That(Regex.Matches(page, "name=\"show\"[^>]* checked"), Has.Count.EqualTo(ChatChoices.Names.Count()), "all of it at first");
+
+        await PostFormAsync($"{ChatPage}/choices", page, ("show", "new_identity"), ("show", "new_identity.server"));
+        page = await GetPageAsync(ChatPage);
+        Assert.That(Regex.Matches(page, "name=\"show\"[^>]* checked"), Has.Count.EqualTo(2));
+        await PostAsync<GuardUseResponse>("/use", new { domain = "pippin.example", server = Eu });
+        await FileReportAsync();
+        _server.Time.Offset += SignupGuardService.NewsDelay;
+        await News.SendAsync(default);
+        Assert.That(() => _server.ChatIdentity.Messages.Count, Is.EqualTo(1).After(5000, 50));
+        await Task.Delay(300);
+        Assert.That(_server.ChatIdentity.Messages.Single().Text, Is.EqualTo($"🆕 **New identity**\nServer: {Eu}"));
+    }
+
+    [Test]
+    public async Task AFloodOfSignupsDoesNotFloodTheChatGroup()
+    {
+        await PostingAsync();
+        for (var i = 0; i < ChatNews.MostSignupsPerHour + 5; i++)
+        {
+            await Guard.NoteSignupAsync($"name{i}.example", null, []);
+        }
+        _server.Time.Offset += SignupGuardService.NewsDelay;
+        await News.SendAsync(default);
+        Assert.That(() => _server.ChatIdentity.Messages.Count, Is.EqualTo(ChatNews.MostSignupsPerHour + 1).After(20000, 100));
+        Assert.That(_server.ChatIdentity.Messages.Count(m => m.Text.Contains("More new identities")), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task NewsWaitsWhileTheChatIdentityIsAwayAndIsGivenUpOnInTheEnd()
+    {
+        await PostingAsync();
+        _server.ChatIdentity.Refuse = HttpStatusCode.Forbidden;
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        Assert.That(await Guard.NextNewsAsync(), Is.Not.Null);
+        _server.ChatIdentity.Refuse = null;
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Is.Empty, "not at once");
+        _server.Time.Offset += TimeSpan.FromMinutes(15);
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(1));
+
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "merry.example", []);
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "sam.example", []);
+        _server.Time.Offset += TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1);
+        await News.SendAsync(default);
+        Assert.That(await Guard.NextNewsAsync(), Is.Null);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(1), "old news is not posted any more");
+    }
+
+    [Test]
+    public async Task NewsWhoseAnswerIsLostIsNotTriedForHours()
+    {
+        await PostingAsync();
+        _server.ChatIdentity.LoseEveryAnswer = true;
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        Assert.That(await Guard.NextNewsAsync(), Is.Null);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(3), "as often as an alert, at most");
+    }
+
+    [Test]
+    public async Task NewsRefusedByABusyServerWaits()
+    {
+        await PostingAsync();
+        _server.ChatIdentity.RefuseMessages = HttpStatusCode.ServiceUnavailable;
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        _server.ChatIdentity.RefuseMessages = null;
+        _server.Time.Offset += TimeSpan.FromMinutes(15);
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(1));
+    }
+
+    [Test]
+    public async Task NewsThatWaitedIsCountedByWhenItHappened()
+    {
+        await PostingAsync();
+        for (var i = 0; i < 40; i++)
+        {
+            await Guard.NoteNewsAsync(GuardAlert.Purchase, $"name{i}.example", []);
+            _server.Time.Offset += TimeSpan.FromMinutes(6);
+        }
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(40), "ten an hour, for four hours");
+    }
+
+    [Test]
+    public async Task WhatIsNotPostedTakesNoPlaceInTheHour()
+    {
+        await PostingAsync();
+        await Chat.SetEnabledAsync(false);
+        for (var i = 0; i < ChatNews.MostPurchasesPerHour + 5; i++)
+        {
+            await Guard.NoteNewsAsync(GuardAlert.Purchase, $"name{i}.example", []);
+        }
+        await News.SendAsync(default);
+        await Chat.SetEnabledAsync(true);
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages.Single().Text, Does.Contain("pippin.example"));
+    }
+
+    [Test]
+    public void ManyInAnHourAreSaidToBeManyOnceAnHour()
+    {
+        var time = new MovableTime();
+        var allowance = new HourlyAllowance(30, time);
+        var said = new List<Allowed>();
+        // One every 90 seconds, 40 an hour, for 5 hours
+        for (var i = 0; i < 200; i++)
+        {
+            said.Add(allowance.Next());
+            time.Offset += TimeSpan.FromSeconds(90);
+        }
+        Assert.That(said.Count(a => a == Allowed.SayMore), Is.InRange(4, 5));
+        Assert.That(said.Count(a => a == Allowed.Yes), Is.InRange(145, 160), "and thirty an hour are still told one by one");
+    }
+
+    private ChatNews News => _server.Services.GetRequiredService<ChatNews>();
+
+    private async Task PostingAsync()
+    {
+        _server.ChatIdentity.Accept(_server.YouAuthIdentity.Token, _server.YouAuthIdentity.SharedSecret);
+        var group = _server.ChatIdentity.AddGroup("Ops", Alerts, Frodo);
+        await SignInAsync(admin: true);
+        await ConnectChatAsync();
+        await Chat.ChooseGroupAsync(group, default);
+        await Chat.SetEnabledAsync(true);
+    }
+
+    [Test]
     public async Task AFloodOfReportsDoesNotFloodTheAlerts()
     {
         var told = new List<string>();

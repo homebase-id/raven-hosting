@@ -110,6 +110,23 @@ internal sealed class GuardDatabase
         );
         ALTER TABLE signup_guard_passes ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0;
         """,
+        // News on its way to the chat group, and what an admin chose not to have posted there
+        """
+        CREATE TABLE signup_guard_news (
+            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            event TEXT NOT NULL,
+            identity TEXT NOT NULL,
+            code TEXT NULL,
+            pass_id TEXT NULL,
+            fields TEXT NOT NULL,
+            noted_at INTEGER NOT NULL,
+            due_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX ix_signup_guard_news_new_identity ON signup_guard_news(identity) WHERE event = 'new_identity';
+        CREATE TABLE signup_guard_chat_hidden (
+            name TEXT NOT NULL PRIMARY KEY
+        );
+        """,
     ];
 
     private readonly string _path;
