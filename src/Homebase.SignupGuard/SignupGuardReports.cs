@@ -32,6 +32,8 @@ public sealed partial class SignupGuardService
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
         {
+            // Someone told to come back does not ask for a pass, so a cap that stays full is not noticed by sign-ups
+            await AddCapAlertsAsync(connection, await ReadSettingsAsync(connection), Now, reports);
             if (now >= today + ReportTime && await IsDueAsync(connection, GuardAlert.DailySummary, now - today, Now))
             {
                 reports.Add(await DailyAsync(connection, today, problems));

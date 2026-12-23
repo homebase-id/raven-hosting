@@ -85,11 +85,12 @@ internal sealed class GuardDatabase
         CREATE TABLE signup_guard_identities (
             domain TEXT NOT NULL PRIMARY KEY,
             server TEXT NOT NULL,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            pass_id TEXT NULL
         );
         CREATE INDEX ix_signup_guard_identities_created ON signup_guard_identities(created_at);
-        INSERT INTO signup_guard_identities (domain, server, created_at)
-            SELECT domain, server, MAX(used_at) FROM signup_guard_passes
+        INSERT INTO signup_guard_identities (domain, server, created_at, pass_id)
+            SELECT domain, server, MAX(used_at), id FROM signup_guard_passes
             WHERE used_at IS NOT NULL AND used_counted = 1 GROUP BY domain;
         CREATE TABLE signup_guard_problems (
             day INTEGER NOT NULL,
