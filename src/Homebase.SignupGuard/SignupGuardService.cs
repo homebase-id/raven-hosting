@@ -137,6 +137,17 @@ public sealed class SignupGuardService
     }
 
     /// <summary>
+    /// Whether the pass is good for the name, without using it. In Watch only nobody is refused, so having none is fine too.
+    /// </summary>
+    public async Task<bool> ValidateAsync(string? passId, string domain)
+    {
+        await using var connection = await _database.OpenAsync();
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        return await GoodPassAsync(connection, transaction, passId, Domain(domain), Now) != null ||
+               (await ReadSettingsAsync(connection, transaction)).Mode == GuardMode.WatchOnly;
+    }
+
+    /// <summary>
     /// Uses up the pass for the name, once. In Watch only nobody is refused, so having no good pass is fine too.
     /// </summary>
     public async Task<bool> UseAsync(string? passId, string domain)

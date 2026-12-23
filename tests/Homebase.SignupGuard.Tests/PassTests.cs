@@ -17,8 +17,24 @@ public class PassTests : GuardTestBase
     [TestCase(null)]
     [TestCase("")]
     [TestCase("made-up")]
-    public async Task NoPassNoIdentity(string? pass) =>
+    public async Task NoPassNoIdentity(string? pass)
+    {
+        Assert.That(await Guard.ValidateAsync(pass, "sam.example"), Is.False);
         Assert.That(await Guard.UseAsync(pass, "sam.example"), Is.False);
+    }
+
+    [Test]
+    public async Task ValidatingUsesNothingAndHoldsForItsOwnNameUntilUsedOrExpired()
+    {
+        var pass = (await Request("20.0.0.1")).PassId!;
+        Assert.That(await Guard.ValidateAsync(pass, "pippin.example"), Is.False);
+        Assert.That(await Guard.ValidateAsync(pass, " Sam.example "), Is.True);
+        Assert.That(await Guard.UseAsync(pass, "sam.example"), Is.True);
+        Assert.That(await Guard.ValidateAsync(pass, "sam.example"), Is.False);
+        await Guard.UndoUseAsync(pass);
+        Time.Now += SignupGuardService.PassLifetime;
+        Assert.That(await Guard.ValidateAsync(pass, "sam.example"), Is.False);
+    }
 
     [Test]
     public async Task APassUsedTwiceAtOnceWorksOnce()
@@ -73,6 +89,7 @@ public class PassTests : GuardTestBase
     public async Task InWatchOnlyNoPassIsNeeded()
     {
         await Set(High, GuardMode.WatchOnly);
+        Assert.That(await Guard.ValidateAsync(null, "sam.example"), Is.True);
         Assert.That(await Guard.UseAsync(null, "sam.example"), Is.True);
     }
 }

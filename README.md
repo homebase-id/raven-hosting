@@ -638,6 +638,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 |---|---|---|
 | `POST /check` | `ip`, `server` | `answer`: `pass`, `busy` or `later`. Only looks |
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, gives the same one |
+| `POST /validate` | `passId`, `domain` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only always true |
 | `POST /use` | `passId`, `domain` | `used`. In Watch only always true |
 | `POST /undo-use` | `passId` | 204; the pass can be used again |
 

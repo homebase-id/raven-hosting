@@ -16,6 +16,8 @@ public record GuardUndoUseRequest(string? PassId);
 /// <param name="Answer">pass, busy or later</param>
 public record GuardAnswerResponse(string Answer, string? PassId = null, long? ExpiresAt = null);
 
+public record GuardValidateResponse(bool Valid);
+
 public record GuardUseResponse(bool Used);
 
 /// <summary>
@@ -44,6 +46,9 @@ internal static class SignupGuardApi
                 request.InvitationCode));
             return new GuardAnswerResponse(Text(result.Answer), result.PassId, result.ExpiresAt);
         });
+
+        guardApi.MapPost("/validate", async (GuardUseRequest request, SignupGuardService guard) =>
+            new GuardValidateResponse(await guard.ValidateAsync(request.PassId, request.Domain ?? "")));
 
         guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard) =>
             new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain ?? "")));

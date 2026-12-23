@@ -75,7 +75,9 @@ public class SignupGuardTests
         Assert.That(await RequestAsync("sam.example", pass.PassId), Is.EqualTo(pass));
 
         var use = new { passId = pass.PassId, domain = "sam.example" };
+        Assert.That((await PostAsync<GuardValidateResponse>("/validate", use)).Valid, Is.True);
         Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.True);
+        Assert.That((await PostAsync<GuardValidateResponse>("/validate", use)).Valid, Is.False);
         Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.False);
         var undone = await _host.PostAsJsonAsync(Root + "/undo-use", new { passId = pass.PassId });
         Assert.That(undone.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
@@ -93,6 +95,7 @@ public class SignupGuardTests
 
     [TestCase("/check")]
     [TestCase("/request")]
+    [TestCase("/validate")]
     [TestCase("/use")]
     [TestCase("/undo-use")]
     public async Task OnlyTheSignupKeyWorks(string path)
