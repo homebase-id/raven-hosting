@@ -3,12 +3,17 @@ namespace Homebase.SignupGuard;
 /// <summary>Something the team should know: a cap filling up, a changed limit, a guard that is not set up</summary>
 /// <param name="Event">e.g. daily_cap_half. These and the field names never change once shipped: others read them.</param>
 /// <param name="Fields">What it is about, in the order to show it; counts and network numbers, never a visitor's
-/// address, email or name</param>
+/// address, email or name, except in the news, which is not logged</param>
 public sealed record GuardAlert(string Event, IReadOnlyList<(string Name, string Value)> Fields)
 {
     public const string DailySummary = "daily_summary";
     public const string WeeklySummary = "weekly_summary";
     public const string Milestone = "milestone";
+
+    // For the chat group only, as they say who (SignupGuardNews)
+    public const string NewIdentity = "new_identity";
+    public const string NewIdentitiesMany = "new_identities_many";
+    public const string Purchase = "purchase";
 
     /// <summary>How it is going, not something to act on: it has a log marker of its own</summary>
     public bool IsReport => Event is DailySummary or WeeklySummary or Milestone;

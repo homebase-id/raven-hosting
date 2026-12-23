@@ -98,6 +98,33 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         await UpdateAsync(status, "enabled = @enabled", ("@enabled", enabled));
     }
 
+    /// <summary>What is not posted: names from <see cref="ChatChoices"/></summary>
+    public async Task<IReadOnlySet<string>> HiddenAsync()
+    {
+        await using var connection = await _database.OpenAsync();
+        await using var command = connection.Command("SELECT name FROM signup_guard_chat_hidden;");
+        await using var reader = await command.ExecuteReaderAsync();
+        var hidden = new HashSet<string>();
+        while (await reader.ReadAsync())
+        {
+            hidden.Add(reader.GetString(0));
+        }
+        return hidden;
+    }
+
+    /// <summary>Posts only these from now on: names from <see cref="ChatChoices"/></summary>
+    public async Task ShowOnlyAsync(IReadOnlyCollection<string> shown)
+    {
+        await using var connection = await _database.OpenAsync();
+        await using var transaction = connection.BeginTransaction();
+        await connection.ExecuteAsync("DELETE FROM signup_guard_chat_hidden;");
+        foreach (var name in ChatChoices.Names.Except(shown))
+        {
+            await connection.ExecuteAsync("INSERT INTO signup_guard_chat_hidden (name) VALUES (@name);", ("@name", name));
+        }
+        await transaction.CommitAsync();
+    }
+
     /// <summary>Posts a message saying it is a test, whether alerts are on or not</summary>
     /// <returns>The members who cannot get it</returns>
     /// <exception cref="ChatException">Why it was not sent</exception>
@@ -107,13 +134,14 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     /// <summary>Posts the alert. One that cannot be sent is logged and shown to admins, never posted later.</summary>
     public async Task SendAsync(GuardAlert alert, CancellationToken cancellationToken)
     {
-        if (await ReadAsync() is not { Status.Enabled: true } stored)
+        if (await ReadAsync() is not { Status.Enabled: true } stored ||
+            ChatChoices.Shown(alert, await HiddenAsync()) is not { } shown)
         {
             return;
         }
         try
         {
-            await PostAsync(stored, ChatAlertText.For(alert), cancellationToken);
+            await PostAsync(stored, ChatAlertText.For(shown), cancellationToken);
         }
         catch (ChatException e)
         {

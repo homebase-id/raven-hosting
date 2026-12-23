@@ -103,6 +103,8 @@ var reportMailOptions = ReportMailOptions.FromConfiguration(builder.Configuratio
 builder.Services.AddSingleton(reportMailOptions);
 builder.Services.AddSingleton<ReportMailer>();
 builder.Services.AddSingleton<ReportAlerts>();
+builder.Services.AddSingleton<ChatNews>();
+builder.Services.AddHostedService<ChatNewsWorker>();
 builder.Services.AddHttpClient(ReportMailer.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
 // Card payments by Mollie; off without RavenHosting:Mollie, and the checkout is the test one (README, "Payments")
 var mollieOptions = MollieOptions.FromConfiguration(builder.Configuration);
@@ -223,7 +225,7 @@ signup.MapPost("/validate", async (CodeRequest request) =>
 // says who is signing up (identity) has them kept on the use, for the channel pages, and starts their subscription
 // here: a free one of the code's plan, with no end, set on the host by the grant worker once the identity is there.
 // Hosts that do not say leave it to the host alone.
-signup.MapPost("/use", async (CodeRequest request, ILogger<Program> logger, TimeProvider time) =>
+signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Program> logger, TimeProvider time) =>
 {
     var identity = DomainNames.Normalize(request.Identity);
     var code = await store.TryUseAsync(request.Code, identity);
@@ -252,12 +254,17 @@ signup.MapPost("/use", async (CodeRequest request, ILogger<Program> logger, Time
             logger.LogWarning(e, "Could not start {identity}'s subscription from code {code}", identity, code.Code);
         }
     }
+    if (identity != null)
+    {
+        await news.SignedUpAsync(identity, code, plan);
+    }
     return new UseResponse(true, UsedInvitationCode.From(code, plan));
 });
 
-signup.MapPost("/undo-use", async (CodeRequest request) =>
+signup.MapPost("/undo-use", async (CodeRequest request, ChatNews news) =>
 {
     await store.UndoUseAsync(request.Code);
+    await news.SignupFailedAsync(request.Code);
     return Results.NoContent();
 });
 
