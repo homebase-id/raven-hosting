@@ -244,7 +244,7 @@ public class VerificationService(
         var payments = await mollie.PaymentsOfAsync(check.CustomerId);
         if (payments.FirstOrDefault(p => p is { IsFinal: true, IsPaid: false }) is { } latest && latest.Id != check.MollieId)
         {
-            await store.SetProblemAsync(check.Id, latest.Id, latest.FailureReason);
+            await store.SetProblemAsync(check.Id, latest.Id, latest.Problem);
         }
         foreach (var failed in payments.Where(p => p is { IsFinal: true, IsPaid: false } && _logged.IsFirst(p.Id)))
         {

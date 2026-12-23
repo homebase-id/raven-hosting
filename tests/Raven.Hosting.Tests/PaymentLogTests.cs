@@ -26,6 +26,8 @@ public class PaymentLogTests
         /// <summary>Whose payments fail; the others have none</summary>
         public string DeclinedCustomer { get; set; } = "cst_1";
         public string PaymentId { get; set; } = "tr_1";
+        public string Status { get; set; } = "failed";
+        public string Details { get; set; } = """{"failureReason":"insufficient_funds","failureMessage":"Not enough money"}""";
 
         /// <summary>What it was for, in dollars</summary>
         public string Amount { get; set; } = "50.00";
@@ -34,8 +36,8 @@ public class PaymentLogTests
         {
             var path = request.RequestUri!.AbsolutePath;
             var payment = $$$"""
-                {"id":"{{{PaymentId}}}","status":"failed","customerId":"{{{DeclinedCustomer}}}","amount":{"currency":"USD","value":"{{{Amount}}}"},"metadata":{"payment":1},
-                "details":{"failureReason":"insufficient_funds","failureMessage":"Not enough money"} }
+                {"id":"{{{PaymentId}}}","status":"{{{Status}}}","customerId":"{{{DeclinedCustomer}}}","amount":{"currency":"USD","value":"{{{Amount}}}"},"metadata":{"payment":1},
+                "details":{{{Details}}} }
                 """;
             var body = path.EndsWith("/payments") && request.Method == HttpMethod.Post ? payment
                 : path.EndsWith("/payments") ? $$"""{"_embedded":{"payments":[{{(Declined && path.Contains($"/{DeclinedCustomer}/") ? payment : "")}}]} }"""
@@ -171,6 +173,32 @@ public class PaymentLogTests
         Assert.That(Logged("Error: Card check 1"), Has.Length.EqualTo(1));
         Assert.That(await NewsAsync(), Has.Length.EqualTo(1));
     }
+
+    [Test]
+    public async Task EachTryKeepsItsOwnReason()
+    {
+        _mollie.Declined = true;
+        await BuyAsync();
+        await CheckAsync();
+        await WorkAsync(3);
+        Assert.That(await ResultsAsync(), Is.All.EqualTo((AttemptResult.Failed, "Not enough money")));
+
+        // Another card, called off at the bank; one that ran out there; and one Mollie says nothing of
+        foreach (var (id, status, result, why) in new[]
+                 {
+                     ("tr_2", "canceled", AttemptResult.Canceled, null),
+                     ("tr_3", "expired", AttemptResult.Failed, "It ran out before the buyer confirmed it."),
+                     ("tr_4", "failed", AttemptResult.Failed, "Mollie gave no reason."),
+                 })
+        {
+            (_mollie.PaymentId, _mollie.Status, _mollie.Details) = (id, status, "{}");
+            await WorkAsync(1);
+            Assert.That(await ResultsAsync(), Is.All.EqualTo((result, (string?)why)), status);
+        }
+    }
+
+    private async Task<(AttemptResult, string?)[]> ResultsAsync() =>
+        [.. (await Get<PaymentAttempts>().LatestAsync(7)).Select(a => (a.Result, a.Why))];
 
     [Test]
     public async Task ASavedCardDeclinedAtOnceIsLoggedAndKept()

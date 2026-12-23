@@ -62,6 +62,17 @@ public record MolliePayment(string Id, string Status, string? FailureReason, lon
 {
     public bool IsPaid => Status == "paid";
 
+    /// <summary>What <see cref="Problem"/> says of one the buyer called off</summary>
+    public const string CanceledProblem = "Canceled by the buyer.";
+
+    /// <summary>Why it did not work, to keep and show an admin; null when it did, or Mollie does not say</summary>
+    public string? Problem => IsPaid ? null : FailureReason ?? Status switch
+    {
+        "canceled" => CanceledProblem,
+        "expired" => "It ran out before the buyer confirmed it.",
+        _ => null,
+    };
+
     /// <summary>Why it failed, for the log: "insufficient_funds (There is not enough money)"</summary>
     public string Why => (FailureCode, FailureReason) switch
     {

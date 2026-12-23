@@ -437,7 +437,7 @@ public class PaymentStore
         .ToDictionary(r => r.MolliePaymentId);
 
     public Task SetMollieIdAsync(long id, string mollieId, string status) =>
-        UpdateAsync(id, "mollie_id = @mollie, status = @status", ("@mollie", mollieId), ("@status", status));
+        UpdateAsync(id, "problem = CASE WHEN mollie_id IS @mollie THEN problem END, mollie_id = @mollie, status = @status", ("@mollie", mollieId), ("@status", status));
 
     public Task SetSessionIdAsync(long id, string sessionId) =>
         UpdateAsync(id, "session_id = @session", ("@session", sessionId));

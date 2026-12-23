@@ -593,7 +593,7 @@ public class PaymentService(
             }
             if (remote.Status != payment.Status || isNewTry)
             {
-                await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);
+                await store.SetStatusAsync(payment.Id, remote.Status, remote.Problem);
                 LogStatus(payment, remote);
             }
             if (!remote.IsPaid)
@@ -649,7 +649,7 @@ public class PaymentService(
         }
         if (remote.Status != payment.Status || isNewTry)
         {
-            await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);
+            await store.SetStatusAsync(payment.Id, remote.Status, remote.Problem);
             LogStatus(payment, remote);
         }
         if (payment.AppliedAt == null && remote.Status is "paid" or "authorized")

@@ -10,6 +10,9 @@ public enum AttemptResult
     NotFinished,
     Failed,
 
+    /// <summary>The buyer called it off</summary>
+    Canceled,
+
     /// <summary>The card form was sent, but Mollie made no payment</summary>
     GotNowhere,
 
@@ -34,6 +37,7 @@ public record PaymentAttempt(long At, string Identity, string What, long AmountC
         AttemptResult.Waiting => ("waiting", "warn"),
         AttemptResult.NotFinished => ("not finished", "plain"),
         AttemptResult.Failed => ("failed", "bad"),
+        AttemptResult.Canceled => ("canceled", "plain"),
         AttemptResult.GotNowhere => ("got nowhere", "bad"),
         AttemptResult.NotApplied => ("paid, not applied", "bad"),
         _ => ("refunded", "plain"),
@@ -52,6 +56,7 @@ public record PaymentAttempt(long At, string Identity, string What, long AmountC
             { StuckAt: not null, MollieId: null } => AttemptResult.GotNowhere,
             // A session that ran out with no payment on it was only looked at
             { Status: "expired", MollieId: null, Problem: null } => AttemptResult.NotFinished,
+            { Status: "canceled" } or { Status: "expired", Problem: MolliePayment.CanceledProblem } => AttemptResult.Canceled,
             _ when CardPayment.FailedStatuses.Contains(payment.Status) => AttemptResult.Failed,
             { Status: "new", SessionId: not null, SubmittedAt: null } => AttemptResult.NotFinished,
             _ => AttemptResult.Waiting,
@@ -72,6 +77,7 @@ public record PaymentAttempt(long At, string Identity, string What, long AmountC
         {
             { Status: CardCheckStatus.Verified } => AttemptResult.Paid,
             { Status: CardCheckStatus.CardUsed } => AttemptResult.Failed,
+            { MollieId: not null, Problem: MolliePayment.CanceledProblem } => AttemptResult.Canceled,
             { MollieId: not null } => AttemptResult.Failed,
             { StuckAt: not null } => AttemptResult.GotNowhere,
             { Status: CardCheckStatus.Open, SubmittedAt: not null } => AttemptResult.Waiting,
