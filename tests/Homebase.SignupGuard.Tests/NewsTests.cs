@@ -8,9 +8,10 @@ public class NewsTests : GuardTestBase
     {
         Time.Now += SignupGuardService.NewsDelay;
         var taken = new List<string>();
-        while (await Guard.TakeNewsAsync() is { } news)
+        while (await Guard.NextNewsAsync() is { } news)
         {
-            taken.Add(news.ToString());
+            taken.Add(news.Alert.ToString());
+            await Guard.NewsDoneAsync(news.Id);
         }
         return taken;
     }
@@ -21,7 +22,7 @@ public class NewsTests : GuardTestBase
         await Set(High, uncounted: ["test.example"]);
         await Guard.UseAsync(null, "sam.example", "test.example");
         await Guard.NoteSignupAsync("sam.example", "CODE", [("code", "CODE"), ("plan", "Free")]);
-        Assert.That(await Guard.TakeNewsAsync(), Is.Null);
+        Assert.That(await Guard.NextNewsAsync(), Is.Null);
         Assert.That(await TakeAsync(), Is.EqualTo(new[] { "event=new_identity identity=sam.example server=test.example test=yes code=CODE plan=Free" }));
         Assert.That(await TakeAsync(), Is.Empty);
         Assert.That(Logged.Copy(), Has.None.Contain("sam.example"), "it is not in the log");
@@ -35,7 +36,7 @@ public class NewsTests : GuardTestBase
         await Guard.UndoUseAsync(null, "sam.example", Eu);
         await Guard.NoteSignupAsync("pippin.example", "CODE", []);
         await Guard.NoteSignupAsync("merry.example", "CODE", []);
-        await Guard.ForgetSignupAsync("CODE", null);
+        await Guard.ForgetSignupAsync("CODE", "merry.example");
         await Set(High);
         await Guard.UseAsync(null, "refused.example", Eu);
         Assert.That(await TakeAsync(), Is.EqualTo(new[] { "event=new_identity identity=pippin.example" }));
@@ -74,10 +75,26 @@ public class NewsTests : GuardTestBase
     }
 
     [Test]
+    public async Task ARetryThatFailsIsNotToldThoughTheFirstUndoNeverCame()
+    {
+        await Set(High);
+        var first = (await Request("20.0.0.1")).PassId;
+        await Guard.UseAsync(first, "sam.example", Eu);
+        Time.Now += TimeSpan.FromMinutes(3);
+        var second = (await Request("30.0.0.1")).PassId;
+        await Guard.UseAsync(second, "sam.example", Eu);
+        await Guard.NoteSignupAsync("sam.example", "CODE", []);
+        Time.Now += TimeSpan.FromMinutes(3);
+        Assert.That(await Guard.NextNewsAsync(), Is.Null, "the retry has its own five minutes");
+        await Guard.UndoUseAsync(second, "sam.example", Eu);
+        Assert.That(await TakeAsync(), Is.Empty);
+    }
+
+    [Test]
     public async Task NewsWaitsThroughARestart()
     {
         await Guard.NoteNewsAsync(GuardAlert.Purchase, "sam.example", [("plan", "Veterans")]);
-        Assert.That((await NewGuard().TakeNewsAsync())!.ToString(), Is.EqualTo("event=purchase identity=sam.example plan=Veterans"));
+        Assert.That((await NewGuard().NextNewsAsync())!.Alert.ToString(), Is.EqualTo("event=purchase identity=sam.example plan=Veterans"));
     }
 
     [Test]

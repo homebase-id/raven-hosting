@@ -641,12 +641,13 @@ They can also be posted to a Homebase chat group, by an identity that is a membe
 2. Choose one of its groups, send a test message, and turn it on.
 
 - **What is posted** is chosen on that page, by kind and, for these two, by detail:
-  - **Each new identity** (`new_identity`): its name, plan, invitation code, who the code is from, and the server. It is told a
-    minute after its invitation code or pass was used, so one that fails and is given back within that time is not. After 30 in
+  - **Each new identity** (`new_identity`): its name, plan, invitation code, who the code is from, and the server. It is told
+    five minutes after its invitation code or pass was used, so one that fails and is given back within that time is not. After 30 in
     an hour comes a message that there are more, at most once an hour. The same goes for plans.
   - **Each plan bought** (`purchase`): who, the plan and the one before, the price and how it was paid. Renewals are not.
 
-  These two name people, so they are not in the log like the alerts.
+  These two name people, so they are not in the log like the alerts. When the chat identity cannot be reached they wait, and
+  are tried every 15 minutes for 6 hours.
 - **Use an identity made only for this.** The app can read all of that identity's chats, which it needs to see who is in
   the group. Every other member has to be connected to it.
 - **It ends after a year**, however much it is used. From 30 days before, an alert (`chat_connection_ending`, weekly)

@@ -265,8 +265,12 @@ signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Progra
 
 signup.MapPost("/undo-use", async (CodeRequest request, ChatNews news) =>
 {
-    await store.UndoUseAsync(request.Code);
-    await news.SignupFailedAsync(request.Code, request.Identity);
+    var named = DomainNames.Normalize(request.Identity);
+    var usedBy = await store.UndoUseAsync(request.Code, named);
+    if ((named ?? usedBy) is { } identity && InvitationCodeFormat.Normalize(request.Code) is { } code)
+    {
+        await news.SignupFailedAsync(code, identity);
+    }
     return Results.NoContent();
 });
 

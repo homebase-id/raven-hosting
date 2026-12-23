@@ -219,22 +219,29 @@ public class InvitationCodeStore
     //
 
     /// <summary>
-    /// Gives back the latest use, for a signup that failed after taking it.
+    /// Gives back a use, for a signup that failed after taking it: the latest of the identity's, or the latest of all when
+    /// the host does not say whose. Returns whose it was; null when that is not known, or there was none.
     /// </summary>
-    public async Task UndoUseAsync(string? input)
+    /// <param name="identity">Whose signup failed, normalized; null when the host does not say</param>
+    public async Task<string?> UndoUseAsync(string? input, string? identity = null)
     {
         var code = InvitationCodeFormat.Normalize(input);
         if (code == null)
         {
-            return;
+            return null;
         }
 
         await using var connection = await OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "DELETE FROM invitation_code_uses WHERE id = (SELECT MAX(id) FROM invitation_code_uses WHERE code = @code);";
+            """
+            DELETE FROM invitation_code_uses WHERE id = (SELECT id FROM invitation_code_uses WHERE code = @code
+                ORDER BY coalesce(identity = @identity, 0) DESC, id DESC LIMIT 1)
+            RETURNING identity;
+            """;
         command.Parameters.AddWithValue("@code", code);
-        await command.ExecuteNonQueryAsync();
+        command.Parameters.AddWithValue("@identity", (object?)identity ?? DBNull.Value);
+        return await command.ExecuteScalarAsync() as string;
     }
 
     //

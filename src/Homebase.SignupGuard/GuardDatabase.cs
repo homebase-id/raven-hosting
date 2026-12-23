@@ -119,6 +119,7 @@ internal sealed class GuardDatabase
             code TEXT NULL,
             pass_id TEXT NULL,
             fields TEXT NOT NULL,
+            noted_at INTEGER NOT NULL,
             due_at INTEGER NOT NULL
         );
         CREATE UNIQUE INDEX ix_signup_guard_news_new_identity ON signup_guard_news(identity) WHERE event = 'new_identity';
