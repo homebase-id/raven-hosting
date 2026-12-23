@@ -656,7 +656,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Only looks |
+| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Gives no pass, and counts only that someone was turned away |
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
 | `POST /use` | `passId`, `domain`, `server` | `used`. In Watch only, and for a test server, always true |
