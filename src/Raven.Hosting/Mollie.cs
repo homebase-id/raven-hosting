@@ -55,10 +55,20 @@ public class MollieOptions
 /// <param name="OurId">The payment's Id here, from the metadata we gave it; null when it has none</param>
 /// <param name="AmountCents">What it is for, in US cents; null when it is not in dollars</param>
 /// <param name="MandateId">The card saved with it, on the customer; null when none was</param>
+/// <param name="FailureCode">Mollie's code for why it failed, like insufficient_funds; FailureReason has the words</param>
 public record MolliePayment(string Id, string Status, string? FailureReason, long? OurId = null,
-    string? CustomerId = null, long? AmountCents = null, string? MandateId = null, bool IsChargedBack = false)
+    string? CustomerId = null, long? AmountCents = null, string? MandateId = null, bool IsChargedBack = false,
+    string? FailureCode = null)
 {
     public bool IsPaid => Status == "paid";
+
+    /// <summary>Why it failed, for the log: "insufficient_funds (There is not enough money)"</summary>
+    public string Why => (FailureCode, FailureReason) switch
+    {
+        (null, null) => "Mollie gave no reason",
+        ({ } code, { } words) when code != words => $"{code} ({words})",
+        var (code, words) => code ?? words!,
+    };
 
     /// <summary>It will never be paid</summary>
     public bool IsFinal => Status is "paid" or "canceled" or "expired" or "failed";
@@ -288,7 +298,8 @@ public class MollieClient(MollieOptions options, IHttpClientFactory httpClientFa
     {
         public MolliePayment ToPayment() =>
             new(Id, Status, Details?.FailureMessage ?? Details?.FailureReason ?? FailureReason,
-                OurId, CustomerId, Cents(Amount), MandateId, Cents(AmountChargedBack) > 0);
+                OurId, CustomerId, Cents(Amount), MandateId, Cents(AmountChargedBack) > 0,
+                Details?.FailureReason ?? FailureReason);
 
         private long? OurId =>
             Metadata is { ValueKind: JsonValueKind.Object } data && data.TryGetProperty("payment", out var id) &&

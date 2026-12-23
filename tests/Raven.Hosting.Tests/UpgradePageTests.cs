@@ -108,6 +108,21 @@ public class UpgradePageTests
     }
 
     [Test]
+    public async Task TheCardFormTellsHowItFares()
+    {
+        await SignInAsync();
+        var page = await _browser.GetStringAsync("/upgrade/checkout?plan=veterans&months=12");
+        async Task<HttpStatusCode> TellAsync(string from, string what) =>
+            (await PostFormAsync(CardFormEvents.Path, page, ("page", from), ("event", what), ("problem", "4242 4242 4242 4242\nx"))).StatusCode;
+        Assert.That(await TellAsync("/upgrade/checkout/session", "submitted"), Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That(await TellAsync("/account/verify/session", "not-loaded"), Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That(await TellAsync("/account/verify/session", "other"), Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(await TellAsync("/other", "submitted"), Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await _browser.PostAsync(CardFormEvents.Path, new FormUrlEncodedContent([]))).StatusCode,
+            Is.EqualTo(HttpStatusCode.BadRequest), "not from one of our pages");
+    }
+
+    [Test]
     public async Task APlanTakenOffSaleLeavesTheCards()
     {
         await SetForSaleAsync("registered", false);

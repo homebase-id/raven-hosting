@@ -11,6 +11,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
 {
     public const int MostSignupsPerHour = 30;
     public const int MostPurchasesPerHour = 30;
+    public const int MostStuckPerHour = 10;
 
     // While the chat identity cannot be reached
     private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(15);
@@ -27,6 +28,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
 
     private readonly HourlyAllowance _signups = new(MostSignupsPerHour, time);
     private readonly HourlyAllowance _purchases = new(MostPurchasesPerHour, time);
+    private readonly HourlyAllowance _stuck = new(MostStuckPerHour, time);
 
     public Task SignedUpAsync(string identity, InvitationCode code, Plan? plan) => TryAsync(() =>
         guard.NoteSignupAsync(identity, InvitationCodeFormat.Normalize(code.Code),
@@ -51,6 +53,10 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
             }),
             .. was != null && was != plan.Name ? new[] { ("was", was) } : [],
         ]));
+
+    /// <param name="what">What the card form was for, as people read it</param>
+    public Task PaymentStuckAsync(string identity, string what) => TryAsync(() =>
+        guard.NoteNewsAsync(GuardAlert.PaymentStuck, identity, [("what", what)]));
 
     /// <summary>Posts what is due. What cannot be posted is tried again later, and the rest waits behind it.</summary>
     public async Task SendAsync(CancellationToken cancellationToken)
@@ -90,18 +96,23 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
             {
                 return true;
             }
-            var isSignup = news.Alert.Event == GuardAlert.NewIdentity;
+            var (allowance, many) = news.Alert.Event switch
+            {
+                GuardAlert.NewIdentity => (_signups, GuardAlert.NewIdentitiesMany),
+                GuardAlert.PaymentStuck => (_stuck, GuardAlert.PaymentsStuckMany),
+                _ => (_purchases, GuardAlert.PurchasesMany),
+            };
             // A next try is not counted again
             if (_decided?.Id != news.Id)
             {
-                _decided = (news.Id, (isSignup ? _signups : _purchases).Next(news.NotedAt));
+                _decided = (news.Id, allowance.Next(news.NotedAt));
             }
             switch (_decided.Value.Allowed)
             {
                 case Allowed.No:
                     return true;
                 case Allowed.SayMore:
-                    return await chat.TrySendAsync(new GuardAlert(isSignup ? GuardAlert.NewIdentitiesMany : GuardAlert.PurchasesMany, []), cancellationToken);
+                    return await chat.TrySendAsync(new GuardAlert(many, []), cancellationToken);
             }
             var identity = news.Alert.Fields.Single(f => f.Name == "identity").Value;
             return await chat.TrySendAsync(site.UrlOf($"{AdminPages.Root}/subscriptions/{Uri.EscapeDataString(identity)}") is { } link

@@ -32,6 +32,7 @@ public static class VerificationMethod
 /// </summary>
 /// <param name="SessionId">The checkout session of Mollie's new card form, if it was opened</param>
 /// <param name="KeepCard">They ticked "Save this card for later"</param>
+/// <param name="SubmittedAt">When they last pressed the button on Mollie's card form, as their browser told</param>
 public record CardCheck(
     long Id,
     string Identity,
@@ -40,7 +41,8 @@ public record CardCheck(
     string Status,
     bool TestMode,
     long CreatedAt,
-    bool KeepCard);
+    bool KeepCard,
+    long? SubmittedAt = null);
 
 public static class CardCheckStatus
 {
@@ -140,6 +142,15 @@ public class VerificationStore
         ChecksAsync("status = 'open' AND test_mode = @test AND created_at < @before ORDER BY id",
             ("@test", testMode), ("@before", before));
 
+    /// <summary>The card form was submitted</summary>
+    public Task SetSubmittedAsync(long id, long now) =>
+        ScalarAsync("UPDATE card_checks SET submitted_at = @now, stuck_at = NULL WHERE id = @id;", ("@id", id), ("@now", now));
+
+    /// <summary>Marks a submitted one that Mollie made no payment for; false when it was marked before</summary>
+    public async Task<bool> SetStuckAsync(long id, long now) =>
+        await ScalarAsync("UPDATE card_checks SET stuck_at = @now WHERE id = @id AND stuck_at IS NULL RETURNING id;",
+            ("@id", id), ("@now", now)) != null;
+
     /// <summary>
     /// Checks that are over, whose customer at Mollie is yet to be deleted; not one that verified with the card kept,
     /// even before it is marked kept
@@ -211,10 +222,10 @@ public class VerificationStore
 
     private Task<List<CardCheck>> ChecksAsync(string where, params (string Name, object? Value)[] parameters) =>
         ReadAsync(
-            "SELECT id, identity, customer_id, session_id, status, test_mode, created_at, keep_card " +
+            "SELECT id, identity, customer_id, session_id, status, test_mode, created_at, keep_card, submitted_at " +
             $"FROM card_checks WHERE {where};",
             reader => new CardCheck(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetStringOrNull(3),
-                reader.GetString(4), reader.GetBoolean(5), reader.GetInt64(6), reader.GetBoolean(7)),
+                reader.GetString(4), reader.GetBoolean(5), reader.GetInt64(6), reader.GetBoolean(7), reader.GetInt64OrNull(8)),
             parameters);
 
 
@@ -311,6 +322,8 @@ public class VerificationStore
                     // Databases from before saved cards
                     await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "keep_card", "INTEGER NOT NULL DEFAULT 0");
                     await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "kept_at", "INTEGER NULL");
+                    await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "submitted_at", "INTEGER NULL");
+                    await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "stuck_at", "INTEGER NULL");
                     _initialized = true;
                 }
             }

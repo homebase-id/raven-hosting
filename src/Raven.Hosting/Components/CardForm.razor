@@ -2,7 +2,7 @@
    page (checkout-embedded.js), so the card never reaches this service. Mollie's form has its own button, in its frame;
    this form only asks for the checkout session, and is never submitted *@
 <div class="card checkout">
-    <form id="embedded-checkout" data-session="@SessionUrl" data-keep="@KeepUrl">
+    <form id="embedded-checkout" data-session="@SessionUrl" data-keep="@KeepUrl" data-events="@CardFormEvents.Path">
         <AntiforgeryField Token="Antiforgery" />
         @* Above the card: the form's own button is at its foot, in its frame *@
         @ChildContent

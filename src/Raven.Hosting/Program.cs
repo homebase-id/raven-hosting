@@ -196,6 +196,7 @@ UpgradePage.Map(app);
 SitePages.Map(app);
 AccountPages.Map(app);
 VerifyPages.Map(app);
+CardFormEvents.Map(app);
 AdminPages.Map(app);
 SignupGuardApi.Map(app, new ApiKey(signupApiKey));
 

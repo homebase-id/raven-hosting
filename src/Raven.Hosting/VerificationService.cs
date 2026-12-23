@@ -52,6 +52,7 @@ public class VerificationService(
     PurchaseAccessStore access,
     SavedCards savedCards,
     UpgradeOptions site,
+    ChatNews news,
     TimeProvider time,
     ILogger<VerificationService> logger)
 {
@@ -190,6 +191,7 @@ public class VerificationService(
         await store.SetKeepCardAsync(check.Id, keepCard);
         if (check.SessionId != null && await mollie.GetSessionAsync(check.SessionId) is { Status: "open" } existing)
         {
+            logger.LogInformation("Card check {id} (checkout session {session}) gone on with by {identity}", check.Id, existing.Id, identity);
             return existing.ClientAccessToken;
         }
 
@@ -198,7 +200,20 @@ public class VerificationService(
         // Counted after: a session Mollie refuses is no try of a card
         await store.AddTryAsync(check.Id);
         await store.SetSessionAsync(check.Id, session.Id);
+        logger.LogInformation("Card check {id} (checkout session {session}, customer {customer}) started: {identity}, $0", check.Id,
+            session.Id, check.CustomerId, identity);
         return session.ClientAccessToken;
+    }
+
+    /// <summary>They sent the card form of the check under way; its Id, or null when there is none</summary>
+    public async Task<long?> SubmittedAsync(string identity)
+    {
+        if (await store.OpenCheckAsync(identity, options.TestMode, Ago(CheckLifetime)) is not { } check)
+        {
+            return null;
+        }
+        await store.SetSubmittedAsync(check.Id, Now);
+        return check.Id;
     }
 
     /// <summary>
@@ -238,6 +253,17 @@ public class VerificationService(
 
         // Every payment on the check's customer is the check's, newest first
         var payments = await mollie.PaymentsOfAsync(check.CustomerId);
+        foreach (var failed in payments.Where(p => p is { IsFinal: true, IsPaid: false } && IsNews(p.Id)))
+        {
+            logger.LogWarning("Card check {id} ({mollieId}) of {identity} is {status}: {why}", check.Id, failed.Id, check.Identity,
+                failed.Status, failed.Why);
+        }
+        if (payments.Count == 0 && check.SubmittedAt <= Ago(PaymentService.StuckAfter) && await store.SetStuckAsync(check.Id, Now))
+        {
+            logger.LogError("Card check {id} (checkout session {session}, customer {customer}) got nowhere: {identity} sent the card " +
+                            "form, but Mollie made no payment", check.Id, check.SessionId, check.CustomerId, check.Identity);
+            await news.PaymentStuckAsync(check.Identity, "The $0 card check");
+        }
         if (payments.FirstOrDefault(p => p.IsPaid || p.Status == "authorized") is not { } good)
         {
             // The card form takes card after card on one session, which only Mollie sees
@@ -298,6 +324,21 @@ public class VerificationService(
         return outcome;
     }
 
+    // Each failed payment is logged once, though its check is asked after again and again; after a restart once more
+    private readonly HashSet<string> _logged = [];
+
+    private bool IsNews(string mollieId)
+    {
+        lock (_logged)
+        {
+            if (_logged.Count > 10_000)
+            {
+                _logged.Clear();
+            }
+            return _logged.Add(mollieId);
+        }
+    }
+
     /// <summary>The worker, every round: checks whose owner and webhook did not come back</summary>
     public async Task SettleOpenAsync()
     {
@@ -311,7 +352,7 @@ public class VerificationService(
             // Opening the card form is enough for a check, so most are never finished: asked after while they are new,
             // and once more when they are over
             var isOver = check.CreatedAt < Ago(CheckLifetime);
-            if (!isOver && check.CreatedAt < Ago(CheckWatchedFor))
+            if (!isOver && (check.SubmittedAt ?? check.CreatedAt) < Ago(CheckWatchedFor))
             {
                 continue;
             }

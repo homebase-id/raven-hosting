@@ -26,6 +26,7 @@ public class PaymentService(
     PlanStore planStore,
     VerificationService verifications,
     SavedCards savedCards,
+    ChatNews news,
     UpgradeOptions site,
     TimeProvider time,
     ILogger<PaymentService> logger)
@@ -165,6 +166,7 @@ public class PaymentService(
             var existing = await mollie.GetSessionAsync(unused.SessionId!);
             if (existing.Status == "open")
             {
+                logger.LogInformation("Payment {id} (checkout session {session}) gone on with by {identity}", unused.Id, existing.Id, identity);
                 return existing.ClientAccessToken;
             }
         }
@@ -379,7 +381,7 @@ public class PaymentService(
         var sessionsAfter = Now - (long)TimeSpan.FromDays(1).TotalMilliseconds;
         var watchedAfter = Now - (long)SessionWatchedFor.TotalMilliseconds;
         var sessions = (await store.OpenSessionsAsync(sessionsAfter, before))
-            .Where(p => p.CreatedAt > watchedAfter || DueForAnotherLook(p.Id));
+            .Where(p => (p.SubmittedAt ?? p.CreatedAt) > watchedAfter || DueForAnotherLook(p.Id));
         foreach (var payment in (await store.InFlightAsync(before)).Concat(sessions))
         {
             try
@@ -472,12 +474,40 @@ public class PaymentService(
         {
             payment = await SettleAsync(current, payment);
         }
+        if (made.Count == 0 && payment.SubmittedAt <= Now - (long)StuckAfter.TotalMilliseconds && await store.SetStuckAsync(payment.Id, Now))
+        {
+            var what = payment.Kind switch
+            {
+                PaymentKind.Purchase => $"{(await planStore.GetAsync(payment.PlanId))?.Name ?? payment.PlanId}, {payment.Price.Text}",
+                PaymentKind.Invoice => $"Invoice {payment.InvoiceId}, {payment.Price.Text}",
+                _ => "Saving a card, $0",
+            };
+            logger.LogError("Payment {id} (checkout session {session}, {sessionStatus}, customer {customer}) got nowhere: {identity} sent " +
+                            "the card form for {what}, but Mollie made no payment", payment.Id, session.Id, session.Status, customerId,
+                payment.Identity, what);
+            await news.PaymentStuckAsync(payment.Identity, what);
+        }
         if (session.Status == "expired" && payment.AppliedAt == null && made.All(p => p.IsFinal && !p.IsPaid))
         {
             await store.SetStatusAsync(payment.Id, "expired", null);
             payment = (await store.GetAsync(payment.Id))!;
         }
         return payment;
+    }
+
+    /// <summary>How long after the card form is sent Mollie should have made a payment</summary>
+    public static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(2);
+
+    // Why a card did not work is said nowhere else afterwards
+    private void LogStatus(CardPayment payment, MolliePayment remote)
+    {
+        if (remote.IsFinal && !remote.IsPaid)
+        {
+            logger.LogWarning("Payment {id} ({mollieId}, checkout session {session}) of {price} by {identity} is {status}: {why}", payment.Id,
+                remote.Id, payment.SessionId ?? "none", Money.Format(payment.AmountCents), payment.Identity, remote.Status, remote.Why);
+            return;
+        }
+        logger.LogInformation("Payment {id} ({mollieId}) is {status}", payment.Id, remote.Id, remote.Status);
     }
 
     // Whether Mollie's payment is for this purchase: by the customer it was made on, for its price
@@ -548,7 +578,7 @@ public class PaymentService(
             if (remote.Status != payment.Status)
             {
                 await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);
-                logger.LogInformation("Payment {id} ({mollieId}) is {status}", payment.Id, remote.Id, remote.Status);
+                LogStatus(payment, remote);
             }
             if (!remote.IsPaid)
             {
@@ -603,6 +633,7 @@ public class PaymentService(
         if (remote.Status != payment.Status)
         {
             await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);
+            LogStatus(payment, remote);
         }
         if (payment.AppliedAt == null && remote.Status is "paid" or "authorized")
         {
