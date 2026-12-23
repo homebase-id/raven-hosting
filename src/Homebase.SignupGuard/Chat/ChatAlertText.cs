@@ -51,6 +51,7 @@ internal static class ChatAlertText
             "visitor_ip_private" => "visitors' own addresses are not seen",
             "network_list_stale" => "the list of internet providers is missing or old",
             ChatAlerts.EndingEvent => "the chat connection ends soon",
+            "chat_failed" => "some chat alerts are not getting through",
             _ => Plain(name),
         };
 

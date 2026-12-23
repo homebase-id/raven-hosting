@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace Homebase.SignupGuard;
@@ -62,34 +63,35 @@ public sealed partial class SignupGuardService
         {
             all.Add("limits_not_set");
         }
-        foreach (var alert in new[] { "daily_cap_full", "hourly_cap_full", "visitor_ip_private" })
+        var yesterday = today.AddDays(-1);
+        await using (var command = connection.Command("SELECT name FROM signup_guard_problems WHERE day = @day ORDER BY name;",
+            ("@day", yesterday.ToUnixTimeMilliseconds())))
         {
-            if (await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_alerts WHERE event = @event AND logged_at > @since;",
-                    ("@event", alert), ("@since", Before(Now, Day))) > 0)
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
             {
-                all.Add(alert);
+                all.Add(reader.GetString(0));
             }
         }
-
-        var yesterday = today.AddDays(-1);
         return new GuardAlert(GuardAlert.DailySummary,
         [
             ("status", all.Count == 0 ? "ok" : "check"), ("problems", all.Count == 0 ? "none" : string.Join(',', all)),
             ("mode", settings.Mode == GuardMode.On ? "on" : "watch_only"),
-            ("new", await NewAsync(connection, yesterday, today)),
-            ("before", await NewAsync(connection, yesterday.AddDays(-1), yesterday)),
-            ("region", await RegionsAsync(connection, yesterday, today)),
+            ("new", await NewAsync(connection, settings, yesterday, today)),
+            ("before", await NewAsync(connection, settings, yesterday.AddDays(-1), yesterday)),
+            ("region", await RegionsAsync(connection, settings, yesterday, today)),
             ("over_limit", await OverAsync(connection, yesterday, today)),
         ]);
     }
 
     private static async Task<GuardAlert> WeeklyAsync(SqliteConnection connection, DateTimeOffset monday)
     {
+        var settings = await ReadSettingsAsync(connection);
         var from = monday.AddDays(-7);
         var busiest = (Day: "none", New: 0L);
         for (var day = from; day < monday; day = day.AddDays(1))
         {
-            var count = long.Parse(await NewAsync(connection, day, day.AddDays(1)), CultureInfo.InvariantCulture);
+            var count = long.Parse(await NewAsync(connection, settings, day, day.AddDays(1)), CultureInfo.InvariantCulture);
             if (count > busiest.New)
             {
                 busiest = ($"{day:yyyy-MM-dd}", count);
@@ -97,8 +99,8 @@ public sealed partial class SignupGuardService
         }
         return new GuardAlert(GuardAlert.WeeklySummary,
         [
-            ("new", await NewAsync(connection, from, monday)), ("before", await NewAsync(connection, from.AddDays(-7), from)),
-            ("region", await RegionsAsync(connection, from, monday)), ("busiest_day", busiest.Day),
+            ("new", await NewAsync(connection, settings, from, monday)), ("before", await NewAsync(connection, settings, from.AddDays(-7), from)),
+            ("region", await RegionsAsync(connection, settings, from, monday)), ("busiest_day", busiest.Day),
             ("busiest_day_new", $"{busiest.New}"), ("over_limit", await OverAsync(connection, from, monday)),
         ]);
     }
@@ -107,10 +109,10 @@ public sealed partial class SignupGuardService
     private static async Task<GuardAlert?> MilestoneAsync(SqliteConnection connection)
     {
         var total = await connection.ScalarAsync(
-            """
-            SELECT (SELECT COUNT(*) FROM signup_guard_identities) +
+            $"""
+            SELECT (SELECT COUNT(*) FROM signup_guard_identities WHERE {NotATestServer}) +
                    coalesce((SELECT value FROM signup_guard_totals WHERE name = @name), 0);
-            """, ("@name", TotalName));
+            """, ("@name", TotalName), TestServers(await ReadSettingsAsync(connection)));
         var reached = Milestones().TakeWhile(m => m <= total).LastOrDefault();
         var isNew = reached > 0 && await connection.ExecuteAsync(
             """
@@ -131,8 +133,10 @@ public sealed partial class SignupGuardService
         }
     }
 
-    private static async Task<string> NewAsync(SqliteConnection connection, DateTimeOffset from, DateTimeOffset to) =>
-        $"{await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_identities WHERE created_at >= @from AND created_at < @to;", Window(from, to))}";
+    private static async Task<string> NewAsync(SqliteConnection connection, GuardSettings settings,
+        DateTimeOffset from, DateTimeOffset to) =>
+        $"{await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_identities WHERE created_at >= @from AND created_at < @to AND " + NotATestServer,
+            [.. Window(from, to), TestServers(settings)])}";
 
     // Refused, and in Watch only those that would have been
     private static async Task<string> OverAsync(SqliteConnection connection, DateTimeOffset from, DateTimeOffset to) =>
@@ -143,13 +147,15 @@ public sealed partial class SignupGuardService
                        AND given_at >= @from AND given_at < @to);
             """, Window(from, to))}";
 
-    private static async Task<string> RegionsAsync(SqliteConnection connection, DateTimeOffset from, DateTimeOffset to)
+    private static async Task<string> RegionsAsync(SqliteConnection connection, GuardSettings settings,
+        DateTimeOffset from, DateTimeOffset to)
     {
         await using var command = connection.Command(
-            """
-            SELECT server, COUNT(*) AS n FROM signup_guard_identities WHERE created_at >= @from AND created_at < @to
+            $"""
+            SELECT server, COUNT(*) AS n FROM signup_guard_identities
+            WHERE created_at >= @from AND created_at < @to AND {NotATestServer}
             GROUP BY server ORDER BY n DESC, server LIMIT 10;
-            """, Window(from, to));
+            """, [.. Window(from, to), TestServers(settings)]);
         await using var reader = await command.ExecuteReaderAsync();
         var regions = new List<string>();
         while (await reader.ReadAsync())
@@ -158,6 +164,17 @@ public sealed partial class SignupGuardService
         }
         return regions.Count == 0 ? "none" : string.Join(',', regions);
     }
+
+    // By the list as it is now: a server put on it later takes what it made with it
+    private const string NotATestServer = "server NOT IN (SELECT value FROM json_each(@testServers))";
+
+    private static (string, object?) TestServers(GuardSettings settings) =>
+        ("@testServers", JsonSerializer.Serialize(settings.UncountedServers));
+
+    // For the day's summary, each time it is seen: alerts are held back for a day, and forgotten when settings change
+    private static Task NoteProblemAsync(SqliteConnection connection, string name, long now) =>
+        connection.ExecuteAsync("INSERT OR IGNORE INTO signup_guard_problems (day, name) VALUES (@day, @name);",
+            ("@day", now - now % (long)Day.TotalMilliseconds), ("@name", name));
 
     private static (string, object?)[] Window(DateTimeOffset from, DateTimeOffset to) =>
         [("@from", from.ToUnixTimeMilliseconds()), ("@to", to.ToUnixTimeMilliseconds())];

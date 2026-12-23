@@ -383,14 +383,16 @@ public sealed partial class SignupGuardService
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction();
         await connection.ExecuteAsync(
-            """
+            $"""
             INSERT INTO signup_guard_totals (name, value)
-                SELECT @total, COUNT(*) FROM signup_guard_identities WHERE created_at <= @before
+                SELECT @total, COUNT(*) FROM signup_guard_identities WHERE created_at <= @before AND {NotATestServer}
                 ON CONFLICT DO UPDATE SET value = value + excluded.value;
             DELETE FROM signup_guard_identities WHERE created_at <= @before;
+            DELETE FROM signup_guard_problems WHERE day <= @before;
             DELETE FROM signup_guard_passes WHERE given_at <= @before;
             DELETE FROM signup_guard_refusals WHERE hour <= @before;
-            """, ("@before", Before(Now, Retention)), ("@total", TotalName));
+            """, ("@before", Before(Now, Retention)), ("@total", TotalName),
+            TestServers(await ReadSettingsAsync(connection)));
         await transaction.CommitAsync();
     }
 
@@ -694,9 +696,13 @@ public sealed partial class SignupGuardService
         {
             alerts.Add(new GuardAlert("not_configured", []));
         }
-        if (visitor.IsPrivate && await IsDueAsync(connection, "visitor_ip_private", Day, now))
+        if (visitor.IsPrivate)
         {
-            alerts.Add(new GuardAlert("visitor_ip_private", []));
+            await NoteProblemAsync(connection, "visitor_ip_private", now);
+            if (await IsDueAsync(connection, "visitor_ip_private", Day, now))
+            {
+                alerts.Add(new GuardAlert("visitor_ip_private", []));
+            }
         }
         await AddCapAlertsAsync(connection, settings, now, alerts);
     }
@@ -720,6 +726,10 @@ public sealed partial class SignupGuardService
                 return;
             }
             var alert = name + (count >= max ? "_full" : "_half");
+            if (count >= max)
+            {
+                await NoteProblemAsync(connection, alert, now);
+            }
             if (await IsDueAsync(connection, alert, window, now))
             {
                 alerts.Add(new GuardAlert(alert,

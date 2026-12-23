@@ -62,9 +62,16 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
         {
             problems.Add("network_list_stale");
         }
-        if (await chat.StatusAsync() is { Enabled: true } status && EndsSoon(status))
+        if (await chat.StatusAsync() is { Enabled: true } status)
         {
-            problems.Add(ChatAlerts.EndingEvent);
+            if (EndsSoon(status))
+            {
+                problems.Add(ChatAlerts.EndingEvent);
+            }
+            if ((status.LastError ?? status.CheckError) != null)
+            {
+                problems.Add("chat_failed");
+            }
         }
         await guard.ReportAsync(problems);
     }
