@@ -98,6 +98,27 @@ public class ResetTests : GuardTestBase
     }
 
     [Test]
+    public async Task PassesSavedUpByAClearedAddressAreStillHeldToTheLimitWhenTheGuardIsTurnedOn()
+    {
+        var limits = High with { IpPerDay = 2 };
+        await Set(limits, GuardMode.WatchOnly);
+        var passes = new List<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            passes.Add((await Request("20.0.0.1", $"saved{i}.example", ownDomain: true)).PassId!);
+        }
+        Assert.That(await Guard.ClearAddressesAsync("20.0.0.0/24", "frodo.example"), Is.EqualTo(20));
+        await Set(limits);
+        var good = 0;
+        for (var i = 0; i < 20; i++)
+        {
+            good += await Guard.UseAsync(passes[i], $"saved{i}.example", Eu) ? 1 : 0;
+        }
+        Assert.That(good, Is.EqualTo(2));
+        Assert.That(await Given(5, _ => "20.0.0.1"), Is.EqualTo(2), "and clearing it still gives the whole limit");
+    }
+
+    [Test]
     public async Task AClearedAddressIsDeletedWithTheRest()
     {
         await Set(High);

@@ -612,7 +612,7 @@ public sealed partial class SignupGuardService
         }
 
         // Those that stay take their room first, whenever they were given; the others get what is left
-        var given = new Dictionary<(string Rule, object? Value, bool BeforeReset), List<long>>();
+        var given = new Dictionary<(string Rule, object? Value, bool BeforeReset, bool Cleared), List<long>>();
         foreach (var pass in kept.Where(p => p is { Counted: true, Over: null }))
         {
             foreach (var (_, times) in Counts(pass))
@@ -647,12 +647,12 @@ public sealed partial class SignupGuardService
                     "network" => pass.Network,
                     _ => null,
                 };
-                if (rule.Column != null && (value == null || pass.Trusted || pass.Cleared))
+                if (rule.Column != null && (value == null || pass.Trusted))
                 {
                     continue;
                 }
-                // Before a reset they are held to the limit too, but take no room from those after it
-                var key = (rule.Name, value, pass.At <= resets.GetValueOrDefault(rule.Name));
+                // Before a reset, or cleared, they are held to the limit too, but take no room from the others
+                var key = (rule.Name, value, pass.At <= resets.GetValueOrDefault(rule.Name), rule.Column != null && pass.Cleared);
                 if (!given.TryGetValue(key, out var times))
                 {
                     given[key] = times = [];
