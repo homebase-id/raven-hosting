@@ -27,9 +27,33 @@ internal static class ChatAlertText
             "not_configured" => "**The sign-up guard has limits that are not set**\nSet them on the Sign-up guard admin page.",
             "visitor_ip_private" => "**The sign-up guard sees private addresses instead of visitors' own**\nThe limits per address do not work until this is fixed.",
             ChatAlerts.EndingEvent => $"**These alerts stop on {Plain(Field("ends"))}**\nAn admin has to connect the identity again before then.",
+            GuardAlert.DailySummary =>
+                (Field("status") == "ok" ? "✅ **All is well**" : $"⚠️ **Needs a look:** {string.Join(", ", Field("problems").Split(',').Select(Problem))}") +
+                $"\nYesterday: **{New()}**, the day before {Plain(Field("before"))}. {Servers()}{Over()}" +
+                (Field("mode") == "on" ? "" : "\nThe guard is in Watch only."),
+            GuardAlert.WeeklySummary =>
+                $"📊 **Last week: {New()}**\nThe week before: {Plain(Field("before"))}. {Servers()}{Over()}" +
+                (Field("busiest_day") == "none" ? "" : $"\nBusiest day: {Plain(Field("busiest_day"))}, with {Plain(Field("busiest_day_new"))}."),
+            GuardAlert.Milestone => $"🎉 **{Plain(Field("reached"))} new identities**\nCounted since the sign-up guard started: {Plain(Field("total"))}.",
             _ => Plain(alert.ToString()),
         };
         return text.Length <= MostCharacters ? text : text[..(MostCharacters - 1)] + "…";
+
+        string New() => Field("new") == "1" ? "1 new identity" : $"{Plain(Field("new"))} new identities";
+        string Servers() => Field("region") == "none" ? "" : $"By server: {Plain(Field("region").Replace(",", ", ").Replace(":", " "))}. ";
+        string Over() => $"Over a limit: {Plain(Field("over_limit"))}.";
+
+        static string Problem(string name) => name switch
+        {
+            "limits_not_set" => "limits are not set",
+            "daily_cap_full" => "the daily cap was full",
+            "hourly_cap_full" => "the hourly cap was full",
+            "visitor_ip_private" => "visitors' own addresses are not seen",
+            "network_list_stale" => "the list of internet providers is missing or old",
+            ChatAlerts.EndingEvent => "the chat connection ends soon",
+            "chat_failed" => "some chat alerts are not getting through",
+            _ => Plain(name),
+        };
 
         string Cap(string title) =>
             $"**{title}**\n{Plain(Field("count"))} of {Plain(Field("cap"))}. " +

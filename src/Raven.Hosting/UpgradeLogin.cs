@@ -226,7 +226,8 @@ public class YouAuthLogin(
     private static string? ForLog(string? text)
     {
         var line = string.Concat((text ?? "").Take(200).Select(c => char.IsControl(c) ? ' ' : c));
-        return line.Replace(SignupGuardService.AlertMarker, "(marker)", StringComparison.OrdinalIgnoreCase);
+        return line.Replace(SignupGuardService.AlertMarker, "(marker)", StringComparison.OrdinalIgnoreCase)
+            .Replace(SignupGuardService.ReportMarker, "(marker)", StringComparison.OrdinalIgnoreCase);
     }
 
     private record TokenResponse(

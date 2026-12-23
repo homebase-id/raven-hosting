@@ -6,6 +6,13 @@ namespace Homebase.SignupGuard;
 /// address, email or name</param>
 public sealed record GuardAlert(string Event, IReadOnlyList<(string Name, string Value)> Fields)
 {
+    public const string DailySummary = "daily_summary";
+    public const string WeeklySummary = "weekly_summary";
+    public const string Milestone = "milestone";
+
+    /// <summary>How it is going, not something to act on: it has a log marker of its own</summary>
+    public bool IsReport => Event is DailySummary or WeeklySummary or Milestone;
+
     /// <summary>event=daily_cap_half count=250 cap=500 ...</summary>
     public override string ToString() =>
         string.Join(' ', Fields.Prepend(("event", Event)).Select(f => $"{f.Item1}={f.Item2}"));

@@ -597,7 +597,8 @@ only so many are given:
 - **Where:** its own SQLite file, `RavenHosting__SignupGuardDatabasePath`, by default `signup-guard.db` beside the main
   database. **Back it up too:** it holds the limits. If it is lost, the guard starts again in Watch only, with no chat connected. Its tables are
   made and changed by the numbered list in `GuardDatabase.Migrations`; add to it, never edit one that has shipped.
-- **How long:** sign-up records, which hold IP addresses and emails, are deleted after 90 days.
+- **How long:** sign-up records, which hold IP addresses and emails, are deleted after 90 days, as are the names of new identities; only how
+  many there were is kept.
 
 ### Alerts
 
@@ -608,6 +609,18 @@ Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do
 Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale` (the list is over 90 days old, by its source), `not_configured`,
 `visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day, the list's once a week
 (once an hour for the hourly cap; again after the cap is changed); and `mode_changed` and `limit_changed`, every time.
+
+### Reports
+
+How it is going, for the same places as the alerts, but with the marker `SIGNUP_GUARD_REPORT`:
+
+- **`daily_summary`**, at 13:00 UTC: yesterday's new identities, the day before's, how many sign-ups were over a limit, and
+  whether all is well (`status=ok`, or `check` with the `problems`). **It is sent every day, so a day without one means
+  something is wrong.**
+- **`weekly_summary`**, on Mondays: the same for last week, with its busiest day.
+- **`milestone`:** 10, 25, 50, 100, 250, 500, 1000 and so on.
+
+Days are UTC days. An identity counts when `/use` answers `used`, with or without a pass, unless its server is a test server.
 
 ### Chat alerts
 
@@ -637,7 +650,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Only looks |
+| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Gives no pass, and counts only that someone was turned away |
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
 | `POST /use` | `passId`, `domain`, `server` | `used`. In Watch only, and for a test server, always true |

@@ -13,7 +13,7 @@ namespace Homebase.SignupGuard;
 /// Every decision is one SQLite write transaction, so sign-ups at the same moment cannot both take the last pass. That
 /// makes it one instance: servers with a file each would each count their own.
 /// </remarks>
-public sealed class SignupGuardService
+public sealed partial class SignupGuardService
 {
     /// <summary>What the security agent searches the logs for. It and the field names never change.</summary>
     public const string AlertMarker = "SIGNUP_GUARD_ALERT";
@@ -65,22 +65,47 @@ public sealed class SignupGuardService
     // Sign-up
     //
 
-    /// <summary>Whether this visitor could sign up now. Only looks: nothing is counted and no pass is given.</summary>
+    /// <summary>Whether this visitor could sign up now. No pass is given, and nothing counts towards a limit.</summary>
     /// <param name="passId">The pass they already have, if any: while it is good they can go on, whatever the limits are at</param>
     public async Task<GuardAnswer> CheckAsync(string? ip, string? server, string? passId = null)
     {
         var visitor = VisitorAddress.Parse(ip);
+        string? over;
         await using var connection = await _database.OpenAsync();
-        await using var transaction = connection.BeginTransaction(deferred: true);
-        var settings = await ReadSettingsAsync(connection);
-        if (NeverRefuses(settings, Server(server)) ||
-            await GoodPassAsync(connection, settings, passId, null, Server(server), Now) != null)
+        await using (connection.BeginTransaction(deferred: true))
         {
-            return GuardAnswer.Pass;
+            var settings = await ReadSettingsAsync(connection);
+            if (NeverRefuses(settings, Server(server)) ||
+                await GoodPassAsync(connection, settings, passId, null, Server(server), Now) != null)
+            {
+                return GuardAnswer.Pass;
+            }
+            over = await OverLimitAsync(connection, settings, visitor, _networks?.Find(visitor.Ip), Now);
         }
-        var over = await OverLimitAsync(connection, settings, visitor, _networks?.Find(visitor.Ip), Now);
+        if (over != null)
+        {
+            // They are not shown the form, so this is the only time they are heard of
+            using (await WriterAsync(default))
+            {
+                await CountRefusalAsync(connection, over, visitor, Server(server), Now);
+            }
+        }
         return AnswerFor(over);
     }
+
+    // By address and hour, not a row each, so a flood of refusals cannot fill the disk
+    private static Task CountRefusalAsync(SqliteConnection connection, string over, VisitorAddress visitor, string server, long now) =>
+        connection.ExecuteAsync(
+            """
+            INSERT INTO signup_guard_refusals (hour, over_limit, ip, server, times)
+            VALUES (@hour, @over,
+                CASE WHEN (SELECT COUNT(*) FROM signup_guard_refusals WHERE hour > @dayAgo) < @most
+                    THEN @ip ELSE 'other' END,
+                @server, 1)
+            ON CONFLICT DO UPDATE SET times = times + 1;
+            """,
+            ("@hour", now - now % (long)Hour.TotalMilliseconds), ("@over", over), ("@ip", visitor.Key),
+            ("@server", server), ("@dayAgo", Before(now, Day)), ("@most", MostKept));
 
     /// <summary>
     /// Gives a pass for the name, or says why not. Asked again with a pass that is still good for the name, or from the
@@ -119,18 +144,7 @@ public sealed class SignupGuardService
 
             if (over != null && settings.Mode == GuardMode.On)
             {
-                // Counted by address and hour, not a row each, so a flood of refusals cannot fill the disk
-                await connection.ExecuteAsync(
-                    """
-                    INSERT INTO signup_guard_refusals (hour, over_limit, ip, server, times)
-                    VALUES (@hour, @over,
-                        CASE WHEN (SELECT COUNT(*) FROM signup_guard_refusals WHERE hour > @dayAgo) < @most
-                            THEN @ip ELSE 'other' END,
-                        @server, 1)
-                    ON CONFLICT DO UPDATE SET times = times + 1;
-                    """,
-                    ("@hour", now - now % (long)Hour.TotalMilliseconds), ("@over", over), ("@ip", visitor.Key),
-                    ("@server", server), ("@dayAgo", Before(now, Day)), ("@most", MostKept));
+                await CountRefusalAsync(connection, over, visitor, server, now);
                 result = new GuardResult(AnswerFor(over));
             }
             else
@@ -205,9 +219,22 @@ public sealed class SignupGuardService
             await connection.ExecuteAsync(
                 "UPDATE signup_guard_passes SET used_at = @now, used_counted = counted, used_on = @on WHERE id = @id;",
                 ("@now", Now), ("@on", IsOn(settings)), ("@id", held.Id));
-            await transaction.CommitAsync();
         }
-        return held != null || NeverRefuses(settings, Server(server));
+        else if (!NeverRefuses(settings, Server(server)))
+        {
+            return false;
+        }
+        if (IsCounted(settings, Server(server)))
+        {
+            // For the reports, with or without a pass. One name is one identity, however often its sign-up is tried.
+            await connection.ExecuteAsync(
+                """
+                INSERT INTO signup_guard_identities (domain, server, created_at, pass_id) VALUES (@domain, @server, @now, @id)
+                ON CONFLICT DO NOTHING;
+                """, ("@domain", Domain(domain)), ("@server", Server(server)), ("@now", Now), ("@id", passId));
+        }
+        await transaction.CommitAsync();
+        return true;
     }
 
     /// <summary>
@@ -222,6 +249,7 @@ public sealed class SignupGuardService
             """
             UPDATE signup_guard_passes SET used_at = NULL, expires_at = max(expires_at, min(longest_until, @retry))
             WHERE id = @id AND domain = @domain AND server = @server AND used_at IS NOT NULL;
+            DELETE FROM signup_guard_identities WHERE domain = @domain AND server = @server AND pass_id IS @id;
             """,
             ("@id", passId), ("@domain", Domain(domain)), ("@server", Server(server)), ("@retry", Now + (long)RetryTime.TotalMilliseconds));
     }
@@ -367,11 +395,19 @@ public sealed class SignupGuardService
     public async Task DeleteOldAsync()
     {
         await using var connection = await _database.OpenAsync();
+        await using var transaction = connection.BeginTransaction();
         await connection.ExecuteAsync(
-            """
+            $"""
+            INSERT INTO signup_guard_totals (name, value)
+                SELECT @total, COUNT(*) FROM signup_guard_identities WHERE created_at <= @before AND {NotATestServer}
+                ON CONFLICT DO UPDATE SET value = value + excluded.value;
+            DELETE FROM signup_guard_identities WHERE created_at <= @before;
+            DELETE FROM signup_guard_problems WHERE day <= @before;
             DELETE FROM signup_guard_passes WHERE given_at <= @before;
             DELETE FROM signup_guard_refusals WHERE hour <= @before;
-            """, ("@before", Before(Now, Retention)));
+            """, ("@before", Before(Now, Retention)), ("@total", TotalName),
+            TestServers(await ReadSettingsAsync(connection)));
+        await transaction.CommitAsync();
     }
 
     /// <summary>Alerts of something found outside the guard, at most once in the given time</summary>
@@ -674,9 +710,13 @@ public sealed class SignupGuardService
         {
             alerts.Add(new GuardAlert("not_configured", []));
         }
-        if (visitor.IsPrivate && await IsDueAsync(connection, "visitor_ip_private", Day, now))
+        if (visitor.IsPrivate)
         {
-            alerts.Add(new GuardAlert("visitor_ip_private", []));
+            await NoteProblemAsync(connection, "visitor_ip_private", now);
+            if (await IsDueAsync(connection, "visitor_ip_private", Day, now))
+            {
+                alerts.Add(new GuardAlert("visitor_ip_private", []));
+            }
         }
         await AddCapAlertsAsync(connection, settings, now, alerts);
     }
@@ -700,6 +740,10 @@ public sealed class SignupGuardService
                 return;
             }
             var alert = name + (count >= max ? "_full" : "_half");
+            if (count >= max)
+            {
+                await NoteProblemAsync(connection, alert, now);
+            }
             if (await IsDueAsync(connection, alert, window, now))
             {
                 alerts.Add(new GuardAlert(alert,
@@ -730,7 +774,14 @@ public sealed class SignupGuardService
     {
         foreach (var alert in alerts)
         {
-            _logger.LogWarning("{Marker} {Alert}", AlertMarker, alert);
+            if (alert.IsReport)
+            {
+                _logger.LogInformation("{Marker} {Alert}", ReportMarker, alert);
+            }
+            else
+            {
+                _logger.LogWarning("{Marker} {Alert}", AlertMarker, alert);
+            }
             foreach (var recipient in _recipients)
             {
                 _ = Task.Run(() => SendAsync(recipient, alert));

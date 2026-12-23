@@ -15,7 +15,7 @@ public record NetworkListOptions(string Path, Uri? Url)
 /// <summary>
 /// The sign-up guard's upkeep, at the start and every hour: deletes old sign-up records, and keeps the list of which
 /// network an address is in, fetched again once a week. An old list is still used, with an alert. It also makes sure
-/// alerts can still be posted to the chat group, and says in time when that ends.
+/// alerts can still be posted to the chat group, says in time when that ends, and sends the reports.
 /// </summary>
 public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, NetworkListOptions options, IHttpClientFactory httpClients,
     TimeProvider time, ILogger<SignupGuardWorker> logger) : BackgroundService
@@ -46,6 +46,7 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
                 await TryAsync("delete old sign-up records", guard.DeleteOldAsync);
                 await TryAsync("refresh the network list", () => RefreshNetworksAsync(stoppingToken));
                 await TryAsync("check the chat alerts", () => CheckChatAsync(stoppingToken));
+                await TryAsync("send the reports", ReportAsync);
             } while (await timer.WaitForNextTickAsync(stoppingToken));
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -53,12 +54,37 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
         }
     }
 
+    // Last, so the summary says how the rest went
+    private async Task ReportAsync()
+    {
+        var problems = new List<string>();
+        if (options.Url != null && (!_loaded || Age > StaleAfter))
+        {
+            problems.Add("network_list_stale");
+        }
+        if (await chat.StatusAsync() is { Enabled: true } status)
+        {
+            if (EndsSoon(status))
+            {
+                problems.Add(ChatAlerts.EndingEvent);
+            }
+            if ((status.LastError ?? status.CheckError) != null)
+            {
+                problems.Add("chat_failed");
+            }
+        }
+        await guard.ReportAsync(problems);
+    }
+
+    private bool EndsSoon(ChatStatus status) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(status.EndsAt) - time.GetUtcNow() < ChatAlerts.EndingSoon;
+
     private async Task CheckChatAsync(CancellationToken stoppingToken)
     {
         await chat.CheckAsync(stoppingToken);
         if (await chat.StatusAsync() is { Enabled: true } status)
         {
-            if (DateTimeOffset.FromUnixTimeMilliseconds(status.EndsAt) - time.GetUtcNow() < ChatAlerts.EndingSoon)
+            if (EndsSoon(status))
             {
                 await guard.AlertAsync(ChatAlerts.EndingEvent, [("ends", Dates.Iso(status.EndsAt))], TimeSpan.FromDays(7));
             }

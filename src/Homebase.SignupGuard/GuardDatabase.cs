@@ -80,6 +80,28 @@ internal sealed class GuardDatabase
             check_error TEXT NULL
         );
         """,
+        // For the reports: the identities made, and what stays of them once they are deleted
+        """
+        CREATE TABLE signup_guard_identities (
+            domain TEXT NOT NULL PRIMARY KEY,
+            server TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            pass_id TEXT NULL
+        );
+        CREATE INDEX ix_signup_guard_identities_created ON signup_guard_identities(created_at);
+        INSERT INTO signup_guard_identities (domain, server, created_at, pass_id)
+            SELECT domain, server, MAX(used_at), id FROM signup_guard_passes
+            WHERE used_at IS NOT NULL AND used_counted = 1 GROUP BY domain;
+        CREATE TABLE signup_guard_problems (
+            day INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            PRIMARY KEY (day, name)
+        );
+        CREATE TABLE signup_guard_totals (
+            name TEXT NOT NULL PRIMARY KEY,
+            value INTEGER NOT NULL
+        );
+        """,
     ];
 
     private readonly string _path;
