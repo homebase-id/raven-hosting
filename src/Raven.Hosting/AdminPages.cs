@@ -1,5 +1,8 @@
 using System.Globalization;
+using Homebase.SignupGuard;
+using Homebase.SignupGuard.Chat;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
 using Raven.Hosting.Components;
 using Raven.Hosting.Components.Admin;
 using static Raven.Hosting.Input;
@@ -125,6 +128,53 @@ public record RenewalRow(SubscriptionView View, long Now, SavedCardRecord? Card 
     }
 }
 
+/// <summary>The sign-up guard's limits form as it was sent: a refused one comes back with what was typed</summary>
+/// <param name="Limits">By field name, as <see cref="GuardLimits"/>' limits are named</param>
+/// <param name="Was">What the page showed before anything was typed</param>
+public record SignupGuardForm(IReadOnlyDictionary<string, string> Limits, string Trusted, string Uncounted,
+    SignupGuardForm? Was = null)
+{
+    /// <summary>Before the name of a field, the hidden one with what the page showed in it</summary>
+    public const string WasPrefix = "was_";
+
+    /// <summary>The form as the page first shows it</summary>
+    public static SignupGuardForm Of(GuardSettings settings) => new(
+        settings.Limits.All.ToDictionary(l => l.Name, l => l.Value?.ToString(CultureInfo.InvariantCulture) ?? ""),
+        string.Join('\n', settings.TrustedIps), string.Join('\n', settings.UncountedServers));
+
+    public static SignupGuardForm From(IFormCollection form) => Read(form, "") with { Was = Read(form, WasPrefix) };
+
+    private static SignupGuardForm Read(IFormCollection form, string prefix) => new(
+        new GuardLimits().All.ToDictionary(l => l.Name, l => form[prefix + l.Name].ToString().Trim()),
+        form[prefix + "trusted_ips"].ToString(), form[prefix + "uncounted_servers"].ToString());
+
+    /// <summary>
+    /// The settings with what was changed in the form; the mode stays as it is, and so does what another admin changed
+    /// since the page was opened
+    /// </summary>
+    public GuardSettings Apply(GuardSettings settings)
+    {
+        var now = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
+        return settings with
+        {
+            Limits = GuardLimits.From(name => Limits[name] == Was?.Limits[name] ? now[name] : Limit(name)),
+            TrustedIps = Changed(Trusted, Was?.Trusted) ?? settings.TrustedIps,
+            UncountedServers = Changed(Uncounted, Was?.Uncounted) ?? settings.UncountedServers,
+        };
+    }
+
+    private static string[]? Changed(string typed, string? was) =>
+        Lines(typed) is var lines && was != null && lines.SequenceEqual(Lines(was)) ? null : lines;
+
+    private int? Limit(string name) =>
+        Limits[name] is not { Length: > 0 } text ? null
+        : int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) ? limit
+        : throw new InvalidGuardInputException($"'{text}' is not a limit: a whole number, 1 or more");
+
+    private static string[] Lines(string text) =>
+        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}
+
 /// <summary>
 /// The admin pages (/admin): everything raven.sh does with the create key, for admins signed in with their Homebase
 /// identity (README, "Admin pages"). Who is an admin is in <see cref="AdminStore"/>, managed with raven.sh admins.
@@ -137,6 +187,9 @@ public static class AdminPages
     public const string Root = "/admin";
 
     private const string AdminItem = "raven-admin";
+
+    // The guard's form has its lists of addresses and servers in it, twice; every other form fits the usual limit
+    private const int GuardFormLimit = 256 * 1024;
 
     public static void Map(WebApplication app)
     {
@@ -977,7 +1030,147 @@ public static class AdminPages
                 Days = days,
             });
         });
+
+        //
+        // Sign-up guard
+        //
+
+        admin.MapGet("/signup-guard", async (HttpContext context, SignupGuardService guard) =>
+            await ShowGuardAsync(context, guard));
+
+        admin.MapPost("/signup-guard", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            var typed = SignupGuardForm.From(form);
+            try
+            {
+                var changes = await guard.ChangeSettingsAsync(typed.Apply, Who(context));
+                return Back($"{Root}/signup-guard", done: changes.Count == 0 ? "Nothing changed." : "Limits saved.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return await ShowGuardAsync(context, guard, typed, e.Message);
+            }
+        }).WithMetadata(new RequestSizeLimitAttribute(GuardFormLimit));
+
+        admin.MapPost("/signup-guard/mode", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            var on = form["mode"] == "on";
+            try
+            {
+                await guard.ChangeSettingsAsync(s => s with { Mode = on ? GuardMode.On : GuardMode.WatchOnly }, Who(context));
+                return Back($"{Root}/signup-guard", done: on
+                    ? "The guard is on: sign-ups over a limit are refused."
+                    : "Watch only: nobody is refused.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
+        //
+        // Sign-up guard: its alerts in a chat group
+        //
+
+        admin.MapGet("/signup-guard/chat", async (HttpContext context, ChatAlerts chat, bool? choose) =>
+        {
+            var status = await chat.StatusAsync();
+            List<ChatGroup>? groups = null;
+            string? error = null;
+            if (status != null && (status.GroupId == null || choose == true))
+            {
+                try
+                {
+                    groups = await chat.GroupsAsync(context.RequestAborted);
+                }
+                catch (ChatException e)
+                {
+                    error = e.Message;
+                }
+            }
+            return await Show<AdminChatAlerts>(context, new { Status = status, Groups = groups }, error);
+        });
+
+        admin.MapPost("/signup-guard/chat/connect", async (HttpContext context, IFormCollection form, YouAuthLogin login,
+            UpgradeOptions options) =>
+        {
+            if (DomainNames.Normalize(form["identity"]) is not { } identity)
+            {
+                return Back(ChatAlertsApp.Path, error: $"'{form["identity"]}' is not a Homebase identity.");
+            }
+            return Results.Redirect(await login.BeginAppAsync(identity, ChatAlertsApp.For(options)));
+        });
+
+        // Only for an admin, as every page here, and only for a login one of them began
+        admin.MapGet("/signup-guard/chat/callback", async (HttpContext context, string? state,
+            [FromQuery(Name = "public_key")] string? publicKey, string? salt, string? error,
+            [FromQuery(Name = "error_description")] string? errorDescription, YouAuthLogin login, ChatAlerts chat) =>
+        {
+            var result = await login.CompleteAppAsync(state, publicKey, salt, error, errorDescription);
+            if (result.Error != null)
+            {
+                return Back(ChatAlertsApp.Path, error: result.Error);
+            }
+            await chat.ConnectAsync(new ChatCredentials(result.Identity!, result.Token!, result.SharedSecret!), Who(context));
+            Log(context, "connected {Identity} for the sign-up guard's chat alerts", result.Identity);
+            return Back(ChatAlertsApp.Path, done: $"{result.Identity} is connected.");
+        });
+
+        MapChat("group", async (context, form, chat) =>
+        {
+            if (!Guid.TryParse(form["group"], out var id))
+            {
+                throw new ChatException("Choose a chat group.");
+            }
+            var group = await chat.ChooseGroupAsync(id, context.RequestAborted);
+            Log(context, "chose the chat group {Group} for the sign-up guard's alerts", group.Id);
+            return $"Alerts go to {group.Name}.";
+        });
+        MapChat("test", async (context, _, chat) =>
+        {
+            var refused = await chat.SendTestAsync(context.RequestAborted);
+            Log(context, "sent a test message to the sign-up guard's chat group");
+            return refused.Length == 0 ? "Test message sent." : $"Test message sent, but not to {string.Join(", ", refused)}.";
+        });
+        MapChat("enabled", async (context, form, chat) =>
+        {
+            var on = form["enabled"] == "true";
+            await chat.SetEnabledAsync(on);
+            Log(context, "turned the sign-up guard's chat alerts {On}", on ? "on" : "off");
+            return on ? "Alerts are posted to the chat group." : "Alerts go to the log only.";
+        });
+        MapChat("disconnect", async (context, _, chat) =>
+        {
+            await chat.DisconnectAsync();
+            Log(context, "disconnected the sign-up guard's chat alerts");
+            return $"Disconnected. Its owner can now remove {ChatAlertsApp.Name} at the identity.";
+        });
+
+        // A change to the chat alerts, which says what it did
+        void MapChat(string path, Func<HttpContext, IFormCollection, ChatAlerts, Task<string>> change) =>
+            admin.MapPost($"/signup-guard/chat/{path}", async (HttpContext context, IFormCollection form, ChatAlerts chat) =>
+            {
+                try
+                {
+                    return Back(ChatAlertsApp.Path, done: await change(context, form, chat));
+                }
+                catch (ChatException e)
+                {
+                    return Back(ChatAlertsApp.Path, error: e.Message);
+                }
+            });
     }
+
+    private static async Task<IResult> ShowGuardAsync(HttpContext context, SignupGuardService guard,
+        SignupGuardForm? typed = null, string? error = null) =>
+        await Show<AdminSignupGuard>(context, new
+        {
+            Settings = await guard.GetSettingsAsync(),
+            Use = await guard.UseOfLimitsAsync(),
+            Changes = await guard.ChangesAsync(),
+            Chat = await context.RequestServices.GetRequiredService<ChatAlerts>().StatusAsync(),
+            Typed = typed,
+        }, error, error == null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest);
 
     //
 

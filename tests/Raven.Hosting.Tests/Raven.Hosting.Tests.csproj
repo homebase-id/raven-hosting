@@ -28,4 +28,8 @@
       <ProjectReference Include="..\..\src\Raven.Hosting\Raven.Hosting.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <Compile Include="..\Homebase.SignupGuard.Tests\FakeChatIdentity.cs" />
+    </ItemGroup>
+
 </Project>

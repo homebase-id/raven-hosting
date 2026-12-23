@@ -1,0 +1,147 @@
+@using Homebase.SignupGuard
+@using Homebase.SignupGuard.Chat
+@* The sign-up guard: whether it refuses anyone, its limits and how near each is, and who changed what *@
+<AdminLayout Admin="Admin" Title="Sign-up guard" Section="signup-guard">
+    <p class="mb-6 text-sm text-muted">Limits how many identities can be created, so nobody can mass-create junk ones. The two caps count everyone; the others stop one person from using up the caps.</p>
+    <section class="panel">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <p class="font-heading text-xl font-bold @(On ? "text-green" : "text-amber-700")">@(On ? "On" : "Watch only")</p>
+                <p class="mt-1 text-sm text-muted">
+                    @(On
+                        ? "Sign-ups over a limit are refused."
+                        : "Sign-ups are counted and alerts sent, but nobody is refused.")
+                </p>
+            </div>
+            @if (On || Settings.Limits.AllSet)
+            {
+                <form method="post" action="@($"{AdminPages.Root}/signup-guard/mode")"
+                      onsubmit="@(On ? "return confirm('Stop refusing sign-ups? Nothing will hold back junk ones.')" : "return confirm('Start refusing sign-ups over a limit?')")">
+                    <Csrf Admin="Admin" />
+                    <input type="hidden" name="mode" value="@(On ? "watch" : "on")">
+                    <button type="submit" class="btn @(On ? "btn-danger" : "")">@(On ? "Switch to Watch only" : "Turn on")</button>
+                </form>
+            }
+            else
+            {
+                <p class="text-sm text-muted">Set every limit to turn it on.</p>
+            }
+        </div>
+    </section>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">Limits</h2>
+        <form method="post" action="@($"{AdminPages.Root}/signup-guard")">
+            <Csrf Admin="Admin" />
+            @foreach (var (name, value) in Was.Limits)
+            {
+                <input type="hidden" name="@(SignupGuardForm.WasPrefix + name)" value="@value">
+            }
+            <input type="hidden" name="@(SignupGuardForm.WasPrefix + "trusted_ips")" value="@Was.Trusted">
+            <input type="hidden" name="@(SignupGuardForm.WasPrefix + "uncounted_servers")" value="@Was.Uncounted">
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr><th>Most sign-ups</th><th>Limit</th><th>Now</th><th>@(On ? "Refused" : "Would have refused") in 24 hours</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var (field, label, value) in Fields)
+                        {
+                            var use = Use.FirstOrDefault(u => u.Name == field);
+                            <tr>
+                                <td><label for="@field">@label</label></td>
+                                <td><input class="input" id="@field" name="@field" type="number" min="1" inputmode="numeric" required="@On" value="@value"></td>
+                                <td>@(use?.Used ?? 0)@if (use?.Busiest != null) {<span class="text-xs text-muted"> busiest: @use.Busiest</span>}</td>
+                                <td>@(use?.OverInLastDay ?? 0)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <label class="field mt-6">
+                Trusted IP addresses
+                <textarea class="input" name="trusted_ips" rows="3" spellcheck="false" placeholder="203.0.113.0/24">@Shown.Trusted</textarea>
+                <span class="field-hint">One address or range a line, for events and offices. They skip the address, subnet and network limits, never the two caps.</span>
+            </label>
+            <label class="field mt-4">
+                Test servers
+                <textarea class="input" name="uncounted_servers" rows="2" spellcheck="false" placeholder="provisioning.example.com">@Shown.Uncounted</textarea>
+                <span class="field-hint">Provisioning domains, one a line. Their sign-ups are never refused or counted.</span>
+            </label>
+            <button type="submit" class="btn mt-4">Save</button>
+        </form>
+    </section>
+
+    <section class="panel mt-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <h2 class="panel-title">Chat alerts</h2>
+                <p class="text-sm text-muted">
+                    @(Chat is not { Enabled: true }
+                        ? "Off: alerts go to the log only."
+                        : (Chat.LastError ?? Chat.CheckError) is { } error
+                            ? $"The last alert or check failed: {error}"
+                            : $"Posted to {Chat.GroupName} by {Chat.Identity}.")
+                </p>
+            </div>
+            <a class="btn btn-secondary" href="@ChatAlertsApp.Path">@(Chat == null ? "Set up" : "Manage")</a>
+        </div>
+    </section>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">Changes</h2>
+        @if (Changes.Count == 0)
+        {
+            <p class="text-sm text-muted">None yet.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th>When</th><th>Who</th><th>What</th><th>From</th><th>To</th></tr></thead>
+                    <tbody>
+                        @foreach (var change in Changes)
+                        {
+                            <tr>
+                                <td>@AdminForm.When(change.ChangedAt)</td>
+                                <td>@change.ChangedBy</td>
+                                <td>@change.Setting</td>
+                                <td class="whitespace-pre-line">@change.OldValue</td>
+                                <td class="whitespace-pre-line">@change.NewValue</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</AdminLayout>
+
+@code {
+    [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
+    [Parameter, EditorRequired] public GuardSettings Settings { get; set; } = null!;
+    [Parameter] public List<LimitUse> Use { get; set; } = [];
+    [Parameter] public List<SettingChange> Changes { get; set; } = [];
+
+    /// <summary>Where alerts are posted; null when no identity is connected</summary>
+    [Parameter] public ChatStatus? Chat { get; set; }
+
+    /// <summary>A refused form, to come back as it was sent; null shows the settings</summary>
+    [Parameter] public SignupGuardForm? Typed { get; set; }
+
+    private bool On => Settings.Mode == GuardMode.On;
+    private SignupGuardForm Shown => Typed ?? SignupGuardForm.Of(Settings);
+    private SignupGuardForm Was => Typed?.Was ?? SignupGuardForm.Of(Settings);
+
+    private IEnumerable<(string Field, string Label, string? Value)> Fields =>
+    [
+        Field("daily_cap", "in 24 hours, everyone"),
+        Field("hourly_cap", "in an hour, everyone"),
+        Field("ip_per_day", "in 24 hours, from one address"),
+        Field("ip_per_30_days", "in 30 days, from one address"),
+        Field("subnet_per_day", "in 24 hours, from one subnet (a.b.c.*)"),
+        Field("network_per_day", "in 24 hours, from one internet or hosting provider"),
+    ];
+
+    private (string, string, string?) Field(string name, string label) => (name, label, Shown.Limits.GetValueOrDefault(name));
+}

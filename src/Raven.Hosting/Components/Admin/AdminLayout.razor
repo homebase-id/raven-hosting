@@ -125,7 +125,7 @@
 
     /// <summary>
     /// Which page is open: home; subscriptions, plans, payments, revenue or checkout; codes, channels, renewals or traffic;
-    /// reports
+    /// reports or signup-guard
     /// </summary>
     [Parameter] public string Section { get; set; } = "home";
 
@@ -150,7 +150,9 @@
              ("renewals", "Renewals", $"{AdminPages.Root}/renewals"),
              ("traffic", "Traffic", $"{AdminPages.Root}/traffic")],
             []),
-        new("safety", "Safety", $"{AdminPages.Root}/reports", [("reports", "Abuse reports", $"{AdminPages.Root}/reports")], []),
+        new("safety", "Safety", $"{AdminPages.Root}/reports", [("reports", "Abuse reports", $"{AdminPages.Root}/reports"),
+             ("signup-guard", "Sign-up guard", $"{AdminPages.Root}/signup-guard")],
+            []),
     ];
 
     private NavGroup Group => Groups.FirstOrDefault(g => g.Key == Section || g.Pages.Any(p => p.Key == Section) || g.Also.Contains(Section))

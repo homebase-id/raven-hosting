@@ -6,9 +6,11 @@ WORKDIR /build
 
 COPY global.json ./
 COPY src/Raven.Hosting/Raven.Hosting.csproj src/Raven.Hosting/
+COPY src/Homebase.SignupGuard/Homebase.SignupGuard.csproj src/Homebase.SignupGuard/
 RUN dotnet restore -a $TARGETARCH src/Raven.Hosting/Raven.Hosting.csproj
 
 COPY src/Raven.Hosting/ src/Raven.Hosting/
+COPY src/Homebase.SignupGuard/ src/Homebase.SignupGuard/
 RUN dotnet publish --no-restore --warnaserror -a $TARGETARCH --self-contained false \
     src/Raven.Hosting/Raven.Hosting.csproj -c Release -o out
 

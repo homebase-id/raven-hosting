@@ -1,0 +1,116 @@
+@using Homebase.SignupGuard.Chat
+@* The sign-up guard's alerts in a chat group: connect an identity, choose one of its groups, test it, turn it on *@
+<AdminLayout Admin="Admin" Title="Chat alerts" Section="signup-guard">
+    <p class="mb-6 text-sm text-muted">Posts the <a class="link" href="@($"{AdminPages.Root}/signup-guard")">sign-up guard</a>'s alerts to a Homebase chat group, as an identity that is a member of it. The log always has them too.</p>
+
+    @if (Status == null)
+    {
+        <section class="panel">
+            <h2 class="panel-title">Connect an identity</h2>
+            <p class="mb-4 text-sm text-muted">You sign in there as its owner and allow @ChatAlertsApp.Name. It can then read all of that identity's chats, so use one made only for this.</p>
+            @ConnectForm("")
+        </section>
+    }
+    else
+    {
+        <section class="panel">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                    <p class="font-heading text-xl font-bold @(Status.Enabled ? "text-green" : "text-amber-700")">@(Status.Enabled ? "On" : "Off")</p>
+                    <p class="mt-1 text-sm text-muted">@(Status.GroupName == null ? "No chat group chosen yet." : $"Group: {Status.GroupName}")</p>
+                    @if (Status.LastSentAt != null)
+                    {
+                        <p class="mt-1 text-sm text-muted">Last message sent @AdminForm.When(Status.LastSentAt)</p>
+                    }
+                    @if (Status.LastError != null)
+                    {
+                        <p class="mt-1 text-sm text-red-700">Failed @AdminForm.When(Status.LastErrorAt): @Status.LastError</p>
+                    }
+                    @if (Status.CheckError != null)
+                    {
+                        <p class="mt-1 text-sm text-red-700">The daily check failed: @Status.CheckError</p>
+                    }
+                </div>
+                @if (Status.GroupId != null)
+                {
+                    <div class="flex flex-wrap gap-3">
+                        <a class="btn btn-secondary" href="@($"{ChatAlertsApp.Path}?choose=true")">Change group</a>
+                        <form method="post" action="@($"{ChatAlertsApp.Path}/test")">
+                            <Csrf Admin="Admin" />
+                            <button type="submit" class="btn btn-secondary">Send a test message</button>
+                        </form>
+                        <form method="post" action="@($"{ChatAlertsApp.Path}/enabled")">
+                            <Csrf Admin="Admin" />
+                            <input type="hidden" name="enabled" value="@(Status.Enabled ? "false" : "true")">
+                            <button type="submit" class="btn @(Status.Enabled ? "btn-danger" : "")">@(Status.Enabled ? "Turn off" : "Turn on")</button>
+                        </form>
+                    </div>
+                }
+            </div>
+        </section>
+
+        @if (Groups != null)
+        {
+            <section class="panel mt-6">
+                <h2 class="panel-title">Choose a chat group</h2>
+                @if (Groups.Count == 0)
+                {
+                    <p class="text-sm text-muted">@Status.Identity is not in a chat group yet. Add it to one, then refresh.</p>
+                }
+                else
+                {
+                    <form method="post" action="@($"{ChatAlertsApp.Path}/group")">
+                        <Csrf Admin="Admin" />
+                        <div class="table-wrap">
+                            <table class="table">
+                                <thead><tr><th>Group</th><th>Members</th></tr></thead>
+                                <tbody>
+                                    @foreach (var group in Groups)
+                                    {
+                                        <tr>
+                                            <td><label><input type="radio" name="group" value="@group.Id" required checked="@(group.Id == Status.GroupId)"> @group.Name</label></td>
+                                            <td>@string.Join(", ", group.Members)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <button type="submit" class="btn mt-4">Use this group</button>
+                    </form>
+                }
+                <p class="mt-4 text-sm"><a class="link" href="@($"{ChatAlertsApp.Path}?choose=true")">Refresh</a></p>
+            </section>
+        }
+
+        <section class="panel mt-6">
+            <h2 class="panel-title">Connection</h2>
+            <p class="mb-4 text-sm text-muted">@Status.Identity, connected @AdminForm.Day(Status.ConnectedAt) by @Status.ConnectedBy. It ends on @AdminForm.Day(Status.EndsAt); connect it again before then.</p>
+            @ConnectForm(Status.Identity)
+            <form class="mt-4" method="post" action="@($"{ChatAlertsApp.Path}/disconnect")"
+                  onsubmit="return confirm('Disconnect? Alerts will go to the log only.')">
+                <Csrf Admin="Admin" />
+                <button type="submit" class="btn btn-danger">Disconnect</button>
+            </form>
+        </section>
+    }
+</AdminLayout>
+
+@code {
+    [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
+
+    /// <summary>Null when no identity is connected</summary>
+    [Parameter] public ChatStatus? Status { get; set; }
+
+    /// <summary>The groups to choose from; null when not choosing, or they could not be read</summary>
+    [Parameter] public List<ChatGroup>? Groups { get; set; }
+
+    private RenderFragment ConnectForm(string identity) =>
+        @<form method="post" action="@($"{ChatAlertsApp.Path}/connect")">
+            <Csrf Admin="Admin" />
+            <label class="field">
+                Homebase identity
+                <input class="input" name="identity" value="@identity" placeholder="alerts.homebase.id" required autocapitalize="none" spellcheck="false">
+            </label>
+            <button type="submit" class="btn mt-4">@(identity == "" ? "Connect" : "Connect again")</button>
+        </form>;
+}
