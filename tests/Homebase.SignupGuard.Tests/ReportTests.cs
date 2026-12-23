@@ -84,6 +84,31 @@ public class ReportTests : GuardTestBase
     }
 
     [Test]
+    public async Task ACapThatStaysFullIsInTheNextDaysSummaryThoughNobodyAskedAgain()
+    {
+        await Set(High with { DailyCap = 2 });
+        Time.Now = Tuesday.AddHours(23);
+        await Given(2, Scattered);
+        Time.Now = Tuesday.AddDays(1).AddHours(2);
+        await Guard.ReportAsync([]);
+        Time.Now = Tuesday.AddDays(2).AddHours(13);
+        await Guard.ReportAsync([]);
+        Assert.That(Reports("daily_summary").Single(), Does.Contain("problems=daily_cap_full "));
+    }
+
+    [Test]
+    public async Task AnotherTryThatFailsDoesNotTakeAnIdentityAway()
+    {
+        var pass = (await Request("20.0.0.1")).PassId;
+        await Guard.UseAsync(pass, "sam.example", Eu);
+        await Guard.UseAsync(null, "sam.example", Eu);
+        await Guard.UndoUseAsync(null, "sam.example", Eu);
+        Time.Now = Tuesday.AddDays(1).AddHours(13);
+        await Guard.ReportAsync([]);
+        Assert.That(Reports("daily_summary").Single(), Does.Contain("new=1 "));
+    }
+
+    [Test]
     public async Task AServerThatIsPutOnTheTestListLaterIsLeftOut()
     {
         await Make(12, Na);
