@@ -803,7 +803,8 @@ public sealed class SignupGuardService
         }
         if (settings.Mode == GuardMode.On && !settings.Limits.AllSet)
         {
-            throw new InvalidGuardInputException("Every limit must be set while the guard is on");
+            var missing = settings.Limits.All.Where(l => l.Value == null).Select(l => l.Name);
+            throw new InvalidGuardInputException($"The guard needs every limit to be on. Not set: {string.Join(", ", missing)}");
         }
         return settings with
         {

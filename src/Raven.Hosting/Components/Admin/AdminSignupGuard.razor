@@ -12,20 +12,19 @@
                         ? "Sign-ups over a limit are refused."
                         : "Sign-ups are counted and alerts sent, but nobody is refused.")
                 </p>
+                @if (!On && !Settings.Limits.AllSet)
+                {
+                    <p class="mt-1 text-sm text-muted">To turn it on, first set and save every limit below.</p>
+                }
             </div>
-            @if (On || Settings.Limits.AllSet)
-            {
-                <form method="post" action="@($"{AdminPages.Root}/signup-guard/mode")"
-                      onsubmit="@(On ? "return confirm('Stop refusing sign-ups? Nothing will hold back junk ones.')" : "return confirm('Start refusing sign-ups over a limit?')")">
-                    <Csrf Admin="Admin" />
-                    <input type="hidden" name="mode" value="@(On ? "watch" : "on")">
-                    <button type="submit" class="btn @(On ? "btn-danger" : "")">@(On ? "Switch to Watch only" : "Turn on")</button>
-                </form>
-            }
-            else
-            {
-                <p class="text-sm text-muted">Set every limit to turn it on.</p>
-            }
+            <form method="post" action="@($"{AdminPages.Root}/signup-guard/mode")" onsubmit="@Confirm">
+                <Csrf Admin="Admin" />
+                <input type="hidden" name="mode" value="@(On ? "watch" : "on")">
+                <button type="submit" role="switch" aria-checked="@(On ? "true" : "false")" aria-label="Refuse sign-ups over a limit"
+                        class="flex h-8 w-14 cursor-pointer items-center rounded-full p-1 @(On ? "justify-end bg-green" : "justify-start bg-muted")">
+                    <span class="size-6 rounded-full bg-white"></span>
+                </button>
+            </form>
         </div>
     </section>
 
@@ -130,6 +129,12 @@
     [Parameter] public SignupGuardForm? Typed { get; set; }
 
     private bool On => Settings.Mode == GuardMode.On;
+
+    // With a limit missing nothing is asked: it is refused, saying which
+    private string? Confirm =>
+        On ? "return confirm('Stop refusing sign-ups? Nothing will hold back junk ones.')"
+        : Settings.Limits.AllSet ? "return confirm('Start refusing sign-ups over a limit? The sign-up page must send passes already: without one, every sign-up is refused.')"
+        : null;
     private SignupGuardForm Shown => Typed ?? SignupGuardForm.Of(Settings);
     private SignupGuardForm Was => Typed?.Was ?? SignupGuardForm.Of(Settings);
 
