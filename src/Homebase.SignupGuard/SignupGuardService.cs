@@ -44,6 +44,10 @@ public sealed class SignupGuardService
     private readonly IReadOnlyList<IGuardAlertRecipient> _recipients;
     private volatile NetworkList? _networks;
 
+    // SQLite has one writer at a time, and waiting for it there holds a thread each: many sign-ups at once would leave
+    // none for the rest of the service. So they wait here.
+    private readonly SemaphoreSlim _writer = new(1);
+
     /// <param name="recipients">Who gets each alert besides the log</param>
     public SignupGuardService(string databasePath, TimeProvider time, ILogger<SignupGuardService> logger,
         IEnumerable<IGuardAlertRecipient>? recipients = null)
@@ -82,7 +86,7 @@ public sealed class SignupGuardService
     /// Gives a pass for the name, or says why not. Asked again with a pass that is still good for the name, or from the
     /// same address when the answer with the pass was lost, gives the same one and counts nothing.
     /// </summary>
-    public async Task<GuardResult> RequestAsync(SignupRequest request)
+    public async Task<GuardResult> RequestAsync(SignupRequest request, CancellationToken cancellationToken = default)
     {
         var domain = Domain(request.Domain);
         var server = Server(request.Server);
@@ -92,6 +96,7 @@ public sealed class SignupGuardService
         var alerts = new List<GuardAlert>();
         GuardResult result;
 
+        using (await WriterAsync(cancellationToken))
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
         {
@@ -187,6 +192,7 @@ public sealed class SignupGuardService
     public async Task<bool> UseAsync(string? passId, string? domain, string? server,
         CancellationToken cancellationToken = default)
     {
+        using var writer = await WriterAsync(cancellationToken);
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction();
         // Getting here may have meant waiting for another write
@@ -208,6 +214,7 @@ public sealed class SignupGuardService
     /// </summary>
     public async Task UndoUseAsync(string? passId, string? domain, string? server)
     {
+        using var writer = await WriterAsync(default);
         await using var connection = await _database.OpenAsync();
         await connection.ExecuteAsync(
             """
@@ -235,6 +242,7 @@ public sealed class SignupGuardService
     {
         var now = Now;
         var changes = new List<SettingChange>();
+        using (await WriterAsync(default))
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
         {
@@ -260,11 +268,12 @@ public sealed class SignupGuardService
                     "DELETE FROM signup_guard_alerts WHERE event IN (@name || '_half', @name || '_full');", ("@name", name));
                 changes.Add(new SettingChange(now, by, name, old[name], value));
             }
-            if ((before.Mode == GuardMode.WatchOnly && after.Mode == GuardMode.On) ||
+            var turnedOn = before.Mode == GuardMode.WatchOnly && after.Mode == GuardMode.On;
+            if (turnedOn ||
                 !before.TrustedIps.SequenceEqual(after.TrustedIps) ||
                 !before.UncountedServers.SequenceEqual(after.UncountedServers))
             {
-                await JudgeAgainAsync(connection, after, now);
+                await JudgeAgainAsync(connection, after, everyone: turnedOn, now);
                 // The caps may have room again, and then fill anew
                 await connection.ExecuteAsync(
                     "DELETE FROM signup_guard_alerts WHERE event IN ('daily_cap_half', 'daily_cap_full', 'hourly_cap_half', 'hourly_cap_full');");
@@ -387,6 +396,17 @@ public sealed class SignupGuardService
 
     private static Rule RuleOf(string limit) => Rules.Single(r => r.Name == limit);
 
+    private async Task<IDisposable> WriterAsync(CancellationToken cancellationToken)
+    {
+        await _writer.WaitAsync(cancellationToken);
+        return new Turn(_writer);
+    }
+
+    private sealed class Turn(SemaphoreSlim writer) : IDisposable
+    {
+        public void Dispose() => writer.Release();
+    }
+
     // Whether more passes were given, where no limit stops them, than are worth keeping
     private static async Task<bool> IsFloodAsync(SqliteConnection connection, VisitorAddress visitor, bool counted, long now) =>
         await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_passes WHERE ip = @ip AND given_at > @since;",
@@ -395,10 +415,11 @@ public sealed class SignupGuardService
             "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = @counted AND given_at > @since;",
             ("@counted", counted), ("@since", Before(now, Day))) >= MostKept;
 
-    // Goes over the passes already given as if these had been the settings then. In Watch only they were given under other
-    // limits, or none: a flood would fill the caps for everyone else, and its passes would stay good. And a server or
-    // address that joins or leaves its list does so with what it already has.
-    private static async Task JudgeAgainAsync(SqliteConnection connection, GuardSettings settings, long now)
+    // Goes over the passes already given as if these had been the settings then. When the guard is turned on, everyone's: in
+    // Watch only they were given under other limits, or none, so a flood would fill the caps for everyone else, and its
+    // passes would stay good. Otherwise only those of a server or address that joined or left its list. One used within
+    // the limits stays counted whatever happens: that identity was made.
+    private static async Task JudgeAgainAsync(SqliteConnection connection, GuardSettings settings, bool everyone, long now)
     {
         var most = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
         var given = new Dictionary<(string Rule, object? Value), Queue<long>>();
@@ -406,7 +427,7 @@ public sealed class SignupGuardService
         var trustedByIp = new Dictionary<string, bool>();
         await using (var command = connection.Command(
             """
-            SELECT id, given_at, ip, subnet, network, trusted, over_limit, server, counted FROM signup_guard_passes
+            SELECT id, given_at, ip, subnet, network, trusted, over_limit, server, counted, used_at FROM signup_guard_passes
             WHERE given_at > @since ORDER BY given_at, rowid;
             """, ("@since", Before(now, Rules.Max(r => r.Window)))))
         {
@@ -423,6 +444,9 @@ public sealed class SignupGuardService
                     trustedByIp[ip] = trusted = IpRanges.Contain(settings.TrustedIps, IPAddress.Parse(ip.Split('/')[0]));
                 }
                 var counted = IsCounted(settings, reader.GetString(7));
+                var overBefore = reader.IsDBNull(6) ? null : reader.GetString(6);
+                var moved = trusted != reader.GetBoolean(5) || counted != reader.GetBoolean(8);
+                var keep = (!everyone && !moved) || (overBefore == null && !reader.IsDBNull(9));
                 foreach (var rule in counted ? Rules : [])
                 {
                     object? value = rule.Column switch
@@ -444,19 +468,22 @@ public sealed class SignupGuardService
                     {
                         times.Dequeue();
                     }
-                    if (times.Count >= most[rule.Name])
+                    if (!keep && times.Count >= most[rule.Name])
                     {
                         over = rule.Name;
                         break;
                     }
                     room.Add(times);
                 }
+                if (keep)
+                {
+                    over = overBefore;
+                }
                 if (over == null)
                 {
                     room.ForEach(times => times.Enqueue(at));
                 }
-                if (over != (reader.IsDBNull(6) ? null : reader.GetString(6)) || trusted != reader.GetBoolean(5) ||
-                    counted != reader.GetBoolean(8))
+                if (over != overBefore || moved)
                 {
                     changed.Add((reader.GetString(0), counted, trusted, over));
                 }

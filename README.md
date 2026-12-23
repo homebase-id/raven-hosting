@@ -644,8 +644,8 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 | `POST /undo-use` | `passId`, `domain`, `server` | 204; the pass can be used again, for 15 minutes at least |
 
 A pass is good only for the `server` it was given for. One given over a limit while in Watch only stops working when the
-guard is turned on. Then, and when the trusted addresses or test servers change, the passes already given are judged
-again by the settings as they are now.
+guard is turned on. Then the passes already given are judged again by the settings as they are now; when the trusted
+addresses or test servers change, only those of what joined or left the list. A pass used within the limits stays counted.
 
 `ip` is the visitor's address and `server` the identity host's provisioning domain. A `passId` is a secret: whoever has it
 can use the pass.

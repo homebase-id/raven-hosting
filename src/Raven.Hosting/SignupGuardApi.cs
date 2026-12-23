@@ -36,11 +36,11 @@ internal static class SignupGuardApi
         guardApi.MapPost("/check", async (GuardCheckRequest request, SignupGuardService guard) =>
             new GuardAnswerResponse(Text(await guard.CheckAsync(request.Ip, request.Server, request.PassId))));
 
-        guardApi.MapPost("/request", async (GuardPassRequest request, SignupGuardService guard) =>
+        guardApi.MapPost("/request", async (GuardPassRequest request, SignupGuardService guard, CancellationToken stopped) =>
         {
             var result = await guard.RequestAsync(new SignupRequest(request.Domain ?? "", request.Ip ?? "",
                 request.Server ?? "", request.OwnDomain, request.PassId, request.CookieId, request.Email,
-                request.InvitationCode));
+                request.InvitationCode), stopped);
             return new GuardAnswerResponse(Text(result.Answer), result.PassId, result.ExpiresAt);
         });
 

@@ -266,6 +266,49 @@ public class PassTests : GuardTestBase
     }
 
     [Test]
+    public async Task IdentitiesAlreadyMadeStayCountedWhenTheirAddressIsNoLongerTrusted()
+    {
+        var limits = High with { DailyCap = 10, IpPerDay = 2 };
+        await Set(limits, trusted: ["20.0.0.1"]);
+        for (var i = 0; i < 10; i++)
+        {
+            var pass = (await Request("20.0.0.1", $"event{i}.example")).PassId;
+            Assert.That(await Guard.UseAsync(pass, $"event{i}.example", Eu), Is.True);
+        }
+        await Set(limits);
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Busy));
+        await Set(limits, GuardMode.WatchOnly);
+        await Set(limits);
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Busy));
+    }
+
+    [Test]
+    public async Task ChangingAListLeavesEveryoneElsesPassesAlone()
+    {
+        await Set(High);
+        await Request("20.0.0.1");
+        var second = (await Request("20.0.0.1", "pippin.example")).PassId!;
+        await Set(High with { IpPerDay = 1 });
+        await Set(High with { IpPerDay = 1 }, trusted: ["30.0.0.1"], uncounted: [Na]);
+        Assert.That(await Guard.UseAsync(second, "pippin.example", Eu), Is.True);
+    }
+
+    [Test]
+    public async Task ManySignupsAtOnceDoNotTakeEveryThread()
+    {
+        using var locked = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path}");
+        locked.Open();
+        var holding = locked.BeginTransaction();
+        var asked = Enumerable.Range(0, 200).Select(i => Task.Run(() => Request(Scattered(i), $"many{i}.example"))).ToArray();
+        await Task.Delay(500);
+        var other = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Run(() => { });
+        Assert.That(other.Elapsed, Is.LessThan(TimeSpan.FromSeconds(1)));
+        await holding.RollbackAsync();
+        Assert.That((await Task.WhenAll(asked)).Count(r => r.Answer == GuardAnswer.Pass), Is.EqualTo(200));
+    }
+
+    [Test]
     public async Task AFloodFromVeryManyAddressesIsNotAllKept()
     {
         await Set(High, GuardMode.WatchOnly);
