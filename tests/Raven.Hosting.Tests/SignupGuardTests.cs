@@ -74,7 +74,7 @@ public class SignupGuardTests
         Assert.That(pass.Answer, Is.EqualTo("pass"));
         Assert.That(await RequestAsync("sam.example", pass.PassId), Is.EqualTo(pass));
 
-        var use = new { passId = pass.PassId, domain = "sam.example" };
+        var use = new { passId = pass.PassId, domain = "sam.example", server = Eu };
         Assert.That((await PostAsync<GuardValidateResponse>("/validate", use)).Valid, Is.True);
         Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.True);
         Assert.That((await PostAsync<GuardValidateResponse>("/validate", use)).Valid, Is.False);
@@ -176,6 +176,31 @@ public class SignupGuardTests
         Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(html, Does.Contain("too wide to trust").And.Contain("value=\"77\"").And.Contain("0.0.0.0/0</textarea>"));
         Assert.That((await Guard.GetSettingsAsync()).Limits, Is.EqualTo(new GuardLimits()));
+    }
+
+    [Test]
+    public async Task AFormFromAnOlderPageKeepsWhatAnotherAdminChanged()
+    {
+        await SignInAsync(admin: true);
+        await PostFormAsync(Page, await GetPageAsync(), Limits);
+        var older = await GetPageAsync();
+        await Guard.ChangeSettingsAsync(s => s with { Limits = s.Limits with { DailyCap = 1 } }, "sam.example");
+
+        Assert.That(older, Does.Contain("name=\"was_daily_cap\" value=\"2\""));
+        await PostFormAsync(Page, older,
+            [.. Limits, .. Limits.Select(l => ("was_" + l.Item1, l.Item2)), ("trusted_ips", "203.0.113.0/24")]);
+        var settings = await Guard.GetSettingsAsync();
+        Assert.That(settings.Limits.DailyCap, Is.EqualTo(1));
+        Assert.That(settings.TrustedIps, Is.EqualTo(new[] { "203.0.113.0/24" }));
+    }
+
+    [Test]
+    public async Task ALongListOfAddressesCanBeSaved()
+    {
+        await SignInAsync(admin: true);
+        var ranges = string.Join("\r\n", Enumerable.Range(0, 250).Select(i => $"203.0.{i}.0/24"));
+        await PostFormAsync(Page, await GetPageAsync(), [.. Limits, ("trusted_ips", ranges)]);
+        Assert.That((await Guard.GetSettingsAsync()).TrustedIps, Has.Count.EqualTo(250));
     }
 
     [Test]

@@ -78,13 +78,15 @@ public abstract class GuardTestBase
         bool ownDomain = false) =>
         Guard.RequestAsync(new SignupRequest(domain, ip, server, ownDomain, passId));
 
-    /// <summary>Asks this many times, each from the next address given, and says how many got a pass</summary>
+    private int _names;
+
+    /// <summary>Asks this many times, each for a new name from the next address given, and says how many got a pass</summary>
     protected async Task<int> Given(int times, Func<int, string> ip, string server = Eu)
     {
         var given = 0;
         for (var i = 0; i < times; i++)
         {
-            given += (await Request(ip(i), server: server)).Answer == GuardAnswer.Pass ? 1 : 0;
+            given += (await Request(ip(i), $"name{_names++}.example", server)).Answer == GuardAnswer.Pass ? 1 : 0;
         }
         return given;
     }

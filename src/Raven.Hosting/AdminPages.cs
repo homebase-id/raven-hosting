@@ -130,19 +130,41 @@ public record RenewalRow(SubscriptionView View, long Now, SavedCardRecord? Card 
 
 /// <summary>The sign-up guard's limits form as it was sent: a refused one comes back with what was typed</summary>
 /// <param name="Limits">By field name, as <see cref="GuardLimits"/>' limits are named</param>
-public record SignupGuardForm(IReadOnlyDictionary<string, string> Limits, string Trusted, string Uncounted)
+/// <param name="Was">What the page showed before anything was typed</param>
+public record SignupGuardForm(IReadOnlyDictionary<string, string> Limits, string Trusted, string Uncounted,
+    SignupGuardForm? Was = null)
 {
-    public static SignupGuardForm From(IFormCollection form) => new(
-        new GuardLimits().All.ToDictionary(l => l.Name, l => form[l.Name].ToString().Trim()),
-        form["trusted_ips"].ToString(), form["uncounted_servers"].ToString());
+    /// <summary>Before the name of a field, the hidden one with what the page showed in it</summary>
+    public const string WasPrefix = "was_";
 
-    /// <summary>The settings with these limits and lists; the mode stays as it is</summary>
-    public GuardSettings Apply(GuardSettings settings) => settings with
+    /// <summary>The form as the page first shows it</summary>
+    public static SignupGuardForm Of(GuardSettings settings) => new(
+        settings.Limits.All.ToDictionary(l => l.Name, l => l.Value?.ToString(CultureInfo.InvariantCulture) ?? ""),
+        string.Join('\n', settings.TrustedIps), string.Join('\n', settings.UncountedServers));
+
+    public static SignupGuardForm From(IFormCollection form) => Read(form, "") with { Was = Read(form, WasPrefix) };
+
+    private static SignupGuardForm Read(IFormCollection form, string prefix) => new(
+        new GuardLimits().All.ToDictionary(l => l.Name, l => form[prefix + l.Name].ToString().Trim()),
+        form[prefix + "trusted_ips"].ToString(), form[prefix + "uncounted_servers"].ToString());
+
+    /// <summary>
+    /// The settings with what was changed in the form; the mode stays as it is, and so does what another admin changed
+    /// since the page was opened
+    /// </summary>
+    public GuardSettings Apply(GuardSettings settings)
     {
-        Limits = GuardLimits.From(Limit),
-        TrustedIps = Lines(Trusted),
-        UncountedServers = Lines(Uncounted),
-    };
+        var now = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
+        return settings with
+        {
+            Limits = GuardLimits.From(name => Limits[name] == Was?.Limits[name] ? now[name] : Limit(name)),
+            TrustedIps = Changed(Trusted, Was?.Trusted) ?? settings.TrustedIps,
+            UncountedServers = Changed(Uncounted, Was?.Uncounted) ?? settings.UncountedServers,
+        };
+    }
+
+    private static string[]? Changed(string typed, string? was) =>
+        Lines(typed) is var lines && was != null && lines.SequenceEqual(Lines(was)) ? null : lines;
 
     private int? Limit(string name) =>
         Limits[name] is not { Length: > 0 } text ? null
@@ -165,6 +187,9 @@ public static class AdminPages
     public const string Root = "/admin";
 
     private const string AdminItem = "raven-admin";
+
+    // The guard's form has its lists of addresses and servers in it, twice; every other form fits the usual limit
+    private const int GuardFormLimit = 256 * 1024;
 
     public static void Map(WebApplication app)
     {
@@ -1025,7 +1050,7 @@ public static class AdminPages
             {
                 return await ShowGuardAsync(context, guard, typed, e.Message);
             }
-        });
+        }).WithMetadata(new RequestSizeLimitAttribute(GuardFormLimit));
 
         admin.MapPost("/signup-guard/mode", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
         {

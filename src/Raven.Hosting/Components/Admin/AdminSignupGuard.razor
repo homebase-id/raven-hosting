@@ -33,6 +33,12 @@
         <h2 class="panel-title">Limits</h2>
         <form method="post" action="@($"{AdminPages.Root}/signup-guard")">
             <Csrf Admin="Admin" />
+            @foreach (var (name, value) in Was.Limits)
+            {
+                <input type="hidden" name="@(SignupGuardForm.WasPrefix + name)" value="@value">
+            }
+            <input type="hidden" name="@(SignupGuardForm.WasPrefix + "trusted_ips")" value="@Was.Trusted">
+            <input type="hidden" name="@(SignupGuardForm.WasPrefix + "uncounted_servers")" value="@Was.Uncounted">
             <div class="table-wrap">
                 <table class="table">
                     <thead>
@@ -54,12 +60,12 @@
             </div>
             <label class="field mt-6">
                 Trusted IP addresses
-                <textarea class="input" name="trusted_ips" rows="3" spellcheck="false" placeholder="203.0.113.0/24">@Lines(Typed?.Trusted, Settings.TrustedIps)</textarea>
+                <textarea class="input" name="trusted_ips" rows="3" spellcheck="false" placeholder="203.0.113.0/24">@Shown.Trusted</textarea>
                 <span class="field-hint">One address or range a line, for events and offices. They skip the address, subnet and network limits, never the two caps.</span>
             </label>
             <label class="field mt-4">
                 Test servers
-                <textarea class="input" name="uncounted_servers" rows="2" spellcheck="false" placeholder="provisioning.example.com">@Lines(Typed?.Uncounted, Settings.UncountedServers)</textarea>
+                <textarea class="input" name="uncounted_servers" rows="2" spellcheck="false" placeholder="provisioning.example.com">@Shown.Uncounted</textarea>
                 <span class="field-hint">Provisioning domains, one a line. Their sign-ups are never refused or counted.</span>
             </label>
             <button type="submit" class="btn mt-4">Save</button>
@@ -124,19 +130,18 @@
     [Parameter] public SignupGuardForm? Typed { get; set; }
 
     private bool On => Settings.Mode == GuardMode.On;
+    private SignupGuardForm Shown => Typed ?? SignupGuardForm.Of(Settings);
+    private SignupGuardForm Was => Typed?.Was ?? SignupGuardForm.Of(Settings);
 
     private IEnumerable<(string Field, string Label, string? Value)> Fields =>
     [
-        Field("daily_cap", "in 24 hours, everyone", Settings.Limits.DailyCap),
-        Field("hourly_cap", "in an hour, everyone", Settings.Limits.HourlyCap),
-        Field("ip_per_day", "in 24 hours, from one address", Settings.Limits.IpPerDay),
-        Field("ip_per_30_days", "in 30 days, from one address", Settings.Limits.IpPer30Days),
-        Field("subnet_per_day", "in 24 hours, from one subnet (a.b.c.*)", Settings.Limits.SubnetPerDay),
-        Field("network_per_day", "in 24 hours, from one internet or hosting provider", Settings.Limits.NetworkPerDay),
+        Field("daily_cap", "in 24 hours, everyone"),
+        Field("hourly_cap", "in an hour, everyone"),
+        Field("ip_per_day", "in 24 hours, from one address"),
+        Field("ip_per_30_days", "in 30 days, from one address"),
+        Field("subnet_per_day", "in 24 hours, from one subnet (a.b.c.*)"),
+        Field("network_per_day", "in 24 hours, from one internet or hosting provider"),
     ];
 
-    private (string, string, string?) Field(string name, string label, int? value) =>
-        (name, label, Typed != null ? Typed.Limits.GetValueOrDefault(name) : value?.ToString());
-
-    private static string Lines(string? typed, IReadOnlyList<string> saved) => typed ?? string.Join('\n', saved);
+    private (string, string, string?) Field(string name, string label) => (name, label, Shown.Limits.GetValueOrDefault(name));
 }

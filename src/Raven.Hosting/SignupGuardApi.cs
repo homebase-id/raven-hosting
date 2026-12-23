@@ -10,7 +10,8 @@ public record GuardCheckRequest(string? Ip, string? Server, string? PassId = nul
 public record GuardPassRequest(string? Domain, string? Ip, string? Server, bool OwnDomain = false, string? PassId = null,
     string? CookieId = null, string? Email = null, string? InvitationCode = null);
 
-public record GuardUseRequest(string? PassId, string? Domain);
+/// <param name="Server">The identity host's provisioning domain: a pass is good only where it was given</param>
+public record GuardUseRequest(string? PassId, string? Domain, string? Server);
 
 public record GuardUndoUseRequest(string? PassId);
 
@@ -46,10 +47,10 @@ internal static class SignupGuardApi
         });
 
         guardApi.MapPost("/validate", async (GuardUseRequest request, SignupGuardService guard) =>
-            new GuardValidateResponse(await guard.ValidateAsync(request.PassId, request.Domain)));
+            new GuardValidateResponse(await guard.ValidateAsync(request.PassId, request.Domain, request.Server)));
 
         guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard) =>
-            new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain)));
+            new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain, request.Server)));
 
         guardApi.MapPost("/undo-use", async (GuardUndoUseRequest request, SignupGuardService guard) =>
         {

@@ -132,17 +132,21 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         {
             return;
         }
-        string? error = null;
         try
         {
-            await Client(stored).GroupAsync(group, cancellationToken);
+            await TryAsync(stored, (client, token) => client.GroupAsync(group, token), cancellationToken);
+            await UpdateAsync(status, "checked_at = @now, check_error = NULL", ("@now", Now));
         }
         catch (ChatException e)
         {
-            error = e.Message;
-            LogFailure(e);
+            // One that may pass by itself is checked again the next hour, and logged only the first time
+            if (!e.Passing || status.CheckError == null)
+            {
+                LogFailure(e);
+            }
+            await UpdateAsync(status, "checked_at = @checked, check_error = @error",
+                ("@checked", e.Passing ? stored.CheckedAt : Now), ("@error", e.Message));
         }
-        await UpdateAsync(status, "checked_at = @now, check_error = @error", ("@now", Now), ("@error", error));
     }
 
     //
@@ -153,7 +157,14 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         var status = stored.Status;
         try
         {
-            var (group, refused) = await TryPostAsync(stored, text, cancellationToken);
+            var groupId = status.GroupId ?? throw new ChatException("Choose a chat group first.");
+            // Each try is a new message. The same one again would be refused when only the answer was lost, and also when
+            // it was stored but never sent on: nothing tells those apart, and an alert twice is better than none.
+            var (group, refused) = await TryAsync(stored, async (client, token) =>
+            {
+                var found = await client.GroupAsync(groupId, token);
+                return (found, await client.SendAsync(found, text, time.GetUtcNow(), token));
+            }, cancellationToken);
             await UpdateAsync(status,
                 "group_name = @name, last_sent_at = @now, last_error_at = @failed, last_error = @error, check_error = NULL",
                 ("@name", group.Name), ("@now", Now), ("@failed", refused.Length == 0 ? null : Now),
@@ -167,12 +178,10 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         }
     }
 
-    // Each try is a new message. The same one again would be refused when only the answer was lost, and also when it was
-    // stored but never sent on: nothing tells those apart, and an alert twice is better than none.
-    private async Task<(ChatGroup Group, string[] Refused)> TryPostAsync(Stored stored, string text,
+    // Up to three times, as long as what went wrong may pass by itself
+    private async Task<T> TryAsync<T>(Stored stored, Func<ChatClient, CancellationToken, Task<T>> action,
         CancellationToken cancellationToken)
     {
-        var groupId = stored.Status.GroupId ?? throw new ChatException("Choose a chat group first.");
         var client = Client(stored);
         for (var tried = 1; ; tried++)
         {
@@ -180,8 +189,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
             patience.CancelAfter(TryPatience);
             try
             {
-                var group = await client.GroupAsync(groupId, patience.Token);
-                return (group, await client.SendAsync(group, text, time.GetUtcNow(), patience.Token));
+                return await action(client, patience.Token);
             }
             catch (ChatException e) when (e.Passing && tried < Tries)
             {

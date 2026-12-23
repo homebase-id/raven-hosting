@@ -19,6 +19,9 @@ public sealed class SignupGuardService
 
     public static readonly TimeSpan PassLifetime = TimeSpan.FromHours(1);
     public static readonly TimeSpan OwnDomainPassLifetime = TimeSpan.FromDays(7);
+
+    /// <summary>How long a pass given back is good for at least</summary>
+    public static readonly TimeSpan RetryTime = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan Retention = TimeSpan.FromDays(90);
 
     /// <summary>How long a recipient may take over an alert</summary>
@@ -59,7 +62,7 @@ public sealed class SignupGuardService
         await using var transaction = connection.BeginTransaction(deferred: true);
         var settings = await ReadSettingsAsync(connection);
         if (settings.Mode == GuardMode.WatchOnly || !IsCounted(settings, Server(server)) ||
-            await GoodPassAsync(connection, passId, null, Now) != null)
+            await GoodPassAsync(connection, settings, passId, null, Server(server), Now) != null)
         {
             return GuardAnswer.Pass;
         }
@@ -68,8 +71,8 @@ public sealed class SignupGuardService
     }
 
     /// <summary>
-    /// Gives a pass for the name, or says why not. Asked again with a pass that is still good for the name, gives the
-    /// same one and counts nothing.
+    /// Gives a pass for the name, or says why not. Asked again with a pass that is still good for the name, or from the
+    /// same address when the answer with the pass was lost, gives the same one and counts nothing.
     /// </summary>
     public async Task<GuardResult> RequestAsync(SignupRequest request)
     {
@@ -84,12 +87,13 @@ public sealed class SignupGuardService
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
         {
-            if (await GoodPassAsync(connection, request.PassId, domain, now) is { } expires)
+            var settings = await ReadSettingsAsync(connection);
+            if ((await GoodPassAsync(connection, settings, request.PassId, domain, server, now) ??
+                 await UnusedPassAsync(connection, settings, visitor, domain, server, now)) is { } held)
             {
-                return new GuardResult(GuardAnswer.Pass, request.PassId, expires);
+                return new GuardResult(GuardAnswer.Pass, held.Id, held.ExpiresAt);
             }
 
-            var settings = await ReadSettingsAsync(connection);
             var counted = IsCounted(settings, server);
             var over = counted
                 ? await OverLimitAsync(connection, settings, visitor, network, now)
@@ -141,40 +145,48 @@ public sealed class SignupGuardService
     /// <summary>
     /// Whether the pass is good for the name, without using it. In Watch only nobody is refused, so having none is fine too.
     /// </summary>
-    public async Task<bool> ValidateAsync(string? passId, string? domain)
+    /// <param name="server">Who asks: a pass is good only on the identity host it was given for</param>
+    public async Task<bool> ValidateAsync(string? passId, string? domain, string? server)
     {
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction(deferred: true);
-        return await GoodPassAsync(connection, passId, Domain(domain), Now) != null ||
-               (await ReadSettingsAsync(connection)).Mode == GuardMode.WatchOnly;
+        var settings = await ReadSettingsAsync(connection);
+        return await GoodPassAsync(connection, settings, passId, Domain(domain), Server(server), Now) != null ||
+               settings.Mode == GuardMode.WatchOnly;
     }
 
     /// <summary>
     /// Uses up the pass for the name, once. In Watch only nobody is refused, so having no good pass is fine too.
     /// </summary>
-    public async Task<bool> UseAsync(string? passId, string? domain)
+    /// <param name="server">Who asks: a pass is good only on the identity host it was given for</param>
+    public async Task<bool> UseAsync(string? passId, string? domain, string? server)
     {
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction();
-        var used = await connection.ExecuteAsync(
-            """
-            UPDATE signup_guard_passes SET used_at = @now
-            WHERE id = @id AND domain = @domain AND used_at IS NULL AND expires_at > @now;
-            """,
-            ("@now", Now), ("@id", passId), ("@domain", Domain(domain)));
         var settings = await ReadSettingsAsync(connection);
-        await transaction.CommitAsync();
-        return used == 1 || settings.Mode == GuardMode.WatchOnly;
+        var held = await GoodPassAsync(connection, settings, passId, Domain(domain), Server(server), Now);
+        if (held != null)
+        {
+            await connection.ExecuteAsync("UPDATE signup_guard_passes SET used_at = @now WHERE id = @id;",
+                ("@now", Now), ("@id", held.Id));
+            await transaction.CommitAsync();
+        }
+        return held != null || settings.Mode == GuardMode.WatchOnly;
     }
 
     /// <summary>
-    /// Gives the pass back, for a sign-up that failed after using it, so they can try again. It still counts.
+    /// Gives the pass back, for a sign-up that failed after using it, so they can try again: it is good for
+    /// <see cref="RetryTime"/> at least, however long the failed one took. It still counts.
     /// </summary>
     public async Task UndoUseAsync(string? passId)
     {
         await using var connection = await _database.OpenAsync();
-        await connection.ExecuteAsync("UPDATE signup_guard_passes SET used_at = NULL WHERE id = @id;",
-            ("@id", passId));
+        await connection.ExecuteAsync(
+            """
+            UPDATE signup_guard_passes SET used_at = NULL, expires_at = max(expires_at, @retry)
+            WHERE id = @id AND used_at IS NOT NULL;
+            """,
+            ("@id", passId), ("@retry", Now + (long)RetryTime.TotalMilliseconds));
     }
 
     //
@@ -389,20 +401,34 @@ public sealed class SignupGuardService
         return top;
     }
 
-    // When the pass runs out; null when it is not good (any more) for the name, or with no name for any
-    private static async Task<long?> GoodPassAsync(SqliteConnection connection,
-        string? passId, string? domain, long now)
+    private sealed record HeldPass(string Id, long ExpiresAt);
+
+    // A pass that can still be used on this host. One given over a limit, in Watch only, is not once the guard is on:
+    // the ones collected before it was turned on would go round it.
+    private const string StillGood =
+        "server = @server AND used_at IS NULL AND expires_at > @now AND (@on = 0 OR over_limit IS NULL)";
+
+    // The pass, when it is good for the name, or with no name for any
+    private static Task<HeldPass?> GoodPassAsync(SqliteConnection connection, GuardSettings settings,
+        string? passId, string? domain, string server, long now) =>
+        HeldPassAsync(connection, $"id = @id AND (@domain IS NULL OR domain = @domain) AND {StillGood}",
+            ("@id", passId), ("@domain", domain), ("@server", server), ("@now", now), ("@on", IsOn(settings)));
+
+    // The one this address was already given for the name: its answer may never have reached them
+    private static Task<HeldPass?> UnusedPassAsync(SqliteConnection connection, GuardSettings settings,
+        VisitorAddress visitor, string domain, string server, long now) =>
+        HeldPassAsync(connection, $"ip = @ip AND domain = @domain AND {StillGood} ORDER BY expires_at DESC LIMIT 1",
+            ("@ip", visitor.Key), ("@domain", domain), ("@server", server), ("@now", now), ("@on", IsOn(settings)));
+
+    private static int IsOn(GuardSettings settings) => settings.Mode == GuardMode.On ? 1 : 0;
+
+    private static async Task<HeldPass?> HeldPassAsync(SqliteConnection connection, string where,
+        params (string, object?)[] parameters)
     {
-        if (string.IsNullOrEmpty(passId))
-        {
-            return null;
-        }
-        var expires = await connection.ScalarAsync(
-            """
-            SELECT expires_at FROM signup_guard_passes
-            WHERE id = @id AND (@domain IS NULL OR domain = @domain) AND used_at IS NULL AND expires_at > @now;
-            """, ("@id", passId), ("@domain", domain), ("@now", now));
-        return expires == 0 ? null : expires;
+        await using var command = connection.Command(
+            $"SELECT id, expires_at FROM signup_guard_passes WHERE {where};", parameters);
+        await using var reader = await command.ExecuteReaderAsync();
+        return await reader.ReadAsync() ? new HeldPass(reader.GetString(0), reader.GetInt64(1)) : null;
     }
 
     //

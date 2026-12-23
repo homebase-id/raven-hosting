@@ -243,6 +243,20 @@ public class ChatAlertTests : GuardTestBase
     }
 
     [Test]
+    public async Task ACheckThatFailedForNowIsDoneAgainTheNextHourAndLoggedOnce()
+    {
+        await PostingAsync();
+        _identity.Refuse = HttpStatusCode.ServiceUnavailable;
+        await _chat.CheckAsync(default);
+        await _chat.CheckAsync(default);
+        Assert.That(Failures, Is.EqualTo(1));
+        Assert.That((await _chat.StatusAsync())!.CheckError, Is.Not.Null);
+        _identity.Refuse = null;
+        await _chat.CheckAsync(default);
+        Assert.That((await _chat.StatusAsync())!.CheckError, Is.Null);
+    }
+
+    [Test]
     public async Task AGoodCheckDoesNotHideAnAlertThatWasLost()
     {
         await PostingAsync();
