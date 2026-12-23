@@ -21,7 +21,7 @@ public sealed class SignupGuardService
     public static readonly TimeSpan PassLifetime = TimeSpan.FromHours(1);
     public static readonly TimeSpan OwnDomainPassLifetime = TimeSpan.FromDays(7);
 
-    /// <summary>How long a pass given back or given again is good for at least</summary>
+    /// <summary>How long a pass given back or given again is good for, and the most it is ever good for after its usual time</summary>
     public static readonly TimeSpan RetryTime = TimeSpan.FromMinutes(15);
 
     /// <summary>The most passes kept from one address in 24 hours where no limit stops them: in Watch only, and for a test server</summary>
@@ -104,10 +104,8 @@ public sealed class SignupGuardService
             if ((await GoodPassAsync(connection, settings, request.PassId, domain, server, now) ??
                  await UnusedPassAsync(connection, settings, visitor, domain, server, now)) is { } held)
             {
-                // With time enough left to go on with it, but not again and again: passes could be saved up, to go over
-                // the caps all at once
-                var longest = held.GivenAt + (long)(Lifetime(request) + RetryTime).TotalMilliseconds;
-                var until = Math.Max(held.ExpiresAt, Math.Min(longest, now + (long)RetryTime.TotalMilliseconds));
+                // With time enough left to go on with it
+                var until = Math.Max(held.ExpiresAt, Math.Min(held.LongestUntil, now + (long)RetryTime.TotalMilliseconds));
                 await connection.ExecuteAsync("UPDATE signup_guard_passes SET expires_at = @until WHERE id = @id;",
                     ("@until", until), ("@id", held.Id));
                 await transaction.CommitAsync();
@@ -146,12 +144,14 @@ public sealed class SignupGuardService
                 }
                 await connection.ExecuteAsync(
                     """
-                    INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, network,
+                    INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, longest_until, ip, subnet, network,
                         trusted, counted, over_limit, cookie_id, email, invitation_code)
-                    VALUES (@id, @domain, @server, @now, @expires, @ip, @subnet, @network,
+                    VALUES (@id, @domain, @server, @now, @expires, @longest, @ip, @subnet, @network,
                         @trusted, @counted, @over, @cookie, @email, @code);
                     """,
                     ("@id", id), ("@domain", domain), ("@server", server), ("@now", now), ("@expires", expiresAt),
+                    // It can be made longer, but not again and again: passes could be saved up, to go over the caps all at once
+                    ("@longest", expiresAt + (long)RetryTime.TotalMilliseconds),
                     ("@ip", visitor.Key), ("@subnet", visitor.Subnet), ("@network", network),
                     ("@trusted", IpRanges.Contain(settings.TrustedIps, visitor.Ip)), ("@counted", counted),
                     ("@over", over), ("@cookie", Note(request.CookieId)), ("@email", Note(request.Email)),
@@ -212,7 +212,7 @@ public sealed class SignupGuardService
 
     /// <summary>
     /// Gives the pass back, for a sign-up that failed after using it, so they can try again: it is good for
-    /// <see cref="RetryTime"/> at least, however long the failed one took. It still counts.
+    /// <see cref="RetryTime"/>, but never longer after its usual time than that. It still counts.
     /// </summary>
     public async Task UndoUseAsync(string? passId, string? domain, string? server)
     {
@@ -220,7 +220,7 @@ public sealed class SignupGuardService
         await using var connection = await _database.OpenAsync();
         await connection.ExecuteAsync(
             """
-            UPDATE signup_guard_passes SET used_at = NULL, expires_at = max(expires_at, @retry)
+            UPDATE signup_guard_passes SET used_at = NULL, expires_at = max(expires_at, min(longest_until, @retry))
             WHERE id = @id AND domain = @domain AND server = @server AND used_at IS NOT NULL;
             """,
             ("@id", passId), ("@domain", Domain(domain)), ("@server", Server(server)), ("@retry", Now + (long)RetryTime.TotalMilliseconds));
@@ -627,7 +627,7 @@ public sealed class SignupGuardService
         return top;
     }
 
-    private sealed record HeldPass(string Id, long GivenAt, long ExpiresAt);
+    private sealed record HeldPass(string Id, long LongestUntil, long ExpiresAt);
 
     // A pass that can still be used on this host. One given over a limit, in Watch only, is not once the guard is on:
     // the ones collected before it was turned on would go round it.
@@ -658,7 +658,7 @@ public sealed class SignupGuardService
         params (string, object?)[] parameters)
     {
         await using var command = connection.Command(
-            $"SELECT id, given_at, expires_at FROM signup_guard_passes WHERE {where};", parameters);
+            $"SELECT id, longest_until, expires_at FROM signup_guard_passes WHERE {where};", parameters);
         await using var reader = await command.ExecuteReaderAsync();
         return await reader.ReadAsync() ? new HeldPass(reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2)) : null;
     }

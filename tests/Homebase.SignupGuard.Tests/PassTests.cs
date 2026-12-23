@@ -184,6 +184,21 @@ public class PassTests : GuardTestBase
     }
 
     [Test]
+    public async Task GivingItBackAgainAndAgainDoesNotKeepAPassForever()
+    {
+        var pass = (await Request("20.0.0.1")).PassId!;
+        var end = Time.Now + SignupGuardService.PassLifetime + SignupGuardService.RetryTime;
+        while (Time.Now < end - TimeSpan.FromMinutes(1))
+        {
+            Time.Now += TimeSpan.FromMinutes(1);
+            Assert.That(await Guard.UseAsync(pass, "sam.example", Eu), Is.True);
+            await Guard.UndoUseAsync(pass, "sam.example", Eu);
+        }
+        Time.Now = end;
+        Assert.That(await Guard.UseAsync(pass, "sam.example", Eu), Is.False);
+    }
+
+    [Test]
     public async Task ATestServerNeedsNoPass()
     {
         await Set(High, uncounted: [Na]);
@@ -442,8 +457,8 @@ public class PassTests : GuardTestBase
     {
         await Set(High, GuardMode.WatchOnly);
         Fill("""
-            INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, trusted, counted)
-            SELECT 'p' || n, 'flood.example', 'eu', @now, @now, 'ip' || n, 'subnet', 0, 1 FROM numbers
+            INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, longest_until, ip, subnet, trusted, counted)
+            SELECT 'p' || n, 'flood.example', 'eu', @now, @now, @now, 'ip' || n, 'subnet', 0, 1 FROM numbers
             """);
         Assert.That((await Request("20.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
         Assert.That(PassesKept(), Is.EqualTo(SignupGuardService.MostKept));

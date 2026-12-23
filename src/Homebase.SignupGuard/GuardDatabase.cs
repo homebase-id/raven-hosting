@@ -30,6 +30,7 @@ internal sealed class GuardDatabase
             server TEXT NOT NULL,
             given_at INTEGER NOT NULL,
             expires_at INTEGER NOT NULL,
+            longest_until INTEGER NOT NULL,
             used_at INTEGER NULL,
             ip TEXT NOT NULL,
             subnet TEXT NOT NULL,

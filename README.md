@@ -641,7 +641,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
 | `POST /use` | `passId`, `domain`, `server` | `used`. In Watch only, and for a test server, always true |
-| `POST /undo-use` | `passId`, `domain`, `server` | 204; the pass can be used again, for 15 minutes at least |
+| `POST /undo-use` | `passId`, `domain`, `server` | 204; the pass can be used again, up to 15 minutes past its usual time |
 
 A pass is good only for the `server` it was given for. One given over a limit while in Watch only stops working when the
 guard is turned on. Then the passes already given are judged again by the settings as they are now; when the trusted
