@@ -92,7 +92,6 @@ public sealed partial class SignupGuardService
         var server = Server(request.Server);
         var visitor = VisitorAddress.Parse(request.Ip);
         var network = _networks?.Find(visitor.Ip);
-        var now = Now;
         var alerts = new List<GuardAlert>();
         GuardResult result;
 
@@ -100,6 +99,8 @@ public sealed partial class SignupGuardService
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
         {
+            // Only now: one that waited here for a reset must count after it
+            var now = Now;
             var settings = await ReadSettingsAsync(connection);
             if ((await GoodPassAsync(connection, settings, request.PassId, domain, server, now) ??
                  await UnusedPassAsync(connection, settings, visitor, domain, server, now)) is { } held)
@@ -344,7 +345,7 @@ public sealed partial class SignupGuardService
     {
         var normalized = IpRanges.Normalize(range ?? "");
         var cleared = 0;
-        await ResetAsync("reset addresses", normalized, "cleared", "addresses", by, async connection =>
+        await ResetAsync(ClearedAddresses, normalized, "cleared", "addresses", by, async connection =>
         {
             var addresses = new List<string>();
             await using (var command = connection.Command(
@@ -367,6 +368,8 @@ public sealed partial class SignupGuardService
         });
         return cleared;
     }
+
+    private const string ClearedAddresses = "reset addresses";
 
     // With a note of who did it, and an alert; neither when there was nothing to do. The alert has no address in it.
     private async Task ResetAsync(string setting, string old, string value, string what, string by,
@@ -476,6 +479,8 @@ public sealed partial class SignupGuardService
                 ON CONFLICT DO UPDATE SET value = value + excluded.value;
             DELETE FROM signup_guard_identities WHERE created_at <= @before;
             DELETE FROM signup_guard_problems WHERE day <= @before;
+            UPDATE signup_guard_setting_changes SET old_value = 'deleted'
+                WHERE setting = '{ClearedAddresses}' AND changed_at <= @before AND old_value <> 'deleted';
             DELETE FROM signup_guard_passes WHERE given_at <= @before;
             DELETE FROM signup_guard_refusals WHERE hour <= @before;
             """, ("@before", Before(Now, Retention)), ("@total", TotalName),
@@ -593,7 +598,7 @@ public sealed partial class SignupGuardService
         }
 
         // Those that stay take their room first, whenever they were given; the others get what is left
-        var given = new Dictionary<(string Rule, object? Value), List<long>>();
+        var given = new Dictionary<(string Rule, object? Value, bool BeforeReset), List<long>>();
         foreach (var pass in kept.Where(p => p is { Counted: true, Over: null }))
         {
             foreach (var (_, times) in Counts(pass))
@@ -628,14 +633,15 @@ public sealed partial class SignupGuardService
                     "network" => pass.Network,
                     _ => null,
                 };
-                if (pass.At <= resets.GetValueOrDefault(rule.Name) ||
-                    (rule.Column != null && (value == null || pass.Trusted || pass.Cleared)))
+                if (rule.Column != null && (value == null || pass.Trusted || pass.Cleared))
                 {
                     continue;
                 }
-                if (!given.TryGetValue((rule.Name, value), out var times))
+                // Before a reset they are held to the limit too, but take no room from those after it
+                var key = (rule.Name, value, pass.At <= resets.GetValueOrDefault(rule.Name));
+                if (!given.TryGetValue(key, out var times))
                 {
-                    given[(rule.Name, value)] = times = [];
+                    given[key] = times = [];
                 }
                 counts.Add((rule, times));
             }

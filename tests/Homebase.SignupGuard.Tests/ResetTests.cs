@@ -57,6 +57,58 @@ public class ResetTests : GuardTestBase
     }
 
     [Test]
+    public async Task SignupsThatWaitedForAResetCountAfterIt()
+    {
+        await Set(High with { DailyCap = 2 });
+        await Given(2, Scattered);
+        await using var other = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path}");
+        await other.OpenAsync();
+        var holding = other.BeginTransaction();
+        var reset = Task.Run(() => Guard.ResetLimitAsync("daily_cap", "frodo.example"));
+        await Task.Delay(300);
+        var waiting = Enumerable.Range(0, 10).Select(i => Task.Run(() => Request(Scattered(i + 50), $"wait{i}.example"))).ToArray();
+        await Task.Delay(300);
+        // The clock moves on while they wait, once for the reset and once for them
+        Time.Step = TimeSpan.FromMilliseconds(1);
+        await holding.RollbackAsync();
+        await reset;
+        Assert.That((await Task.WhenAll(waiting)).Count(r => r.Answer == GuardAnswer.Pass), Is.EqualTo(2));
+    }
+
+    [Test]
+    public async Task PassesSavedUpBeforeAResetAreStillHeldToTheLimitWhenTheGuardIsTurnedOn()
+    {
+        var limits = High with { DailyCap = 3 };
+        await Set(limits, GuardMode.WatchOnly);
+        var passes = new List<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            passes.Add((await Request(Scattered(i), $"saved{i}.example", ownDomain: true)).PassId!);
+        }
+        await Guard.ResetLimitAsync("daily_cap", "frodo.example");
+        Time.Now += TimeSpan.FromMinutes(1);
+        await Set(limits);
+        var good = 0;
+        for (var i = 0; i < 20; i++)
+        {
+            good += await Guard.UseAsync(passes[i], $"saved{i}.example", Eu) ? 1 : 0;
+        }
+        Assert.That(good, Is.EqualTo(3));
+        Assert.That(await Given(5, i => Scattered(i + 100)), Is.EqualTo(3), "and the reset still gives the whole cap");
+    }
+
+    [Test]
+    public async Task AClearedAddressIsDeletedWithTheRest()
+    {
+        await Set(High);
+        await Given(1, _ => "20.0.0.1");
+        await Guard.ClearAddressesAsync("20.0.0.1", "frodo.example");
+        Time.Now += SignupGuardService.Retention + TimeSpan.FromDays(1);
+        await Guard.DeleteOldAsync();
+        Assert.That((await Guard.ChangesAsync()).Single(c => c.Setting == "reset addresses").OldValue, Is.EqualTo("deleted"));
+    }
+
+    [Test]
     public async Task ItIsNotedWhoDidItAndTheAlertHasNoAddress()
     {
         await Set(High);

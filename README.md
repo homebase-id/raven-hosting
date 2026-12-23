@@ -604,7 +604,7 @@ only so many are given:
 
 On the same page. **Reset** beside a limit starts its count again for everyone. **Clear an address** makes the sign-ups so far
 from one address or range stop counting towards the address, subnet and network limits, though not the two caps. Both are in
-the list of changes, and raise the alert `limit_reset`.
+the list of changes, the address for 90 days, and raise the alert `limit_reset`.
 
 ### Alerts
 
