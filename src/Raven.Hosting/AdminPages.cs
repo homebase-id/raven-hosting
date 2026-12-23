@@ -1031,6 +1031,16 @@ public static class AdminPages
             });
         });
 
+        admin.MapPost("/reports/{id:long}/delete", async (HttpContext context, long id, IFormCollection form, ReportStore reports) =>
+        {
+            if (!await reports.DeleteAsync(id))
+            {
+                return Back($"{Root}/reports", error: $"There is no report #{id} any more.");
+            }
+            Log(context, "deleted report {Id}", id);
+            return Back($"{Root}/reports", done: $"Report #{id} is deleted.");
+        });
+
         //
         // Sign-up guard
         //
