@@ -17,6 +17,8 @@ public class SignupGuardTests
 {
     private const string Root = "/api/v1/signup-guard";
     private const string Page = "/admin/signup-guard";
+    private const string SwitchOn = "role=\"switch\" aria-checked=\"true\"";
+    private const string SwitchOff = "role=\"switch\" aria-checked=\"false\"";
     private const string Frodo = "frodo.dotyou.cloud";
     private const string Eu = "createme.eu.example";
 
@@ -147,13 +149,13 @@ public class SignupGuardTests
     {
         await SignInAsync(admin: true);
         var page = await GetPageAsync();
-        Assert.That(page, Does.Contain("Watch only").And.Contain("Set every limit to turn it on").And.Not.Contain("Turn on</button>"));
+        Assert.That(page, Does.Contain("Watch only").And.Contain("first set and save every limit").And.Contain(SwitchOff));
 
         var saved = await PostFormAsync(Page, page,
             [.. Limits, ("trusted_ips", "203.0.113.0/24\r\n20.0.0.9\r\n"), ("uncounted_servers", "Bleeding.example")]);
         Assert.That(saved.StatusCode, Is.EqualTo(HttpStatusCode.Redirect), await saved.Content.ReadAsStringAsync());
         page = await GetPageAsync();
-        Assert.That(page, Does.Contain("Turn on</button>").And.Contain("203.0.113.0/24"));
+        Assert.That(page, Does.Contain(SwitchOff).And.Contain("203.0.113.0/24").And.Not.Contain("first set and save every limit"));
 
         await PostFormAsync($"{Page}/mode", page, ("mode", "on"));
         var settings = await Guard.GetSettingsAsync();
@@ -164,7 +166,7 @@ public class SignupGuardTests
         Assert.That((await Guard.ChangesAsync())[0].ChangedBy, Is.EqualTo(Frodo));
 
         page = await GetPageAsync();
-        Assert.That(page, Does.Contain("Switch to Watch only").And.Contain(Frodo));
+        Assert.That(page, Does.Contain(SwitchOn).And.Contain(Frodo));
     }
 
     [Test]
@@ -216,7 +218,8 @@ public class SignupGuardTests
     public async Task ItCannotBeTurnedOnByHandWithoutLimits()
     {
         await SignInAsync(admin: true);
-        await PostFormAsync($"{Page}/mode", await GetPageAsync(), ("mode", "on"));
+        var refused = await PostFormAsync($"{Page}/mode", await GetPageAsync(), ("mode", "on"));
+        Assert.That(await _browser.GetStringAsync(refused.Headers.Location), Does.Contain("Not set: daily_cap, hourly_cap"));
         Assert.That((await Guard.GetSettingsAsync()).Mode, Is.EqualTo(GuardMode.WatchOnly));
         Assert.That((await _browser.PostAsync($"{Page}/mode", new FormUrlEncodedContent([new("mode", "on")]))).StatusCode,
             Is.EqualTo(HttpStatusCode.BadRequest), "no antiforgery token");
