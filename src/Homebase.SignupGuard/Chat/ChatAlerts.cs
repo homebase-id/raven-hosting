@@ -132,20 +132,29 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         await PostAsync(await ConnectedAsync(), ChatAlertText.Test, cancellationToken);
 
     /// <summary>Posts the alert. One that cannot be sent is logged and shown to admins, never posted later.</summary>
-    public async Task SendAsync(GuardAlert alert, CancellationToken cancellationToken)
+    public Task SendAsync(GuardAlert alert, CancellationToken cancellationToken) => TrySendAsync(alert, cancellationToken);
+
+    /// <summary>Whether it would be posted: alerts are on, and an admin did not turn this kind off</summary>
+    public async Task<bool> IsWantedAsync(GuardAlert alert) =>
+        await ReadAsync() is { Status.Enabled: true } && ChatChoices.Shown(alert, await HiddenAsync()) != null;
+
+    /// <summary>Posts it if it is wanted; false when it could not be posted</summary>
+    public async Task<bool> TrySendAsync(GuardAlert alert, CancellationToken cancellationToken)
     {
         if (await ReadAsync() is not { Status.Enabled: true } stored ||
             ChatChoices.Shown(alert, await HiddenAsync()) is not { } shown)
         {
-            return;
+            return true;
         }
         try
         {
             await PostAsync(stored, ChatAlertText.For(shown), cancellationToken);
+            return true;
         }
         catch (ChatException e)
         {
             LogFailure(e);
+            return false;
         }
     }
 

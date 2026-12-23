@@ -74,8 +74,16 @@ public class CardVerifiedNewsTests
         return await verifications.SettleAsync(check);
     }
 
-    private async Task<string?> NewsAsync() =>
-        (await _server.Services.GetRequiredService<SignupGuardService>().TakeNewsAsync())?.ToString();
+    private async Task<string?> NewsAsync()
+    {
+        var guard = _server.Services.GetRequiredService<SignupGuardService>();
+        if (await guard.NextNewsAsync() is not { } news)
+        {
+            return null;
+        }
+        await guard.NewsDoneAsync(news.Id);
+        return news.Alert.ToString();
+    }
 
     [Test]
     public async Task AVerifiedCardIsToldOnce()

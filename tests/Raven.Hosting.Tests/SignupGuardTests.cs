@@ -350,6 +350,44 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task NewsWaitsWhileTheChatIdentityIsAwayAndIsGivenUpOnInTheEnd()
+    {
+        await PostingAsync();
+        _server.ChatIdentity.Refuse = HttpStatusCode.Forbidden;
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        Assert.That(await Guard.NextNewsAsync(), Is.Not.Null);
+        _server.ChatIdentity.Refuse = null;
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Is.Empty, "not at once");
+        _server.Time.Offset += TimeSpan.FromMinutes(15);
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(1));
+
+        _server.ChatIdentity.Refuse = HttpStatusCode.Forbidden;
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "merry.example", []);
+        _server.Time.Offset += TimeSpan.FromHours(6);
+        await News.SendAsync(default);
+        Assert.That(await Guard.NextNewsAsync(), Is.Null);
+    }
+
+    [Test]
+    public async Task WhatIsNotPostedTakesNoPlaceInTheHour()
+    {
+        await PostingAsync();
+        await Chat.SetEnabledAsync(false);
+        for (var i = 0; i < ChatNews.MostPurchasesPerHour + 5; i++)
+        {
+            await Guard.NoteNewsAsync(GuardAlert.Purchase, $"name{i}.example", []);
+        }
+        await News.SendAsync(default);
+        await Chat.SetEnabledAsync(true);
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages.Single().Text, Does.Contain("pippin.example"));
+    }
+
+    [Test]
     public void ManyInAnHourAreSaidToBeManyOnceAnHour()
     {
         var time = new MovableTime();
