@@ -56,7 +56,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
                 group_name = CASE WHEN identity = excluded.identity THEN group_name END,
                 enabled = CASE WHEN identity = excluded.identity THEN enabled ELSE 0 END,
                 last_sent_at = CASE WHEN identity = excluded.identity THEN last_sent_at END,
-                last_error_at = NULL, last_error = NULL, checked_at = NULL,
+                last_error_at = NULL, last_error = NULL, checked_at = NULL, check_error = NULL,
                 identity = excluded.identity, secrets = excluded.secrets, connected_by = excluded.connected_by,
                 connected_at = excluded.connected_at, ends_at = excluded.ends_at;
             """,
@@ -82,7 +82,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     {
         var stored = await ConnectedAsync();
         var group = await Client(stored).GroupAsync(id, cancellationToken);
-        await UpdateAsync(stored.Status, "group_id = @group, group_name = @name, last_error_at = NULL, last_error = NULL",
+        await UpdateAsync(stored.Status, "group_id = @group, group_name = @name, last_error_at = NULL, last_error = NULL, check_error = NULL",
             ("@group", group.Id.ToString()), ("@name", group.Name));
         return group;
     }
@@ -99,8 +99,9 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     }
 
     /// <summary>Posts a message saying it is a test, whether alerts are on or not</summary>
+    /// <returns>The members who cannot get it</returns>
     /// <exception cref="ChatException">Why it was not sent</exception>
-    public async Task SendTestAsync(CancellationToken cancellationToken) =>
+    public async Task<string[]> SendTestAsync(CancellationToken cancellationToken) =>
         await PostAsync(await ConnectedAsync(), ChatAlertText.Test, cancellationToken);
 
     /// <summary>Posts the alert. One that cannot be sent is logged and shown to admins, never posted later.</summary>
@@ -131,66 +132,68 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         {
             return;
         }
-        await UpdateAsync(status, "checked_at = @now", ("@now", Now));
+        string? error = null;
         try
         {
-            await RecordingAsync(status, () => Client(stored).GroupAsync(group, cancellationToken));
+            await Client(stored).GroupAsync(group, cancellationToken);
         }
         catch (ChatException e)
         {
+            error = e.Message;
             LogFailure(e);
         }
+        await UpdateAsync(status, "checked_at = @now, check_error = @error", ("@now", Now), ("@error", error));
     }
 
     //
 
-    private async Task PostAsync(Stored stored, string text, CancellationToken cancellationToken)
+    // Posts, and keeps how it went for the admin page. Returns the members who cannot get it.
+    private async Task<string[]> PostAsync(Stored stored, string text, CancellationToken cancellationToken)
     {
         var status = stored.Status;
-        var groupId = status.GroupId ?? throw new ChatException("Choose a chat group first.");
-        // One id for every try, so one that got through without us hearing is not posted twice
-        var messageId = Guid.NewGuid();
-        await RecordingAsync(status, async () =>
-        {
-            var client = Client(stored);
-            for (var tried = 1; ; tried++)
-            {
-                using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                patience.CancelAfter(TryPatience);
-                try
-                {
-                    var group = await client.GroupAsync(groupId, patience.Token);
-                    await client.SendAsync(group, messageId, text, time.GetUtcNow(), patience.Token);
-                    return group;
-                }
-                catch (ChatException e) when (e.Passing && tried < Tries)
-                {
-                }
-                catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
-                {
-                    if (tried == Tries)
-                    {
-                        throw new ChatException($"{status.Identity} did not answer in time.", passing: true, e);
-                    }
-                }
-                await Task.Delay(BetweenTries, cancellationToken);
-            }
-        });
-        await UpdateAsync(status, "last_sent_at = @now", ("@now", Now));
-    }
-
-    // Keeps how it went, for the admin page
-    private async Task RecordingAsync(ChatStatus status, Func<Task<ChatGroup>> action)
-    {
         try
         {
-            var group = await action();
-            await UpdateAsync(status, "group_name = @name, last_error_at = NULL, last_error = NULL", ("@name", group.Name));
+            var (group, refused) = await TryPostAsync(stored, text, cancellationToken);
+            await UpdateAsync(status,
+                "group_name = @name, last_sent_at = @now, last_error_at = @failed, last_error = @error, check_error = NULL",
+                ("@name", group.Name), ("@now", Now), ("@failed", refused.Length == 0 ? null : Now),
+                ("@error", refused.Length == 0 ? null : $"The last message did not go to {string.Join(", ", refused)}."));
+            return refused;
         }
         catch (ChatException e)
         {
             await UpdateAsync(status, "last_error_at = @now, last_error = @error", ("@now", Now), ("@error", e.Message));
             throw;
+        }
+    }
+
+    // Each try is a new message. The same one again would be refused when only the answer was lost, and also when it was
+    // stored but never sent on: nothing tells those apart, and an alert twice is better than none.
+    private async Task<(ChatGroup Group, string[] Refused)> TryPostAsync(Stored stored, string text,
+        CancellationToken cancellationToken)
+    {
+        var groupId = stored.Status.GroupId ?? throw new ChatException("Choose a chat group first.");
+        var client = Client(stored);
+        for (var tried = 1; ; tried++)
+        {
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            patience.CancelAfter(TryPatience);
+            try
+            {
+                var group = await client.GroupAsync(groupId, patience.Token);
+                return (group, await client.SendAsync(group, text, time.GetUtcNow(), patience.Token));
+            }
+            catch (ChatException e) when (e.Passing && tried < Tries)
+            {
+            }
+            catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
+            {
+                if (tried == Tries)
+                {
+                    throw new ChatException($"{stored.Status.Identity} did not answer in time.", passing: true, e);
+                }
+            }
+            await Task.Delay(BetweenTries, cancellationToken);
         }
     }
 
@@ -221,7 +224,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         await using var command = connection.Command(
             """
             SELECT identity, connected_by, connected_at, ends_at, group_id, group_name, enabled, last_sent_at,
-                last_error_at, last_error, secrets, checked_at
+                last_error_at, last_error, check_error, secrets, checked_at
             FROM signup_guard_chat;
             """);
         await using var reader = await command.ExecuteReaderAsync();
@@ -231,8 +234,8 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         }
         return new Stored(
             new ChatStatus(reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetInt64(3),
-                Text(4) is { } group ? Guid.Parse(group) : null, Text(5), reader.GetBoolean(6), Number(7), Number(8), Text(9)),
-            reader.GetString(10), Number(11));
+                Text(4) is { } group ? Guid.Parse(group) : null, Text(5), reader.GetBoolean(6), Number(7), Number(8), Text(9), Text(10)),
+            reader.GetString(11), Number(12));
 
         string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
         long? Number(int column) => reader.IsDBNull(column) ? null : reader.GetInt64(column);

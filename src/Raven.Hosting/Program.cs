@@ -137,9 +137,15 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, IPAddress>(context =>
-        RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress ?? IPAddress.None,
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = requestsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    // The sign-up guard's calls with their key are not held to it: every visitor comes from their identity host's address,
+    // so one busy visitor would stop everyone's sign-ups there
+    var signupKey = new ApiKey(signupApiKey);
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        context.Request.Path.StartsWithSegments(SignupGuardApi.Root) &&
+        signupKey.Matches(context.Request.Headers[InvitationCodeApi.ApiKeyHeader].ToString())
+            ? RateLimitPartition.GetNoLimiter("identity hosts")
+            : RateLimitPartition.GetFixedWindowLimiter($"{context.Connection.RemoteIpAddress}",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = requestsPerMinute, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();

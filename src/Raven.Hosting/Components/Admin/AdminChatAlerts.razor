@@ -26,6 +26,10 @@
                     {
                         <p class="mt-1 text-sm text-red-700">Failed @AdminForm.When(Status.LastErrorAt): @Status.LastError</p>
                     }
+                    @if (Status.CheckError != null)
+                    {
+                        <p class="mt-1 text-sm text-red-700">The daily check failed: @Status.CheckError</p>
+                    }
                 </div>
                 @if (Status.GroupId != null)
                 {

@@ -607,7 +607,7 @@ Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do
 
 Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale`, `not_configured`,
 `visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day
-(once an hour for the hourly cap); and `mode_changed` and `limit_changed`, every time.
+(once an hour for the hourly cap; again after the cap is changed); and `mode_changed` and `limit_changed`, every time.
 
 ### Chat alerts
 
@@ -622,7 +622,8 @@ They can also be posted to a Homebase chat group, by an identity that is a membe
 - **It ends after a year**, however much it is used. From 30 days before, an alert (`chat_connection_ending`, weekly)
   says to connect it again; that keeps the group.
 - **The log has every alert too.** One that cannot be posted is tried three times, then logged as `event=chat_failed`
-  and shown on the page. It is not posted later. While alerts are on, the connection is checked once a day.
+  and shown on the page. It is not posted later. When an answer is lost it may be posted twice, rather than not at all.
+  Members the identity cannot send to are named on the page. While alerts are on, the connection is checked once a day.
 - **What is stored**, in the guard's database: the identity, the group's id and name, and the token and secret the
   identity is called with, encrypted with this service's own keys. Removing Raven Alerts at the identity makes them
   useless.
@@ -636,7 +637,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /check` | `ip`, `server` | `answer`: `pass`, `busy` or `later`. Only looks |
+| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Only looks |
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, gives the same one |
 | `POST /validate` | `passId`, `domain` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only always true |
 | `POST /use` | `passId`, `domain` | `used`. In Watch only always true |

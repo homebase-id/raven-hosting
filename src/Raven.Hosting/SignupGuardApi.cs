@@ -4,7 +4,8 @@ namespace Raven.Hosting;
 
 /// <param name="Ip">The visitor's address, as the identity host saw it; this service only sees the host's</param>
 /// <param name="Server">The identity host's provisioning domain</param>
-public record GuardCheckRequest(string? Ip, string? Server);
+/// <param name="PassId">The pass the visitor already has, if any</param>
+public record GuardCheckRequest(string? Ip, string? Server, string? PassId = null);
 
 public record GuardPassRequest(string? Domain, string? Ip, string? Server, bool OwnDomain = false, string? PassId = null,
     string? CookieId = null, string? Email = null, string? InvitationCode = null);
@@ -29,15 +30,12 @@ internal static class SignupGuardApi
 
     public static void Map(WebApplication app, ApiKey signupKey)
     {
-        // Not held to the requests a minute each address gets: every visitor comes from their identity host's address,
-        // so one busy visitor would stop everyone's sign-ups there
         var guardApi = app.MapGroup(Root)
             .AddEndpointFilter(InvitationCodeApi.BadRequestOnInvalid)
-            .WithMetadata(signupKey)
-            .DisableRateLimiting();
+            .WithMetadata(signupKey);
 
         guardApi.MapPost("/check", async (GuardCheckRequest request, SignupGuardService guard) =>
-            new GuardAnswerResponse(Text(await guard.CheckAsync(request.Ip, request.Server))));
+            new GuardAnswerResponse(Text(await guard.CheckAsync(request.Ip, request.Server, request.PassId))));
 
         guardApi.MapPost("/request", async (GuardPassRequest request, SignupGuardService guard) =>
         {

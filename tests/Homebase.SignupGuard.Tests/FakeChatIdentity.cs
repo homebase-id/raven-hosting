@@ -32,6 +32,9 @@ public sealed class FakeChatIdentity : HttpMessageHandler
     /// <summary>Takes the next message, and then does not say so</summary>
     public bool LoseNextAnswer { get; set; }
 
+    /// <summary>Members the identity's server cannot send to</summary>
+    public string[] Unreachable { get; set; } = [];
+
     public int PageSize { get; set; } = 100;
     public int Calls { get; private set; }
 
@@ -143,7 +146,7 @@ public sealed class FakeChatIdentity : HttpMessageHandler
             LoseNextAnswer = false;
             throw new HttpRequestException("The connection was closed");
         }
-        return Json(HttpStatusCode.OK, new { recipientStatus = message.Recipients.ToDictionary(r => r, _ => "enqueued") });
+        return Json(HttpStatusCode.OK, new { recipientStatus = message.Recipients.ToDictionary(r => r, r => Unreachable.Contains(r) ? "enqueuedFailed" : "enqueued") });
     }
 
     private static HttpResponseMessage Json(HttpStatusCode status, object body) =>

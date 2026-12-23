@@ -127,13 +127,31 @@ public class ChatAlertTests : GuardTestBase
     }
 
     [Test]
-    public async Task AnAnswerThatIsLostDoesNotPostItTwice()
+    public async Task AnAnswerThatIsLostPostsItAgainRatherThanTrustItWasSentOn()
     {
         await PostingAsync();
         _identity.LoseNextAnswer = true;
         await SendAsync();
-        Assert.That(_identity.Messages, Has.Count.EqualTo(1));
+        Assert.That(_identity.Messages, Has.Count.EqualTo(2));
         Assert.That(await LastErrorAsync(), Is.Null);
+    }
+
+    [Test]
+    public async Task MembersWhoCannotGetItAreNamedOnThePageAndNotInTheLog()
+    {
+        await PostingAsync();
+        _identity.Unreachable = [Sam];
+        Assert.That(await _chat.SendTestAsync(default), Is.EqualTo(new[] { Sam }));
+        await SendAsync();
+        Assert.That(await LastErrorAsync(), Does.Contain(Sam));
+        Assert.That((await _chat.StatusAsync())!.LastSentAt, Is.Not.Null);
+        Assert.That(Logged.Copy(), Has.None.Contain(Sam));
+
+        _identity.Unreachable = [Sam, Frodo];
+        Assert.ThrowsAsync<ChatException>(() => _chat.SendTestAsync(default));
+        await SendAsync();
+        Assert.That(Failures, Is.EqualTo(1));
+        Assert.That(await LastErrorAsync(), Does.Contain("cannot reach anyone"));
     }
 
     [Test]
@@ -221,7 +239,18 @@ public class ChatAlertTests : GuardTestBase
         Time.Now += TimeSpan.FromDays(1);
         await _chat.CheckAsync(default);
         Assert.That(Failures, Is.EqualTo(1));
-        Assert.That(await LastErrorAsync(), Is.Not.Null);
+        Assert.That((await _chat.StatusAsync())!.CheckError, Is.Not.Null);
+    }
+
+    [Test]
+    public async Task AGoodCheckDoesNotHideAnAlertThatWasLost()
+    {
+        await PostingAsync();
+        _identity.Refuse = HttpStatusCode.ServiceUnavailable;
+        await SendAsync();
+        _identity.Refuse = null;
+        await _chat.CheckAsync(default);
+        Assert.That(await LastErrorAsync(), Does.Contain("503"));
     }
 
     [Test]

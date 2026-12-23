@@ -63,6 +63,16 @@ public class SettingsAndAlertTests : GuardTestBase
     }
 
     [Test]
+    public async Task ARaisedCapAlertsAgainWhenItFillsToo()
+    {
+        await Set(High with { DailyCap = 2 });
+        await Given(2, Scattered);
+        await Set(High with { DailyCap = 4 });
+        await Given(2, i => Scattered(i + 10));
+        Assert.That(Alerts("daily_cap_full"), Has.Count.EqualTo(2));
+    }
+
+    [Test]
     public async Task HalfAndFullCapsAreEachLoggedOnceADay()
     {
         Guard.UseNetworks(NetworkList.Read(new StringReader("20.0.0.0\t20.0.255.255\t64500\tUS\tISP\n")));

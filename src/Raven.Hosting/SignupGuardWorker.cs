@@ -25,6 +25,7 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
     private static readonly TimeSpan Every = TimeSpan.FromHours(1);
     private static readonly TimeSpan FetchAfter = TimeSpan.FromDays(7);
     private static readonly TimeSpan StaleAfter = TimeSpan.FromDays(14);
+    private static readonly TimeSpan FetchPatience = TimeSpan.FromMinutes(10);
 
     // The whole internet is some 580,000 ranges; far fewer is not the whole list
     private const int FewestRanges = 100_000;
@@ -93,14 +94,29 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
     private async Task FetchAsync(CancellationToken stoppingToken)
     {
         var fetched = options.Path + ".new";
-        using (var client = httpClients.CreateClient(HttpClientName))
-        await using (var from = await client.GetStreamAsync(options.Url, stoppingToken))
-        await using (var to = File.Create(fetched))
+        // The client's own timeout ends with the headers: a body that stops coming would hold up all the upkeep
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        patience.CancelAfter(FetchPatience);
+        try
         {
-            await from.CopyToAsync(to, stoppingToken);
+            await DownloadAsync(fetched, patience.Token);
+        }
+        catch (OperationCanceledException e) when (!stoppingToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"The network list did not arrive within {FetchPatience}", e);
         }
         Use(fetched);
         File.Move(fetched, options.Path, overwrite: true);
+    }
+
+    private async Task DownloadAsync(string path, CancellationToken cancellationToken)
+    {
+        using (var client = httpClients.CreateClient(HttpClientName))
+        await using (var from = await client.GetStreamAsync(options.Url, cancellationToken))
+        await using (var to = File.Create(path))
+        {
+            await from.CopyToAsync(to, cancellationToken);
+        }
     }
 
     private void Use(string path)

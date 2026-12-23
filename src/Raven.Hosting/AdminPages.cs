@@ -1103,9 +1103,9 @@ public static class AdminPages
         });
         MapChat("test", async (context, _, chat) =>
         {
-            await chat.SendTestAsync(context.RequestAborted);
+            var refused = await chat.SendTestAsync(context.RequestAborted);
             Log(context, "sent a test message to the sign-up guard's chat group");
-            return "Test message sent.";
+            return refused.Length == 0 ? "Test message sent." : $"Test message sent, but not to {string.Join(", ", refused)}.";
         });
         MapChat("enabled", async (context, form, chat) =>
         {

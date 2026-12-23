@@ -77,6 +77,18 @@ public class PassTests : GuardTestBase
     }
 
     [Test]
+    public async Task SomeoneWithAGoodPassIsToldTheyCanGoOnOverTheLimit()
+    {
+        await Set(High with { IpPerDay = 1 });
+        var pass = (await Request("20.0.0.1")).PassId!;
+        Assert.That(await Guard.CheckAsync("20.0.0.1", Eu), Is.EqualTo(GuardAnswer.TryLater));
+        Assert.That(await Guard.CheckAsync("20.0.0.1", Eu, "made-up"), Is.EqualTo(GuardAnswer.TryLater));
+        Assert.That(await Guard.CheckAsync("20.0.0.1", Eu, pass), Is.EqualTo(GuardAnswer.Pass));
+        await Guard.UseAsync(pass, "sam.example");
+        Assert.That(await Guard.CheckAsync("20.0.0.1", Eu, pass), Is.EqualTo(GuardAnswer.TryLater));
+    }
+
+    [Test]
     public async Task AnUnfinishedSignupStillCounts()
     {
         await Set(High with { DailyCap = 1 });

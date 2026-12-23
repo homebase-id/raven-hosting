@@ -19,9 +19,10 @@ public sealed class ChatException(string message, bool passing = false, Exceptio
 
 /// <summary>Where the alerts go, and how it went last</summary>
 /// <param name="EndsAt">When the identity stops accepting the token</param>
-/// <param name="LastError">What went wrong since the last message sent; null when nothing did</param>
+/// <param name="LastError">What went wrong with the last message; null when nothing did</param>
+/// <param name="CheckError">Why the last daily check says messages cannot be posted now; null when they can</param>
 public sealed record ChatStatus(string Identity, string ConnectedBy, long ConnectedAt, long EndsAt, Guid? GroupId,
-    string? GroupName, bool Enabled, long? LastSentAt, long? LastErrorAt, string? LastError);
+    string? GroupName, bool Enabled, long? LastSentAt, long? LastErrorAt, string? LastError, string? CheckError);
 
 /// <summary>Encrypts what is stored to call the identity with</summary>
 public interface IChatSecrets

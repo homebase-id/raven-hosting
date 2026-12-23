@@ -73,8 +73,8 @@
                 <p class="text-sm text-muted">
                     @(Chat is not { Enabled: true }
                         ? "Off: alerts go to the log only."
-                        : Chat.LastError != null
-                            ? $"The last alert or check failed: {Chat.LastError}"
+                        : (Chat.LastError ?? Chat.CheckError) is { } error
+                            ? $"The last alert or check failed: {error}"
                             : $"Posted to {Chat.GroupName} by {Chat.Identity}.")
                 </p>
             </div>

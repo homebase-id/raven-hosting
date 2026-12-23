@@ -73,7 +73,8 @@ internal sealed class GuardDatabase
             last_sent_at INTEGER NULL,
             last_error_at INTEGER NULL,
             last_error TEXT NULL,
-            checked_at INTEGER NULL
+            checked_at INTEGER NULL,
+            check_error TEXT NULL
         );
         """,
     ];

@@ -123,6 +123,18 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task WithoutTheKeyTheRequestLimitHolds()
+    {
+        using var stranger = _server.ClientWithKey("wrong");
+        HttpStatusCode last = default;
+        for (var i = 0; i < 110; i++)
+        {
+            last = (await stranger.PostAsJsonAsync(Root + "/check", new { })).StatusCode;
+        }
+        Assert.That(last, Is.EqualTo(HttpStatusCode.TooManyRequests));
+    }
+
+    [Test]
     public async Task OnlyAdminsSeeThePage()
     {
         Assert.That((await _browser.GetAsync(Page)).StatusCode, Is.EqualTo(HttpStatusCode.Redirect));

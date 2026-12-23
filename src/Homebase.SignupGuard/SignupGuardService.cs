@@ -51,13 +51,15 @@ public sealed class SignupGuardService
     //
 
     /// <summary>Whether this visitor could sign up now. Only looks: nothing is counted and no pass is given.</summary>
-    public async Task<GuardAnswer> CheckAsync(string? ip, string? server)
+    /// <param name="passId">The pass they already have, if any: while it is good they can go on, whatever the limits are at</param>
+    public async Task<GuardAnswer> CheckAsync(string? ip, string? server, string? passId = null)
     {
         var visitor = VisitorAddress.Parse(ip);
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction(deferred: true);
         var settings = await ReadSettingsAsync(connection);
-        if (settings.Mode == GuardMode.WatchOnly || !IsCounted(settings, Server(server)))
+        if (settings.Mode == GuardMode.WatchOnly || !IsCounted(settings, Server(server)) ||
+            await GoodPassAsync(connection, passId, null, Now) != null)
         {
             return GuardAnswer.Pass;
         }
@@ -213,6 +215,9 @@ public sealed class SignupGuardService
                     VALUES (@now, @by, @name, @old, @value);
                     """,
                     ("@name", name), ("@value", value), ("@now", now), ("@by", by), ("@old", old[name]));
+                // A new cap alerts anew when it fills, however recently the old one did
+                await connection.ExecuteAsync(
+                    "DELETE FROM signup_guard_alerts WHERE event IN (@name || '_half', @name || '_full');", ("@name", name));
                 changes.Add(new SettingChange(now, by, name, old[name], value));
             }
             await transaction.CommitAsync();
@@ -384,8 +389,9 @@ public sealed class SignupGuardService
         return top;
     }
 
+    // When the pass runs out; null when it is not good (any more) for the name, or with no name for any
     private static async Task<long?> GoodPassAsync(SqliteConnection connection,
-        string? passId, string domain, long now)
+        string? passId, string? domain, long now)
     {
         if (string.IsNullOrEmpty(passId))
         {
@@ -394,7 +400,7 @@ public sealed class SignupGuardService
         var expires = await connection.ScalarAsync(
             """
             SELECT expires_at FROM signup_guard_passes
-            WHERE id = @id AND domain = @domain AND used_at IS NULL AND expires_at > @now;
+            WHERE id = @id AND (@domain IS NULL OR domain = @domain) AND used_at IS NULL AND expires_at > @now;
             """, ("@id", passId), ("@domain", domain), ("@now", now));
         return expires == 0 ? null : expires;
     }

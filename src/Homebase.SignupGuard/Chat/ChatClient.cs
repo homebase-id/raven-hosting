@@ -71,11 +71,12 @@ internal sealed class ChatClient(HttpClient http, ChatCredentials credentials)
         throw new ChatException($"{credentials.Identity} is not in the chat group any more.");
 
     /// <summary>
-    /// Posts to everyone in the group. The same message id again posts nothing new, so trying again is safe.
+    /// Posts to everyone in the group, and returns those the identity's server cannot deliver to
     /// </summary>
-    public async Task SendAsync(ChatGroup group, Guid messageId, string text, DateTimeOffset now,
-        CancellationToken cancellationToken)
+    /// <exception cref="ChatException">It was not posted, or nobody can get it</exception>
+    public async Task<string[]> SendAsync(ChatGroup group, string text, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        var messageId = Guid.NewGuid();
         var recipients = group.Members.Where(m => m != credentials.Identity).ToArray();
         if (recipients.Length == 0)
         {
@@ -146,13 +147,31 @@ internal sealed class ChatClient(HttpClient http, ChatCredentials credentials)
             { Part(instructions, "application/json"), "instructions" },
             { Part(ChatCrypto.Encrypt(metadata, credentials.SharedSecret, transferIv), "application/octet-stream"), "metadata" },
         };
-        await PostAsync(Files, form, cancellationToken, doneBefore: "existingFileWithUniqueId");
+        var refused = Refused(await PostAsync(Files, form, cancellationToken));
+        return refused.Length < recipients.Length
+            ? refused
+            : throw new ChatException($"{credentials.Identity} cannot reach anyone in {group.Name}. Is it connected to them?");
 
         static ByteArrayContent Part(byte[] bytes, string type) =>
             new(bytes) { Headers = { ContentType = new MediaTypeHeaderValue(type) } };
     }
 
     //
+
+    // The members whose copy could not even be queued, by the answer's recipientStatus (odin-core TransferStatus)
+    private static string[] Refused(string answer)
+    {
+        try
+        {
+            return (JsonNode.Parse(answer)?["recipientStatus"]?.AsObject() ?? [])
+                .Where(r => (string?)r.Value != "enqueued").Select(r => r.Key).ToArray();
+        }
+        catch (Exception e) when (IsUnreadable(e))
+        {
+            // It was posted all the same
+            return [];
+        }
+    }
 
     private async Task<JsonNode> QueryAsync(Guid? id, string? cursor, CancellationToken cancellationToken)
     {
@@ -250,9 +269,7 @@ internal sealed class ChatClient(HttpClient http, ChatCredentials credentials)
         e is JsonException or FormatException or CryptographicException or InvalidOperationException
             or ArgumentException or NullReferenceException;
 
-    /// <param name="doneBefore">The error code that says an earlier try got through</param>
-    private async Task<string> PostAsync(string path, HttpContent body, CancellationToken cancellationToken,
-        string? doneBefore = null)
+    private async Task<string> PostAsync(string path, HttpContent body, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{credentials.Identity}{path}") { Content = body };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.Token);
@@ -270,7 +287,7 @@ internal sealed class ChatClient(HttpClient http, ChatCredentials credentials)
             throw new ChatException($"{credentials.Identity} did not answer.", passing: true, e);
         }
 
-        if ((int)status is >= 200 and < 300 || (doneBefore != null && ErrorCode(answer) == doneBefore))
+        if ((int)status is >= 200 and < 300)
         {
             return answer;
         }
