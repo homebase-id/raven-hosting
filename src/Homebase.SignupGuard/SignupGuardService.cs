@@ -23,7 +23,7 @@ public sealed class SignupGuardService
     /// <summary>How long a pass given back or given again is good for at least</summary>
     public static readonly TimeSpan RetryTime = TimeSpan.FromMinutes(15);
 
-    /// <summary>The most passes kept from one address in 24 hours while in Watch only, where no limit stops them</summary>
+    /// <summary>The most passes kept from one address in 24 hours where no limit stops them: in Watch only, and for a test server</summary>
     public const int MostKeptPerIp = 1000;
     public static readonly TimeSpan Retention = TimeSpan.FromDays(90);
 
@@ -64,7 +64,7 @@ public sealed class SignupGuardService
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction(deferred: true);
         var settings = await ReadSettingsAsync(connection);
-        if (settings.Mode == GuardMode.WatchOnly || !IsCounted(settings, Server(server)) ||
+        if (NeverRefuses(settings, Server(server)) ||
             await GoodPassAsync(connection, settings, passId, null, Server(server), Now) != null)
         {
             return GuardAnswer.Pass;
@@ -94,8 +94,10 @@ public sealed class SignupGuardService
             if ((await GoodPassAsync(connection, settings, request.PassId, domain, server, now) ??
                  await UnusedPassAsync(connection, settings, visitor, domain, server, now)) is { } held)
             {
-                // With time enough left to go on with it
-                var until = Math.Max(held.ExpiresAt, now + (long)RetryTime.TotalMilliseconds);
+                // With time enough left to go on with it, but not again and again: passes could be saved up, to go over
+                // the caps all at once
+                var longest = held.GivenAt + (long)(Lifetime(request) + RetryTime).TotalMilliseconds;
+                var until = Math.Max(held.ExpiresAt, Math.Min(longest, now + (long)RetryTime.TotalMilliseconds));
                 await connection.ExecuteAsync("UPDATE signup_guard_passes SET expires_at = @until WHERE id = @id;",
                     ("@until", until), ("@id", held.Id));
                 await transaction.CommitAsync();
@@ -123,8 +125,8 @@ public sealed class SignupGuardService
             else
             {
                 var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-                var expiresAt = now + (long)(request.OwnDomain ? OwnDomainPassLifetime : PassLifetime).TotalMilliseconds;
-                if (settings.Mode == GuardMode.WatchOnly &&
+                var expiresAt = now + (long)Lifetime(request).TotalMilliseconds;
+                if (NeverRefuses(settings, server) &&
                     await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_passes WHERE ip = @ip AND given_at > @since;",
                         ("@ip", visitor.Key), ("@since", now - (long)Day.TotalMilliseconds)) >= MostKeptPerIp)
                 {
@@ -158,7 +160,7 @@ public sealed class SignupGuardService
     }
 
     /// <summary>
-    /// Whether the pass is good for the name, without using it. In Watch only nobody is refused, so having none is fine too.
+    /// Whether the pass is good for the name, without using it. In Watch only and on a test server nobody is refused, so having none is fine too.
     /// </summary>
     /// <param name="server">Who asks: a pass is good only on the identity host it was given for</param>
     public async Task<bool> ValidateAsync(string? passId, string? domain, string? server)
@@ -167,11 +169,11 @@ public sealed class SignupGuardService
         await using var transaction = connection.BeginTransaction(deferred: true);
         var settings = await ReadSettingsAsync(connection);
         return await GoodPassAsync(connection, settings, passId, Domain(domain), Server(server), Now) != null ||
-               settings.Mode == GuardMode.WatchOnly;
+               NeverRefuses(settings, Server(server));
     }
 
     /// <summary>
-    /// Uses up the pass for the name, once. In Watch only nobody is refused, so having no good pass is fine too.
+    /// Uses up the pass for the name, once. In Watch only and on a test server nobody is refused, so having no good pass is fine too.
     /// </summary>
     /// <param name="server">Who asks: a pass is good only on the identity host it was given for</param>
     /// <param name="cancellationToken">Ended when the host stops waiting: it then gives the pass back, and one used after
@@ -191,7 +193,7 @@ public sealed class SignupGuardService
                 ("@now", Now), ("@id", held.Id));
             await transaction.CommitAsync();
         }
-        return held != null || settings.Mode == GuardMode.WatchOnly;
+        return held != null || NeverRefuses(settings, Server(server));
     }
 
     /// <summary>
@@ -307,13 +309,15 @@ public sealed class SignupGuardService
             }
         }
 
+        // In Watch only all of it, to choose limits by; once on, what counts towards them
+        var withOver = (await ReadSettingsAsync(connection)).Mode == GuardMode.WatchOnly;
         var uses = new List<LimitUse>();
         foreach (var (name, _) in new GuardLimits().All)
         {
             var rule = RuleOf(name);
             var (who, count) = rule.Column == null
-                ? (null, (int)await CountAsync(connection, now, rule.Window))
-                : (await TopAsync(connection, rule.Column, 1, now, rule.Window, withTrusted: false))
+                ? (null, (int)await CountAsync(connection, now, rule.Window, withOver: withOver))
+                : (await TopAsync(connection, rule.Column, 1, now, rule.Window, withTrusted: false, withOver))
                     .Select(t => ((string?)t.Who, t.Count)).FirstOrDefault();
             uses.Add(new LimitUse(name, count, who, over.GetValueOrDefault(name)));
         }
@@ -390,11 +394,13 @@ public sealed class SignupGuardService
     }
 
     // Passes given in the last window, used or not. Rolling, not by calendar day: a reset at midnight would let two
-    // days' worth through back to back. Trusted addresses count towards the caps only.
+    // days' worth through back to back. Trusted addresses count towards the caps only. Passes given over a limit, in Watch
+    // only, are left out: they end when the guard is turned on, which must not start with the caps full of them.
     private static Task<long> CountAsync(SqliteConnection connection, long now,
-        TimeSpan window, string? column = null, object? value = null) =>
+        TimeSpan window, string? column = null, object? value = null, bool withOver = false) =>
         connection.ScalarAsync(
             "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = 1 AND given_at > @since" +
+            (withOver ? "" : " AND over_limit IS NULL") +
             (column == null ? ";" : $" AND trusted = 0 AND {column} = @value;"),
             ("@since", Before(now, window)), ("@value", value));
 
@@ -404,12 +410,12 @@ public sealed class SignupGuardService
 
     // Who or what the most passes went to in the window, most first; networks as AS64500
     private static async Task<List<(string Who, int Count)>> TopAsync(SqliteConnection connection, string column, int most,
-        long now, TimeSpan window, bool withTrusted)
+        long now, TimeSpan window, bool withTrusted, bool withOver = false)
     {
         await using var command = connection.Command(
             $"""
             SELECT {(column == "network" ? "'AS' || network" : column)} AS who, COUNT(*) AS n FROM signup_guard_passes
-            WHERE counted = 1 {(withTrusted ? "" : "AND trusted = 0")} AND given_at > @since AND {column} IS NOT NULL
+            WHERE counted = 1 {(withOver ? "" : "AND over_limit IS NULL")} {(withTrusted ? "" : "AND trusted = 0")} AND given_at > @since AND {column} IS NOT NULL
             GROUP BY who ORDER BY n DESC LIMIT @most;
             """, ("@since", Before(now, window)), ("@most", most));
         await using var reader = await command.ExecuteReaderAsync();
@@ -421,7 +427,7 @@ public sealed class SignupGuardService
         return top;
     }
 
-    private sealed record HeldPass(string Id, long ExpiresAt);
+    private sealed record HeldPass(string Id, long GivenAt, long ExpiresAt);
 
     // A pass that can still be used on this host. One given over a limit, in Watch only, is not once the guard is on:
     // the ones collected before it was turned on would go round it.
@@ -440,15 +446,21 @@ public sealed class SignupGuardService
         HeldPassAsync(connection, $"ip = @ip AND domain = @domain AND {StillGood} ORDER BY expires_at DESC LIMIT 1",
             ("@ip", visitor.Key), ("@domain", domain), ("@server", server), ("@now", now), ("@on", IsOn(settings)));
 
+    private static TimeSpan Lifetime(SignupRequest request) => request.OwnDomain ? OwnDomainPassLifetime : PassLifetime;
+
+    // Watch only, or a test server
+    private static bool NeverRefuses(GuardSettings settings, string server) =>
+        settings.Mode == GuardMode.WatchOnly || !IsCounted(settings, server);
+
     private static int IsOn(GuardSettings settings) => settings.Mode == GuardMode.On ? 1 : 0;
 
     private static async Task<HeldPass?> HeldPassAsync(SqliteConnection connection, string where,
         params (string, object?)[] parameters)
     {
         await using var command = connection.Command(
-            $"SELECT id, expires_at FROM signup_guard_passes WHERE {where};", parameters);
+            $"SELECT id, given_at, expires_at FROM signup_guard_passes WHERE {where};", parameters);
         await using var reader = await command.ExecuteReaderAsync();
-        return await reader.ReadAsync() ? new HeldPass(reader.GetString(0), reader.GetInt64(1)) : null;
+        return await reader.ReadAsync() ? new HeldPass(reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2)) : null;
     }
 
     //

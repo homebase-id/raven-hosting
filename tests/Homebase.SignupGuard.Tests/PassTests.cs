@@ -109,7 +109,7 @@ public class PassTests : GuardTestBase
         var pass = (await Request("20.0.0.1", ownDomain: ownDomain)).PassId!;
         Time.Now += TimeSpan.FromHours(hours) - TimeSpan.FromMinutes(1);
         Assert.That(await Guard.ValidateAsync(pass, "sam.example", Eu), Is.True);
-        var again = await Request("20.0.0.1", passId: pass);
+        var again = await Request("20.0.0.1", passId: pass, ownDomain: ownDomain);
         Assert.That(again.PassId, Is.EqualTo(pass));
         Assert.That(again.ExpiresAt, Is.EqualTo((Time.Now + SignupGuardService.RetryTime).ToUnixTimeMilliseconds()));
         Time.Now += SignupGuardService.RetryTime - TimeSpan.FromMinutes(1);
@@ -167,6 +167,57 @@ public class PassTests : GuardTestBase
         await Guard.UndoUseAsync(pass, "sam.example", Na);
         await Guard.UndoUseAsync(pass, "pippin.example", Eu);
         Assert.That(await Guard.UseAsync(pass, "sam.example", Eu), Is.False);
+    }
+
+    [Test]
+    public async Task AskingAgainAndAgainDoesNotKeepAPassForever()
+    {
+        var pass = (await Request("20.0.0.1")).PassId!;
+        var end = Time.Now + SignupGuardService.PassLifetime + SignupGuardService.RetryTime;
+        while (Time.Now < end - TimeSpan.FromMinutes(1))
+        {
+            Time.Now += TimeSpan.FromMinutes(1);
+            Assert.That((await Request("20.0.0.1", passId: pass)).PassId, Is.EqualTo(pass));
+        }
+        Time.Now = end;
+        Assert.That((await Request("20.0.0.1", passId: pass)).PassId, Is.Not.EqualTo(pass));
+    }
+
+    [Test]
+    public async Task ATestServerNeedsNoPass()
+    {
+        await Set(High, uncounted: [Na]);
+        Assert.That(await Guard.ValidateAsync(null, "sam.example", Na), Is.True);
+        Assert.That(await Guard.UseAsync(null, "sam.example", Na), Is.True);
+        Assert.That(await Guard.UseAsync(null, "sam.example", Eu), Is.False);
+    }
+
+    [Test]
+    public async Task AFloodBeforeTheGuardIsTurnedOnDoesNotUseUpTheCap()
+    {
+        var limits = High with { DailyCap = 20, IpPerDay = 5 };
+        await Set(limits, GuardMode.WatchOnly);
+        await Given(100, _ => "20.0.0.1");
+        await Set(limits);
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
+        Assert.That((await Request("20.0.0.1")).Answer, Is.EqualTo(GuardAnswer.TryLater));
+    }
+
+    [Test]
+    public async Task AFloodThroughATestServerIsNotAllKept()
+    {
+        await Set(High, uncounted: [Na]);
+        Assert.That(await Given(SignupGuardService.MostKeptPerIp + 5, _ => "20.0.0.1", Na), Is.EqualTo(SignupGuardService.MostKeptPerIp + 5));
+        Assert.That(PassesKept(), Is.EqualTo(SignupGuardService.MostKeptPerIp));
+    }
+
+    private long PassesKept()
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM signup_guard_passes;";
+        return (long)command.ExecuteScalar()!;
     }
 
     [Test]
