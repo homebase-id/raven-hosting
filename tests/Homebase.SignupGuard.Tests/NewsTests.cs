@@ -91,6 +91,16 @@ public class NewsTests : GuardTestBase
     }
 
     [Test]
+    public async Task ASecondSignupIsAsOldAsItself()
+    {
+        await Guard.NoteSignupAsync("sam.example", "CODE", []);
+        Time.Now += TimeSpan.FromHours(6);
+        await Guard.NoteSignupAsync("sam.example", "CODE", []);
+        Assert.That(await Guard.DropNewsAsync(Time.Now - TimeSpan.FromHours(1)), Is.Zero);
+        Assert.That(await TakeAsync(), Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public async Task NewsWaitsThroughARestart()
     {
         await Guard.NoteNewsAsync(GuardAlert.Purchase, "sam.example", [("plan", "Veterans")]);

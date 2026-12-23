@@ -29,6 +29,9 @@ public sealed class FakeChatIdentity : HttpMessageHandler
     /// <summary>Answers every call with this instead</summary>
     public HttpStatusCode? Refuse { get; set; }
 
+    /// <summary>Answers every message with this instead, but not questions</summary>
+    public HttpStatusCode? RefuseMessages { get; set; }
+
     /// <summary>Takes the next message, and then does not say so</summary>
     public bool LoseNextAnswer { get; set; }
     public bool LoseEveryAnswer { get; set; }
@@ -102,6 +105,7 @@ public sealed class FakeChatIdentity : HttpMessageHandler
         return request.RequestUri!.AbsolutePath switch
         {
             $"{Files}/query-batch" => Query(JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!),
+            Files when RefuseMessages is { } refused => new HttpResponseMessage(refused),
             Files => await TakeAsync((MultipartFormDataContent)request.Content!, cancellationToken),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };

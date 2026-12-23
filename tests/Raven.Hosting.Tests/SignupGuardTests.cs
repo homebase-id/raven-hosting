@@ -384,6 +384,19 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task NewsRefusedByABusyServerWaits()
+    {
+        await PostingAsync();
+        _server.ChatIdentity.RefuseMessages = HttpStatusCode.ServiceUnavailable;
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        _server.ChatIdentity.RefuseMessages = null;
+        _server.Time.Offset += TimeSpan.FromMinutes(15);
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public async Task NewsThatWaitedIsCountedByWhenItHappened()
     {
         await PostingAsync();
