@@ -15,6 +15,8 @@ public sealed record GuardAlert(string Event, IReadOnlyList<(string Name, string
     public const string NewIdentitiesMany = "new_identities_many";
     public const string Purchase = "purchase";
     public const string PurchasesMany = "purchases_many";
+    public const string CardVerified = "card_verified";
+    public const string CardsVerifiedMany = "cards_verified_many";
 
     /// <summary>How it is going, not something to act on: it has a log marker of its own</summary>
     public bool IsReport => Event is DailySummary or WeeklySummary or Milestone;

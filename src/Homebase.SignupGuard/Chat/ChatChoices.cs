@@ -37,6 +37,10 @@ public static class ChatChoices
             new("price", "Price and term", ["price"]),
             new("paid_by", "How it was paid", ["paid_by"]),
         ]),
+        new("card_verified", "Each identity verified by a card check", [GuardAlert.CardVerified, GuardAlert.CardsVerifiedMany],
+        [
+            new("identity", "Who it is, with a link to their admin page", ["identity", "link"]),
+        ]),
         new("abuse_report", "New abuse reports", ["abuse_report", "abuse_reports_many"], []),
         new("daily_summary", "Daily summary, which says whether all is well", [GuardAlert.DailySummary], []),
         new("weekly_summary", "Weekly summary", [GuardAlert.WeeklySummary], []),

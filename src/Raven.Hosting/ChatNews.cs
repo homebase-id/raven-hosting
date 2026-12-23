@@ -4,16 +4,18 @@ using Homebase.SignupGuard.Chat;
 namespace Raven.Hosting;
 
 /// <summary>
-/// Tells the chat group of each new identity and each plan bought (README, "Chat alerts"). Never in the way of either: what
+/// Tells the chat group of each new identity, plan bought and card verified (README, "Chat alerts"). Never in the way of them: what
 /// goes wrong here is only logged.
 /// </summary>
 public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, TimeProvider time, ILogger<ChatNews> logger)
 {
     public const int MostSignupsPerHour = 30;
     public const int MostPurchasesPerHour = 30;
+    public const int MostVerifiedPerHour = 30;
 
     private readonly HourlyAllowance _signups = new(MostSignupsPerHour, time);
     private readonly HourlyAllowance _purchases = new(MostPurchasesPerHour, time);
+    private readonly HourlyAllowance _verified = new(MostVerifiedPerHour, time);
 
     public Task SignedUpAsync(string identity, InvitationCode code, Plan? plan) => TryAsync(() =>
         guard.NoteSignupAsync(identity, InvitationCodeFormat.Normalize(code.Code),
@@ -42,6 +44,10 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
             .. was != null && was != plan.Name ? new[] { ("was", was) } : [],
         ]));
 
+    /// <summary>A $0 card check verified them; buying a plan does too, but that is told as the purchase</summary>
+    public Task CardVerifiedAsync(string identity, bool testMode) => TryAsync(() =>
+        guard.NoteNewsAsync(GuardAlert.CardVerified, identity, [("test", testMode ? "yes" : "no")]));
+
     /// <summary>Posts what is due</summary>
     public async Task SendAsync(CancellationToken cancellationToken)
     {
@@ -60,13 +66,18 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
 
     private async Task SendAsync(GuardAlert news, CancellationToken cancellationToken)
     {
-        var isSignup = news.Event == GuardAlert.NewIdentity;
-        switch ((isSignup ? _signups : _purchases).Next())
+        var (allowance, many) = news.Event switch
+        {
+            GuardAlert.NewIdentity => (_signups, GuardAlert.NewIdentitiesMany),
+            GuardAlert.CardVerified => (_verified, GuardAlert.CardsVerifiedMany),
+            _ => (_purchases, GuardAlert.PurchasesMany),
+        };
+        switch (allowance.Next())
         {
             case Allowed.No:
                 return;
             case Allowed.SayMore:
-                await chat.SendAsync(new GuardAlert(isSignup ? GuardAlert.NewIdentitiesMany : GuardAlert.PurchasesMany, []), cancellationToken);
+                await chat.SendAsync(new GuardAlert(many, []), cancellationToken);
                 return;
         }
         var identity = news.Fields.Single(f => f.Name == "identity").Value;

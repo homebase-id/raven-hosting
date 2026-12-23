@@ -52,6 +52,7 @@ public class VerificationService(
     PurchaseAccessStore access,
     SavedCards savedCards,
     UpgradeOptions site,
+    ChatNews news,
     TimeProvider time,
     ILogger<VerificationService> logger)
 {
@@ -255,6 +256,7 @@ public class VerificationService(
         var fingerprint = await FingerprintAsync(good);
 
         CardCheckOutcome outcome;
+        var isNew = false;
         await _lock.WaitAsync();
         try
         {
@@ -274,7 +276,7 @@ public class VerificationService(
             else
             {
                 outcome = CardCheckOutcome.Verified;
-                await VerifyAsync(check.Identity, VerificationMethod.CardCheck, good.Id, fingerprint);
+                isNew = await VerifyAsync(check.Identity, VerificationMethod.CardCheck, good.Id, fingerprint);
                 await store.SetStatusAsync(check.Id, CardCheckStatus.Verified);
             }
         }
@@ -283,6 +285,10 @@ public class VerificationService(
             _lock.Release();
         }
 
+        if (isNew)
+        {
+            await news.CardVerifiedAsync(check.Identity, options.TestMode);
+        }
         if (outcome == CardCheckOutcome.Verified && check.KeepCard)
         {
             await KeepCardAsync(check);

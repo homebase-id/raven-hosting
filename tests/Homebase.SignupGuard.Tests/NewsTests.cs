@@ -81,6 +81,15 @@ public class NewsTests : GuardTestBase
     }
 
     [Test]
+    public void ACardVerifiedIsToldByWhoAndWhetherItWasATest()
+    {
+        static string Text(string test, params string[] hidden) => ChatAlertText.For(ChatChoices.Shown(new GuardAlert(GuardAlert.CardVerified,
+            [("identity", "sam.example"), ("test", test), ("link", "https://x/sam.example")]), hidden.ToHashSet())!);
+        Assert.That(Text("no"), Is.EqualTo("✅ **Card verified: sam.example**\nThey can now have a public page.\nhttps://x/sam.example"));
+        Assert.That(Text("yes", "card_verified.identity"), Is.EqualTo("✅ **Card verified**\nWith a test card"));
+    }
+
+    [Test]
     public void OnlyWhatIsChosenIsShown()
     {
         var purchase = new GuardAlert(GuardAlert.Purchase, [("identity", "sam.example"), ("plan", "Veterans"), ("price", "$5"), ("link", "https://x/sam.example")]);
