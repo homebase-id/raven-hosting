@@ -415,86 +415,148 @@ public sealed class SignupGuardService
             "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = @counted AND given_at > @since;",
             ("@counted", counted), ("@since", Before(now, Day))) >= MostKept;
 
+    private sealed record GivenPass(string Id, long At, string Ip, string Subnet, long? Network, bool Trusted, bool Counted,
+        string? Over, bool Used);
+
     // Goes over the passes already given as if these had been the settings then. When the guard is turned on, everyone's: in
     // Watch only they were given under other limits, or none, so a flood would fill the caps for everyone else, and its
     // passes would stay good. Otherwise only those of a server or address that joined or left its list. One used within
-    // the limits stays counted whatever happens: that identity was made.
+    // the limits stays counted whatever happens: that identity was made. One used on a test server stays uncounted.
     private static async Task JudgeAgainAsync(SqliteConnection connection, GuardSettings settings, bool everyone, long now)
     {
         var most = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
-        var given = new Dictionary<(string Rule, object? Value), Queue<long>>();
-        var changed = new List<(string Id, bool Counted, bool Trusted, string? Over)>();
         var trustedByIp = new Dictionary<string, bool>();
+        var kept = new List<GivenPass>();
+        var moved = new List<GivenPass>();
+        var judged = new List<(GivenPass Before, GivenPass After)>();
         await using (var command = connection.Command(
             """
-            SELECT id, given_at, ip, subnet, network, trusted, over_limit, server, counted, used_at FROM signup_guard_passes
-            WHERE given_at > @since ORDER BY given_at, rowid;
+            SELECT id, given_at, ip, subnet, network, trusted, counted, over_limit, used_at IS NOT NULL, server
+            FROM signup_guard_passes WHERE given_at > @since ORDER BY given_at, rowid;
             """, ("@since", Before(now, Rules.Max(r => r.Window)))))
         {
             await using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
-                var at = reader.GetInt64(1);
-                var room = new List<Queue<long>>();
-                string? over = null;
-                var ip = reader.GetString(2);
-                if (!trustedByIp.TryGetValue(ip, out var trusted))
+                var before = new GivenPass(reader.GetString(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetInt64(4), reader.GetBoolean(5), reader.GetBoolean(6),
+                    reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8));
+                if (!trustedByIp.TryGetValue(before.Ip, out var trusted))
                 {
                     // An IPv6 one is kept as its /64
-                    trustedByIp[ip] = trusted = IpRanges.Contain(settings.TrustedIps, IPAddress.Parse(ip.Split('/')[0]));
+                    trustedByIp[before.Ip] = trusted =
+                        IpRanges.Contain(settings.TrustedIps, IPAddress.Parse(before.Ip.Split('/')[0]));
                 }
-                var counted = IsCounted(settings, reader.GetString(7));
-                var overBefore = reader.IsDBNull(6) ? null : reader.GetString(6);
-                var moved = trusted != reader.GetBoolean(5) || counted != reader.GetBoolean(8);
-                var keep = (!everyone && !moved) || (overBefore == null && !reader.IsDBNull(9));
-                foreach (var rule in counted ? Rules : [])
+                var after = before with
                 {
-                    object? value = rule.Column switch
+                    Trusted = trusted,
+                    Counted = IsCounted(settings, reader.GetString(9)) && (before.Counted || !before.Used),
+                };
+                if ((!everyone && after == before) || (before.Used && before.Over == null))
+                {
+                    kept.Add(after);
+                    if (after != before)
                     {
-                        "ip" => ip,
-                        "subnet" => reader.GetString(3),
-                        "network" => reader.IsDBNull(4) ? null : reader.GetInt64(4),
-                        _ => null,
-                    };
-                    if (rule.Column != null && (value == null || trusted))
-                    {
-                        continue;
+                        moved.Add(after);
                     }
-                    if (!given.TryGetValue((rule.Name, value), out var times))
-                    {
-                        given[(rule.Name, value)] = times = new Queue<long>();
-                    }
-                    while (times.TryPeek(out var first) && first <= Before(at, rule.Window))
-                    {
-                        times.Dequeue();
-                    }
-                    if (!keep && times.Count >= most[rule.Name])
-                    {
-                        over = rule.Name;
-                        break;
-                    }
-                    room.Add(times);
                 }
-                if (keep)
+                else
                 {
-                    over = overBefore;
-                }
-                if (over == null)
-                {
-                    room.ForEach(times => times.Enqueue(at));
-                }
-                if (over != overBefore || moved)
-                {
-                    changed.Add((reader.GetString(0), counted, trusted, over));
+                    judged.Add((before, after));
                 }
             }
         }
-        foreach (var (id, counted, trusted, over) in changed)
+
+        foreach (var pass in moved)
         {
-            await connection.ExecuteAsync(
-                "UPDATE signup_guard_passes SET counted = @counted, trusted = @trusted, over_limit = @over WHERE id = @id;",
-                ("@counted", counted), ("@trusted", trusted), ("@over", over), ("@id", id));
+            await SaveAsync(pass);
         }
+
+        // Those that stay take their room first, whenever they were given; the others get what is left
+        var given = new Dictionary<(string Rule, object? Value), List<long>>();
+        foreach (var pass in kept.Where(p => p is { Counted: true, Over: null }))
+        {
+            foreach (var (_, times) in Counts(pass))
+            {
+                times.Add(pass.At);
+            }
+        }
+        foreach (var (before, pass) in judged)
+        {
+            var counts = pass.Counted ? Counts(pass) : [];
+            var over = counts.FirstOrDefault(c => most[c.Rule.Name] is { } limit && IsFull(c.Times, pass.At, limit, c.Rule.Window)).Rule;
+            if (over == null)
+            {
+                counts.ForEach(c => c.Times.Insert(FirstAfter(c.Times, pass.At), pass.At));
+            }
+            if (pass with { Over = over?.Name } is var after && after != before)
+            {
+                await SaveAsync(after);
+            }
+        }
+        return;
+
+        List<(Rule Rule, List<long> Times)> Counts(GivenPass pass)
+        {
+            var counts = new List<(Rule, List<long>)>();
+            foreach (var rule in Rules)
+            {
+                object? value = rule.Column switch
+                {
+                    "ip" => pass.Ip,
+                    "subnet" => pass.Subnet,
+                    "network" => pass.Network,
+                    _ => null,
+                };
+                if (rule.Column != null && (value == null || pass.Trusted))
+                {
+                    continue;
+                }
+                if (!given.TryGetValue((rule.Name, value), out var times))
+                {
+                    given[(rule.Name, value)] = times = [];
+                }
+                counts.Add((rule, times));
+            }
+            return counts;
+        }
+
+        Task SaveAsync(GivenPass pass) => connection.ExecuteAsync(
+            "UPDATE signup_guard_passes SET counted = @counted, trusted = @trusted, over_limit = @over WHERE id = @id;",
+            ("@counted", pass.Counted), ("@trusted", pass.Trusted), ("@over", pass.Over), ("@id", pass.Id));
+    }
+
+    // Whether one more at this time would put more than the limit in some window with it in
+    private static bool IsFull(List<long> times, long at, int limit, TimeSpan window)
+    {
+        var length = (long)window.TotalMilliseconds;
+        for (var first = FirstAfter(times, at - length); first + limit <= times.Count && times[first] < at + length; first++)
+        {
+            if (Math.Max(times[first + limit - 1], at) - Math.Min(times[first], at) < length)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Where the times after this one start; they are in order
+    private static int FirstAfter(List<long> times, long at)
+    {
+        var (low, high) = (0, times.Count);
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            if (times[middle] <= at)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        return low;
     }
 
     // The first limit the visitor is over; null when there is room

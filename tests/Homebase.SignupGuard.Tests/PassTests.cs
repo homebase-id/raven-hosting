@@ -283,6 +283,58 @@ public class PassTests : GuardTestBase
     }
 
     [Test]
+    public async Task IdentitiesMadeOnATestServerNeverCountLater()
+    {
+        var limits = High with { DailyCap = 5 };
+        await Set(limits, uncounted: [Na]);
+        for (var i = 0; i < 10; i++)
+        {
+            await Guard.UseAsync((await Request(Scattered(i), $"test{i}.example", Na)).PassId, $"test{i}.example", Na);
+        }
+        await Set(limits);
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
+    }
+
+    [Test]
+    public async Task PassesJudgedAgainGetOnlyTheRoomThatLaterOnesLeft()
+    {
+        var limits = High with { DailyCap = 5 };
+        await Set(limits, uncounted: [Na]);
+        var test = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            test.Add((await Request(Scattered(i), $"test{i}.example", Na, ownDomain: true)).PassId!);
+        }
+        Time.Now += TimeSpan.FromHours(6);
+        await Given(3, i => Scattered(i + 100));
+        await Set(limits);
+        var good = 0;
+        for (var i = 0; i < 5; i++)
+        {
+            good += await Guard.ValidateAsync(test[i], $"test{i}.example", Na) ? 1 : 0;
+        }
+        Assert.That(good, Is.EqualTo(2));
+    }
+
+    [Test]
+    public async Task TurningItOnKeepsWhatWasWithinTheLimitsEachDay()
+    {
+        var limits = High with { DailyCap = 5 };
+        await Set(limits, GuardMode.WatchOnly);
+        var passes = new List<string>();
+        for (var i = 0; i < 12; i++)
+        {
+            passes.Add((await Request(Scattered(i), $"own{i}.example", ownDomain: true)).PassId!);
+            Time.Now += TimeSpan.FromHours(6);
+        }
+        await Set(limits);
+        for (var i = 0; i < 12; i++)
+        {
+            Assert.That(await Guard.ValidateAsync(passes[i], $"own{i}.example", Eu), Is.True);
+        }
+    }
+
+    [Test]
     public async Task ChangingAListLeavesEveryoneElsesPassesAlone()
     {
         await Set(High);

@@ -1,3 +1,4 @@
+using Homebase.SignupGuard;
 using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Json;
@@ -162,15 +163,17 @@ public class YouAuthLogin(
         if (!string.IsNullOrEmpty(error))
         {
             logger.LogInformation("YouAuth for {identity} came back with {error}: {description}",
-                login?.Identity ?? "(unknown)", error, errorDescription);
+                login?.Identity ?? "(unknown)", ForLog(error), ForLog(errorDescription));
             return YouAuthAppResult.Failed(error == "cancelled-by-user"
                 ? "You cancelled signing in."
+                // Without a sign-in of ours, anyone can have written the link: its text is not shown as ours
+                : login == null ? Expired
                 : "Your identity did not let you sign in" + (string.IsNullOrWhiteSpace(errorDescription) ? "." : $": {errorDescription}"));
         }
 
         if (login == null)
         {
-            return YouAuthAppResult.Failed("This sign-in link has expired or was already used. Please start again.");
+            return YouAuthAppResult.Failed(Expired);
         }
 
         if (string.IsNullOrEmpty(publicKey) || string.IsNullOrEmpty(salt))
@@ -213,6 +216,15 @@ public class YouAuthLogin(
             logger.LogWarning(e, "YouAuth sign-in for {identity} failed", login.Identity);
             return YouAuthAppResult.Failed("We could not confirm the sign-in with your identity. Please start again.");
         }
+    }
+
+    private const string Expired = "This sign-in link has expired or was already used. Please start again.";
+
+    // Anyone can send this text: it must not look like a line of its own, or like an alert of the sign-up guard
+    private static string? ForLog(string? text)
+    {
+        var line = string.Concat((text ?? "").Take(200).Select(c => char.IsControl(c) ? ' ' : c));
+        return line.Replace(SignupGuardService.AlertMarker, "(marker)", StringComparison.OrdinalIgnoreCase);
     }
 
     private record TokenResponse(

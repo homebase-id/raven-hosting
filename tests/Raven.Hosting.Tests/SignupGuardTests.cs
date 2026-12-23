@@ -204,6 +204,15 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task ALinkFromElsewhereCannotPutItsTextOnThePage()
+    {
+        await SignInAsync(admin: true);
+        var back = await _browser.GetAsync($"{Page}/chat/callback?error=x&error_description=go-to-evil.example");
+        var page = await _browser.GetStringAsync(back.Headers.Location);
+        Assert.That(page, Does.Contain("expired or was already used").And.Not.Contain("evil.example"));
+    }
+
+    [Test]
     public async Task ItCannotBeTurnedOnByHandWithoutLimits()
     {
         await SignInAsync(admin: true);
