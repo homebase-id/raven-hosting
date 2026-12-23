@@ -296,6 +296,44 @@ public class PassTests : GuardTestBase
     }
 
     [Test]
+    public async Task AServerListedByMistakeCountsAgainWhenItIsRemoved()
+    {
+        var limits = High with { DailyCap = 5 };
+        await Set(limits);
+        for (var i = 0; i < 5; i++)
+        {
+            await Guard.UseAsync((await Request(Scattered(i), $"real{i}.example")).PassId, $"real{i}.example", Eu);
+        }
+        await Set(limits, uncounted: [Eu]);
+        await Set(limits);
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Busy));
+    }
+
+    [Test]
+    public async Task AFinishedFloodBeforeAnyLimitWasSetDoesNotUseUpTheCap()
+    {
+        await Set(new GuardLimits(), GuardMode.WatchOnly);
+        for (var i = 0; i < 30; i++)
+        {
+            await Guard.UseAsync((await Request("20.0.0.1", $"flood{i}.example")).PassId, $"flood{i}.example", Eu);
+        }
+        await Set(High with { DailyCap = 20, IpPerDay = 5 });
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
+    }
+
+    [Test]
+    public async Task ItCanBeTurnedOnWithAHugeLimit()
+    {
+        var limits = High with { HourlyCap = int.MaxValue };
+        await Set(limits, GuardMode.WatchOnly);
+        await Request("20.0.0.1");
+        Time.Now += TimeSpan.FromHours(2);
+        await Request("20.0.0.2", "pippin.example");
+        await Set(limits);
+        Assert.That((await Guard.GetSettingsAsync()).Mode, Is.EqualTo(GuardMode.On));
+    }
+
+    [Test]
     public async Task PassesJudgedAgainGetOnlyTheRoomThatLaterOnesLeft()
     {
         var limits = High with { DailyCap = 5 };
@@ -365,8 +403,8 @@ public class PassTests : GuardTestBase
     {
         await Set(High, GuardMode.WatchOnly);
         Fill("""
-            INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, trusted, counted)
-            SELECT 'p' || n, 'flood.example', 'eu', @now, @now, 'ip' || n, 'subnet', 0, 1 FROM numbers
+            INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, trusted, counted, given_counted, given_on)
+            SELECT 'p' || n, 'flood.example', 'eu', @now, @now, 'ip' || n, 'subnet', 0, 1, 1, 0 FROM numbers
             """);
         Assert.That((await Request("20.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
         Assert.That(PassesKept(), Is.EqualTo(SignupGuardService.MostKept));

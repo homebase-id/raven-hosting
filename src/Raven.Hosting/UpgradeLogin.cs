@@ -213,7 +213,9 @@ public class YouAuthLogin(
         catch (Exception e) when (e is CryptographicException or FormatException or JsonException or HttpRequestException
                                       or TaskCanceledException or KeyNotFoundException or InvalidOperationException)
         {
-            logger.LogWarning(e, "YouAuth sign-in for {identity} failed", login.Identity);
+            // Not the exception itself: its message can have text from the identity's server in it, which can be anyone's
+            logger.LogWarning("YouAuth sign-in for {identity} failed: {exception} {message}", login.Identity,
+                e.GetType().Name, ForLog(e.Message));
             return YouAuthAppResult.Failed("We could not confirm the sign-in with your identity. Please start again.");
         }
     }

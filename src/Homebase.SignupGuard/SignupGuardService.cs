@@ -147,14 +147,14 @@ public sealed class SignupGuardService
                 await connection.ExecuteAsync(
                     """
                     INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, network,
-                        trusted, counted, over_limit, cookie_id, email, invitation_code)
+                        trusted, counted, given_counted, given_on, over_limit, cookie_id, email, invitation_code)
                     VALUES (@id, @domain, @server, @now, @expires, @ip, @subnet, @network,
-                        @trusted, @counted, @over, @cookie, @email, @code);
+                        @trusted, @counted, @counted, @on, @over, @cookie, @email, @code);
                     """,
                     ("@id", id), ("@domain", domain), ("@server", server), ("@now", now), ("@expires", expiresAt),
                     ("@ip", visitor.Key), ("@subnet", visitor.Subnet), ("@network", network),
                     ("@trusted", IpRanges.Contain(settings.TrustedIps, visitor.Ip)), ("@counted", counted),
-                    ("@over", over), ("@cookie", Note(request.CookieId)), ("@email", Note(request.Email)),
+                    ("@on", IsOn(settings)), ("@over", over), ("@cookie", Note(request.CookieId)), ("@email", Note(request.Email)),
                     ("@code", Note(request.InvitationCode)));
                 result = new GuardResult(GuardAnswer.Pass, id, expiresAt);
             }
@@ -416,12 +416,13 @@ public sealed class SignupGuardService
             ("@counted", counted), ("@since", Before(now, Day))) >= MostKept;
 
     private sealed record GivenPass(string Id, long At, string Ip, string Subnet, long? Network, bool Trusted, bool Counted,
-        string? Over, bool Used);
+        string? Over, bool Used, bool GivenCounted, bool GivenOn);
 
     // Goes over the passes already given as if these had been the settings then. When the guard is turned on, everyone's: in
     // Watch only they were given under other limits, or none, so a flood would fill the caps for everyone else, and its
-    // passes would stay good. Otherwise only those of a server or address that joined or left its list. One used within
-    // the limits stays counted whatever happens: that identity was made. One used on a test server stays uncounted.
+    // passes would stay good. Otherwise only those of a server or address that joined or left its list. One used
+    // while the guard was on stays counted whatever happens: that identity was made, within the limits. One given on a
+    // test server and used never counts.
     private static async Task JudgeAgainAsync(SqliteConnection connection, GuardSettings settings, bool everyone, long now)
     {
         var most = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
@@ -431,7 +432,8 @@ public sealed class SignupGuardService
         var judged = new List<(GivenPass Before, GivenPass After)>();
         await using (var command = connection.Command(
             """
-            SELECT id, given_at, ip, subnet, network, trusted, counted, over_limit, used_at IS NOT NULL, server
+            SELECT id, given_at, ip, subnet, network, trusted, counted, over_limit, used_at IS NOT NULL, server,
+                given_counted, given_on
             FROM signup_guard_passes WHERE given_at > @since ORDER BY given_at, rowid;
             """, ("@since", Before(now, Rules.Max(r => r.Window)))))
         {
@@ -440,7 +442,7 @@ public sealed class SignupGuardService
             {
                 var before = new GivenPass(reader.GetString(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3),
                     reader.IsDBNull(4) ? null : reader.GetInt64(4), reader.GetBoolean(5), reader.GetBoolean(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8));
+                    reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8), reader.GetBoolean(10), reader.GetBoolean(11));
                 if (!trustedByIp.TryGetValue(before.Ip, out var trusted))
                 {
                     // An IPv6 one is kept as its /64
@@ -450,9 +452,9 @@ public sealed class SignupGuardService
                 var after = before with
                 {
                     Trusted = trusted,
-                    Counted = IsCounted(settings, reader.GetString(9)) && (before.Counted || !before.Used),
+                    Counted = IsCounted(settings, reader.GetString(9)) && (before.GivenCounted || !before.Used),
                 };
-                if ((!everyone && after == before) || (before.Used && before.Over == null))
+                if ((!everyone && after == before) || (before is { Used: true, Over: null } && (before.GivenOn || !everyone)))
                 {
                     kept.Add(after);
                     if (after != before)
@@ -530,7 +532,7 @@ public sealed class SignupGuardService
     private static bool IsFull(List<long> times, long at, int limit, TimeSpan window)
     {
         var length = (long)window.TotalMilliseconds;
-        for (var first = FirstAfter(times, at - length); first + limit <= times.Count && times[first] < at + length; first++)
+        for (var first = FirstAfter(times, at - length); limit <= times.Count - first && times[first] < at + length; first++)
         {
             if (Math.Max(times[first + limit - 1], at) - Math.Min(times[first], at) < length)
             {

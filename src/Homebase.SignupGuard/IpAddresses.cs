@@ -52,6 +52,11 @@ internal static class IpRanges
     public static string Normalize(string text)
     {
         var range = text.Trim();
+        // .NET also reads 203.0.113 as 203.0.0.113, and 010.0.0.1 as 8.0.0.1: another place than was meant
+        if (!range.Contains(':') && !IsWholeIPv4(range.Split('/')[0]))
+        {
+            throw new InvalidGuardInputException($"'{range}' is not an IP address or a range like 203.0.113.0/24");
+        }
         if (IPAddress.TryParse(range, out _))
         {
             return VisitorAddress.Parse(range).Key;
@@ -69,6 +74,9 @@ internal static class IpRanges
             ? VisitorAddress.Parse(network.BaseAddress.ToString()).Key
             : network.ToString();
     }
+
+    private static bool IsWholeIPv4(string text) =>
+        text.Split('.') is { Length: 4 } parts && parts.All(p => byte.TryParse(p, out var part) && part.ToString() == p);
 
     public static bool Contain(IEnumerable<string> ranges, IPAddress ip) =>
         ranges.Any(r => r.Contains('/') ? IPNetwork.Parse(r).Contains(ip) : IPAddress.Parse(r).Equals(ip));

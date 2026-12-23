@@ -30,6 +30,9 @@ public class SettingsAndAlertTests : GuardTestBase
     [TestCase("0.0.0.0/0")]
     [TestCase("20.0.0.0/8")]
     [TestCase("::/0")]
+    [TestCase("203.0.113/24")]
+    [TestCase("203.0.113")]
+    [TestCase("010.0.0.1")]
     public void ATrustedRangeMustBeARangeAndNotTooWide(string range) =>
         Assert.ThrowsAsync<InvalidGuardInputException>(() => Set(High, trusted: [range]));
 

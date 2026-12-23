@@ -36,6 +36,8 @@ internal sealed class GuardDatabase
             network INTEGER NULL,
             trusted INTEGER NOT NULL,
             counted INTEGER NOT NULL,
+            given_counted INTEGER NOT NULL,
+            given_on INTEGER NOT NULL,
             over_limit TEXT NULL,
             cookie_id TEXT NULL,
             email TEXT NULL,
