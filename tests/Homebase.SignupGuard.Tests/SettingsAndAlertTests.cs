@@ -87,6 +87,17 @@ public class SettingsAndAlertTests : GuardTestBase
     }
 
     [Test]
+    public async Task ACapLoweredToWhatWasAlreadyGivenAlertsAtOnce()
+    {
+        await Set(High);
+        await Given(10, Scattered);
+        await Set(High with { DailyCap = 5 });
+        Assert.That(Alerts("daily_cap_full"), Has.Count.EqualTo(1));
+        await Request("30.0.0.1");
+        Assert.That(Alerts("daily_cap_full"), Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public async Task ARaisedCapAlertsAgainWhenItFillsToo()
     {
         await Set(High with { DailyCap = 2 });

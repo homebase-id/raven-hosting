@@ -147,14 +147,14 @@ public sealed class SignupGuardService
                 await connection.ExecuteAsync(
                     """
                     INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, network,
-                        trusted, counted, given_counted, given_on, over_limit, cookie_id, email, invitation_code)
+                        trusted, counted, over_limit, cookie_id, email, invitation_code)
                     VALUES (@id, @domain, @server, @now, @expires, @ip, @subnet, @network,
-                        @trusted, @counted, @counted, @on, @over, @cookie, @email, @code);
+                        @trusted, @counted, @over, @cookie, @email, @code);
                     """,
                     ("@id", id), ("@domain", domain), ("@server", server), ("@now", now), ("@expires", expiresAt),
                     ("@ip", visitor.Key), ("@subnet", visitor.Subnet), ("@network", network),
                     ("@trusted", IpRanges.Contain(settings.TrustedIps, visitor.Ip)), ("@counted", counted),
-                    ("@on", IsOn(settings)), ("@over", over), ("@cookie", Note(request.CookieId)), ("@email", Note(request.Email)),
+                    ("@over", over), ("@cookie", Note(request.CookieId)), ("@email", Note(request.Email)),
                     ("@code", Note(request.InvitationCode)));
                 result = new GuardResult(GuardAnswer.Pass, id, expiresAt);
             }
@@ -201,8 +201,10 @@ public sealed class SignupGuardService
         var held = await GoodPassAsync(connection, settings, passId, Domain(domain), Server(server), Now);
         if (held != null)
         {
-            await connection.ExecuteAsync("UPDATE signup_guard_passes SET used_at = @now WHERE id = @id;",
-                ("@now", Now), ("@id", held.Id));
+            // How it counted then is kept, for when passes are judged again: by then the lists may have changed
+            await connection.ExecuteAsync(
+                "UPDATE signup_guard_passes SET used_at = @now, used_counted = counted, used_on = @on WHERE id = @id;",
+                ("@now", Now), ("@on", IsOn(settings)), ("@id", held.Id));
             await transaction.CommitAsync();
         }
         return held != null || NeverRefuses(settings, Server(server));
@@ -242,6 +244,7 @@ public sealed class SignupGuardService
     {
         var now = Now;
         var changes = new List<SettingChange>();
+        var alerts = new List<GuardAlert>();
         using (await WriterAsync(default))
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
@@ -278,13 +281,18 @@ public sealed class SignupGuardService
                 await connection.ExecuteAsync(
                     "DELETE FROM signup_guard_alerts WHERE event IN ('daily_cap_half', 'daily_cap_full', 'hourly_cap_half', 'hourly_cap_full');");
             }
+            if (changes.Count > 0)
+            {
+                // One that is full from now on refuses people before any sign-up could say so
+                await AddCapAlertsAsync(connection, after, now, alerts);
+            }
             await transaction.CommitAsync();
         }
 
         Raise(changes.Select(c => c.Setting == ModeName
             ? new GuardAlert("mode_changed", [("mode", c.NewValue), ("by", by)])
             : new GuardAlert("limit_changed",
-                [("limit", c.Setting), ("old", Shown(c, c.OldValue)), ("new", Shown(c, c.NewValue)), ("by", by)])));
+                [("limit", c.Setting), ("old", Shown(c, c.OldValue)), ("new", Shown(c, c.NewValue)), ("by", by)])).Concat(alerts));
         return changes;
 
         // Of a list only how long it is: alerts never have anyone's address in them, and the admin page has the rest
@@ -416,13 +424,13 @@ public sealed class SignupGuardService
             ("@counted", counted), ("@since", Before(now, Day))) >= MostKept;
 
     private sealed record GivenPass(string Id, long At, string Ip, string Subnet, long? Network, bool Trusted, bool Counted,
-        string? Over, bool Used, bool GivenCounted, bool GivenOn);
+        string? Over, bool Used, bool UsedCounted, bool UsedOn);
 
     // Goes over the passes already given as if these had been the settings then. When the guard is turned on, everyone's: in
     // Watch only they were given under other limits, or none, so a flood would fill the caps for everyone else, and its
     // passes would stay good. Otherwise only those of a server or address that joined or left its list. One used
-    // while the guard was on stays counted whatever happens: that identity was made, within the limits. One given on a
-    // test server and used never counts.
+    // while the guard was on stays counted whatever happens: that identity was made, within the limits. One used on a
+    // test server never counts.
     private static async Task JudgeAgainAsync(SqliteConnection connection, GuardSettings settings, bool everyone, long now)
     {
         var most = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
@@ -433,7 +441,7 @@ public sealed class SignupGuardService
         await using (var command = connection.Command(
             """
             SELECT id, given_at, ip, subnet, network, trusted, counted, over_limit, used_at IS NOT NULL, server,
-                given_counted, given_on
+                coalesce(used_counted, 0), coalesce(used_on, 0)
             FROM signup_guard_passes WHERE given_at > @since ORDER BY given_at, rowid;
             """, ("@since", Before(now, Rules.Max(r => r.Window)))))
         {
@@ -452,9 +460,9 @@ public sealed class SignupGuardService
                 var after = before with
                 {
                     Trusted = trusted,
-                    Counted = IsCounted(settings, reader.GetString(9)) && (before.GivenCounted || !before.Used),
+                    Counted = IsCounted(settings, reader.GetString(9)) && (before.UsedCounted || !before.Used),
                 };
-                if ((!everyone && after == before) || (before is { Used: true, Over: null } && (before.GivenOn || !everyone)))
+                if ((!everyone && after == before) || (before is { Used: true, Over: null } && (before.UsedOn || !everyone)))
                 {
                     kept.Add(after);
                     if (after != before)
@@ -670,6 +678,12 @@ public sealed class SignupGuardService
         {
             alerts.Add(new GuardAlert("visitor_ip_private", []));
         }
+        await AddCapAlertsAsync(connection, settings, now, alerts);
+    }
+
+    private static async Task AddCapAlertsAsync(SqliteConnection connection, GuardSettings settings, long now,
+        List<GuardAlert> alerts)
+    {
         await CapAsync("daily_cap", settings.Limits.DailyCap);
         await CapAsync("hourly_cap", settings.Limits.HourlyCap);
 
