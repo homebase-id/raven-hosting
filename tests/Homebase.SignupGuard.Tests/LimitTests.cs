@@ -114,6 +114,14 @@ public class LimitTests : GuardTestBase
     }
 
     [Test]
+    public async Task ATrustedIPv6AddressIsEveryoneAtThatPlace()
+    {
+        await Set(High with { IpPerDay = 1 }, trusted: ["2a00:1:2:3::10"]);
+        Assert.That(await Given(3, i => $"2a00:1:2:3::{i + 20}"), Is.EqualTo(3));
+        Assert.That(await Given(3, i => $"2a00:1:2:4::{i + 20}"), Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task TrustedAddressesSkipTheirOwnLimitsButNeverTheCaps()
     {
         await Set(High with { IpPerDay = 1, IpPer30Days = 1, SubnetPerDay = 1, DailyCap = 5 }, trusted: ["20.0.0.0/24"]);

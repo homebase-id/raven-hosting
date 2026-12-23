@@ -39,7 +39,7 @@ public class SettingsAndAlertTests : GuardTestBase
         await Set(High with { DailyCap = 2 }, trusted: ["20.0.0.0/24", "2a00:1::1"]);
         await Request("20.0.0.1");
         var restarted = NewGuard();
-        Assert.That((await restarted.GetSettingsAsync()).TrustedIps, Is.EqualTo(new[] { "20.0.0.0/24", "2a00:1::1" }));
+        Assert.That((await restarted.GetSettingsAsync()).TrustedIps, Is.EqualTo(new[] { "20.0.0.0/24", "2a00:1::/64" }));
         Assert.That((await restarted.UseOfLimitsAsync())[0].Used, Is.EqualTo(1));
     }
 
@@ -60,6 +60,15 @@ public class SettingsAndAlertTests : GuardTestBase
         var before = Logged.Lines.Count;
         await Set(High with { DailyCap = 50 }, GuardMode.WatchOnly);
         Assert.That(Logged.Lines, Has.Count.EqualTo(before), "saving the same again changes nothing");
+    }
+
+    [Test]
+    public async Task AnAlertSaysHowLongAListIsNotWhatIsInIt()
+    {
+        await Set(High, trusted: ["20.0.0.0/24"]);
+        await Set(High, trusted: ["20.0.0.0/24", "30.0.0.1"]);
+        Assert.That(Logged.Lines, Does.Contain("SIGNUP_GUARD_ALERT event=limit_changed limit=trusted_ips old=1_listed new=2_listed by=frodo.example"));
+        Assert.That(Logged.Copy(), Has.None.Contain("30.0.0.1"));
     }
 
     [Test]

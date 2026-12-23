@@ -45,13 +45,16 @@ internal sealed record VisitorAddress(IPAddress Ip, string Key, string Subnet)
 
 internal static class IpRanges
 {
-    /// <summary>An address or a range, written the one way; refused when it is neither, or is everything</summary>
+    /// <summary>
+    /// An address or a range, written the one way; refused when it is neither, or is everything. An IPv6 address is its
+    /// /64, as the limits count it: everyone at one place has a different one in it.
+    /// </summary>
     public static string Normalize(string text)
     {
         var range = text.Trim();
-        if (IPAddress.TryParse(range, out var ip))
+        if (IPAddress.TryParse(range, out _))
         {
-            return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+            return VisitorAddress.Parse(range).Key;
         }
         if (!IPNetwork.TryParse(range, out var network))
         {

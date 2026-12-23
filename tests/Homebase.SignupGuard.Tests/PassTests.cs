@@ -204,6 +204,57 @@ public class PassTests : GuardTestBase
     }
 
     [Test]
+    public async Task AFloodBeforeAnyLimitWasSetDoesNotUseUpTheCapEither()
+    {
+        await Set(new GuardLimits(), GuardMode.WatchOnly);
+        var passes = new List<string>();
+        for (var i = 0; i < 100; i++)
+        {
+            passes.Add((await Request("20.0.0.1", $"flood{i}.example")).PassId!);
+        }
+        await Set(High with { DailyCap = 20, IpPerDay = 5 });
+        Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
+        var good = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            good += await Guard.UseAsync(passes[i], $"flood{i}.example", Eu) ? 1 : 0;
+        }
+        Assert.That(good, Is.EqualTo(5));
+    }
+
+    [Test]
+    public async Task AFloodFromVeryManyAddressesIsNotAllKept()
+    {
+        await Set(High, GuardMode.WatchOnly);
+        Fill("""
+            INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, trusted, counted)
+            SELECT 'p' || n, 'flood.example', 'eu', @now, @now, 'ip' || n, 'subnet', 0, 1 FROM numbers
+            """);
+        Assert.That((await Request("20.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Pass));
+        Assert.That(PassesKept(), Is.EqualTo(SignupGuardService.MostKept));
+    }
+
+    [Test]
+    public async Task RefusalsOfVeryManyAddressesAreCountedTogether()
+    {
+        await Set(High with { IpPerDay = 1 });
+        await Request("20.0.0.1");
+        Fill("""
+            INSERT INTO signup_guard_refusals (hour, over_limit, ip, server, times)
+            SELECT @now, 'ip_per_day', 'ip' || n, 'eu', 1 FROM numbers
+            """);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.That((await Request("20.0.0.1", $"other{i}.example")).Answer, Is.EqualTo(GuardAnswer.TryLater));
+        }
+        Assert.That(Number("SELECT times FROM signup_guard_refusals WHERE ip = 'other';"), Is.EqualTo(3));
+    }
+
+    // As many rows as are kept, in one go
+    private void Fill(string insert) => Number(
+        $"WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < {SignupGuardService.MostKept}) {insert}; SELECT 1;");
+
+    [Test]
     public async Task AFloodThroughATestServerIsNotAllKept()
     {
         await Set(High, uncounted: [Na]);
@@ -211,12 +262,15 @@ public class PassTests : GuardTestBase
         Assert.That(PassesKept(), Is.EqualTo(SignupGuardService.MostKeptPerIp));
     }
 
-    private long PassesKept()
+    private long PassesKept() => Number("SELECT COUNT(*) FROM signup_guard_passes;");
+
+    private long Number(string sql)
     {
         using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path}");
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM signup_guard_passes;";
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("@now", Time.Now.ToUnixTimeMilliseconds());
         return (long)command.ExecuteScalar()!;
     }
 

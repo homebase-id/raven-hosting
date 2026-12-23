@@ -25,6 +25,10 @@ public sealed class SignupGuardService
 
     /// <summary>The most passes kept from one address in 24 hours where no limit stops them: in Watch only, and for a test server</summary>
     public const int MostKeptPerIp = 1000;
+
+    /// <summary>The same from all addresses together, since someone can have very many; and the most refusals kept by address</summary>
+    public const int MostKept = 10_000;
+
     public static readonly TimeSpan Retention = TimeSpan.FromDays(90);
 
     /// <summary>How long a recipient may take over an alert</summary>
@@ -115,20 +119,21 @@ public sealed class SignupGuardService
                 await connection.ExecuteAsync(
                     """
                     INSERT INTO signup_guard_refusals (hour, over_limit, ip, server, times)
-                    VALUES (@hour, @over, @ip, @server, 1)
+                    VALUES (@hour, @over,
+                        CASE WHEN (SELECT COUNT(*) FROM signup_guard_refusals WHERE hour > @dayAgo) < @most
+                            THEN @ip ELSE 'other' END,
+                        @server, 1)
                     ON CONFLICT DO UPDATE SET times = times + 1;
                     """,
                     ("@hour", now - now % (long)Hour.TotalMilliseconds), ("@over", over), ("@ip", visitor.Key),
-                    ("@server", server));
+                    ("@server", server), ("@dayAgo", Before(now, Day)), ("@most", MostKept));
                 result = new GuardResult(AnswerFor(over));
             }
             else
             {
                 var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
                 var expiresAt = now + (long)Lifetime(request).TotalMilliseconds;
-                if (NeverRefuses(settings, server) &&
-                    await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_passes WHERE ip = @ip AND given_at > @since;",
-                        ("@ip", visitor.Key), ("@since", now - (long)Day.TotalMilliseconds)) >= MostKeptPerIp)
+                if (NeverRefuses(settings, server) && await IsFloodAsync(connection, visitor, counted, now))
                 {
                     // Nobody is refused, but a flood must not fill the disk: this one is not kept
                     return new GuardResult(GuardAnswer.Pass, id, expiresAt);
@@ -254,16 +259,23 @@ public sealed class SignupGuardService
                     "DELETE FROM signup_guard_alerts WHERE event IN (@name || '_half', @name || '_full');", ("@name", name));
                 changes.Add(new SettingChange(now, by, name, old[name], value));
             }
+            if (before.Mode == GuardMode.WatchOnly && after.Mode == GuardMode.On)
+            {
+                await JudgeAgainAsync(connection, after.Limits, now);
+            }
             await transaction.CommitAsync();
         }
 
         Raise(changes.Select(c => c.Setting == ModeName
             ? new GuardAlert("mode_changed", [("mode", c.NewValue), ("by", by)])
             : new GuardAlert("limit_changed",
-                [("limit", c.Setting), ("old", Blank(c.OldValue)), ("new", Blank(c.NewValue)), ("by", by)])));
+                [("limit", c.Setting), ("old", Shown(c, c.OldValue)), ("new", Shown(c, c.NewValue)), ("by", by)])));
         return changes;
 
-        static string Blank(string value) => value == "" ? "none" : value.Replace('\n', ',');
+        // Of a list only how long it is: alerts never have anyone's address in them, and the admin page has the rest
+        static string Shown(SettingChange change, string value) => value == "" ? "none"
+            : new GuardLimits().All.Any(l => l.Name == change.Setting) ? value
+            : $"{value.Split('\n').Length}_listed";
     }
 
     /// <summary>Who changed what, newest first</summary>
@@ -368,6 +380,78 @@ public sealed class SignupGuardService
     ];
 
     private static Rule RuleOf(string limit) => Rules.Single(r => r.Name == limit);
+
+    // Whether more passes were given, where no limit stops them, than are worth keeping
+    private static async Task<bool> IsFloodAsync(SqliteConnection connection, VisitorAddress visitor, bool counted, long now) =>
+        await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_passes WHERE ip = @ip AND given_at > @since;",
+            ("@ip", visitor.Key), ("@since", Before(now, Day))) >= MostKeptPerIp ||
+        await connection.ScalarAsync(
+            "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = @counted AND given_at > @since;",
+            ("@counted", counted), ("@since", Before(now, Day))) >= MostKept;
+
+    // Goes over the passes given in Watch only as if the guard had been on with these limits. They were given under other
+    // limits, or none: a flood would fill the caps for everyone else, and its passes would stay good.
+    private static async Task JudgeAgainAsync(SqliteConnection connection, GuardLimits limits, long now)
+    {
+        var most = limits.All.ToDictionary(l => l.Name, l => l.Value);
+        var given = new Dictionary<(string Rule, object? Value), Queue<long>>();
+        var changed = new List<(string Id, string? Over)>();
+        await using (var command = connection.Command(
+            """
+            SELECT id, given_at, ip, subnet, network, trusted, over_limit FROM signup_guard_passes
+            WHERE counted = 1 AND given_at > @since ORDER BY given_at, rowid;
+            """, ("@since", Before(now, Rules.Max(r => r.Window)))))
+        {
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var at = reader.GetInt64(1);
+                var room = new List<Queue<long>>();
+                string? over = null;
+                foreach (var rule in Rules)
+                {
+                    object? value = rule.Column switch
+                    {
+                        "ip" => reader.GetString(2),
+                        "subnet" => reader.GetString(3),
+                        "network" => reader.IsDBNull(4) ? null : reader.GetInt64(4),
+                        _ => null,
+                    };
+                    if (rule.Column != null && (value == null || reader.GetBoolean(5)))
+                    {
+                        continue;
+                    }
+                    if (!given.TryGetValue((rule.Name, value), out var times))
+                    {
+                        given[(rule.Name, value)] = times = new Queue<long>();
+                    }
+                    while (times.TryPeek(out var first) && first <= Before(at, rule.Window))
+                    {
+                        times.Dequeue();
+                    }
+                    if (times.Count >= most[rule.Name])
+                    {
+                        over = rule.Name;
+                        break;
+                    }
+                    room.Add(times);
+                }
+                if (over == null)
+                {
+                    room.ForEach(times => times.Enqueue(at));
+                }
+                if (over != (reader.IsDBNull(6) ? null : reader.GetString(6)))
+                {
+                    changed.Add((reader.GetString(0), over));
+                }
+            }
+        }
+        foreach (var (id, over) in changed)
+        {
+            await connection.ExecuteAsync("UPDATE signup_guard_passes SET over_limit = @over WHERE id = @id;",
+                ("@over", over), ("@id", id));
+        }
+    }
 
     // The first limit the visitor is over; null when there is room
     private static async Task<string?> OverLimitAsync(SqliteConnection connection, GuardSettings settings,
