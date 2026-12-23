@@ -185,14 +185,14 @@ public class VerificationService(
 
     /// <summary>Starts a check with Mollie's card form, or goes on with the one under way: what opens the form</summary>
     /// <param name="keepCard">Whether to keep the card as their saved card, once it verifies them</param>
-    public async Task<string> StartSessionAsync(string identity, bool keepCard, Func<long, string> returnUrl)
+    public async Task<CardFormSession> StartSessionAsync(string identity, bool keepCard, Func<long, string> returnUrl)
     {
         var check = await CheckAsync(identity, countTry: false);
         await store.SetKeepCardAsync(check.Id, keepCard);
         if (check.SessionId != null && await mollie.GetSessionAsync(check.SessionId) is { Status: "open" } existing)
         {
             logger.LogInformation("Card check {id} (checkout session {session}) gone on with by {identity}", check.Id, existing.Id, identity);
-            return existing.ClientAccessToken;
+            return new CardFormSession(check.Id, existing.ClientAccessToken);
         }
 
         var session = await mollie.CreateSessionAsync(check.CustomerId, 0, Description, returnUrl(check.Id),
@@ -202,18 +202,7 @@ public class VerificationService(
         await store.SetSessionAsync(check.Id, session.Id);
         logger.LogInformation("Card check {id} (checkout session {session}, customer {customer}) started: {identity}, $0", check.Id,
             session.Id, check.CustomerId, identity);
-        return session.ClientAccessToken;
-    }
-
-    /// <summary>They sent the card form of the check under way; its Id, or null when there is none</summary>
-    public async Task<long?> SubmittedAsync(string identity)
-    {
-        if (await store.OpenCheckAsync(identity, options.TestMode, Ago(CheckLifetime)) is not { } check)
-        {
-            return null;
-        }
-        await store.SetSubmittedAsync(check.Id, Now);
-        return check.Id;
+        return new CardFormSession(check.Id, session.ClientAccessToken);
     }
 
     /// <summary>
@@ -253,7 +242,11 @@ public class VerificationService(
 
         // Every payment on the check's customer is the check's, newest first
         var payments = await mollie.PaymentsOfAsync(check.CustomerId);
-        foreach (var failed in payments.Where(p => p is { IsFinal: true, IsPaid: false } && IsNews(p.Id)))
+        if (payments.FirstOrDefault(p => p is { IsFinal: true, IsPaid: false }) is { } latest && latest.Id != check.MollieId)
+        {
+            await store.SetProblemAsync(check.Id, latest.Id, latest.FailureReason);
+        }
+        foreach (var failed in payments.Where(p => p is { IsFinal: true, IsPaid: false } && _logged.IsFirst(p.Id)))
         {
             logger.LogWarning("Card check {id} ({mollieId}) of {identity} is {status}: {why}", check.Id, failed.Id, check.Identity,
                 failed.Status, failed.Why);
@@ -324,20 +317,7 @@ public class VerificationService(
         return outcome;
     }
 
-    // Each failed payment is logged once, though its check is asked after again and again; after a restart once more
-    private readonly HashSet<string> _logged = [];
-
-    private bool IsNews(string mollieId)
-    {
-        lock (_logged)
-        {
-            if (_logged.Count > 10_000)
-            {
-                _logged.Clear();
-            }
-            return _logged.Add(mollieId);
-        }
-    }
+    private readonly OnceEach _logged = new();
 
     /// <summary>The worker, every round: checks whose owner and webhook did not come back</summary>
     public async Task SettleOpenAsync()
@@ -351,7 +331,8 @@ public class VerificationService(
         {
             // Opening the card form is enough for a check, so most are never finished: asked after while they are new,
             // and once more when they are over
-            var isOver = check.CreatedAt < Ago(CheckLifetime);
+            // One just sent is waited for a little longer, to notice when nothing comes of it
+            var isOver = check.CreatedAt < Ago(CheckLifetime) && !(check.SubmittedAt > Ago(PaymentService.StuckAfter));
             if (!isOver && (check.SubmittedAt ?? check.CreatedAt) < Ago(CheckWatchedFor))
             {
                 continue;

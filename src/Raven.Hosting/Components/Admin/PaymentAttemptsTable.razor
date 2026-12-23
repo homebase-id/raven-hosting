@@ -1,0 +1,36 @@
+@* Tries at paying by card, and card checks: how each came out, why not, and the Ids Mollie can look it up by *@
+<div class="table-wrap">
+    <table class="table">
+        <thead><tr><th>When</th>@if (ShowIdentity) { <th>Identity</th> }<th>For</th><th>Amount</th><th>Result</th><th>At Mollie</th></tr></thead>
+        <tbody class="divide-y divide-line">
+            @foreach (var attempt in Attempts)
+            {
+                <tr>
+                    <td class="text-xs whitespace-nowrap">@AdminForm.When(attempt.At)</td>
+                    @if (ShowIdentity)
+                    {
+                        <td><a class="link" href="@AdminPages.SubscriptionUrl(attempt.Identity)">@attempt.Identity</a></td>
+                    }
+                    <td class="text-xs">@attempt.What</td>
+                    <td class="text-xs whitespace-nowrap">@AdminForm.Usd(attempt.AmountCents)</td>
+                    <td class="text-xs">
+                        <StatusTag Text="@attempt.Tag.Text" Tone="@attempt.Tag.Tone" />
+                        @if (attempt.Why != null)
+                        {
+                            <span class="mt-1 block text-muted">@attempt.Why</span>
+                        }
+                    </td>
+                    <td class="font-mono text-xs">
+                        <span class="block">@attempt.MollieId</span>
+                        <span class="block text-muted">@attempt.SessionId</span>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<PaymentAttempt> Attempts { get; set; } = [];
+    [Parameter] public bool ShowIdentity { get; set; } = true;
+}

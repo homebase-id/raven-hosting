@@ -94,7 +94,8 @@ public class PaymentService(
             var made = await mollie.CreateRecurringPaymentAsync(card.CustomerId, price.AmountCents,
                 $"Raven Hosting {plan.Name}, {price.Text}", WebhookUrl, new { payment = payment.Id, identity },
                 card.Card.MandateId);
-            await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
+            // One declined at once is still open here, so settling it keeps and logs why
+            await store.SetMollieIdAsync(payment.Id, made.Id, made is { IsFinal: true, IsPaid: false } ? "open" : made.Status);
             logger.LogInformation("Payment {id} ({mollieId}) started: {identity} buying {planId} for {price} with their saved card",
                 payment.Id, made.Id, identity, plan.Id, price.Text);
             return await SettleAsync(made, (await store.GetAsync(payment.Id))!);
@@ -111,7 +112,7 @@ public class PaymentService(
     /// buyer's browser. Loading the checkout again goes on with the session there is, so two tabs do not pay twice.
     /// </summary>
     /// <param name="returnUrl">Where Mollie sends them once paid, given the payment's Id here</param>
-    public Task<string> StartSessionAsync(string identity, Plan plan, PlanPrice price, string? host,
+    public Task<CardFormSession> StartSessionAsync(string identity, Plan plan, PlanPrice price, string? host,
         Func<long, string> returnUrl) =>
         SessionAsync(PaymentKind.Purchase, identity, plan.Id, price, null, host,
             $"Raven Hosting {plan.Name}, {price.Text}", returnUrl);
@@ -121,7 +122,7 @@ public class PaymentService(
     /// customer. Once it works the card is their saved card, and the one before it is taken off.
     /// </summary>
     /// <param name="returnUrl">Where Mollie sends them back to, given the payment's Id here</param>
-    public Task<string> StartSavingCardSessionAsync(string identity, Func<long, string> returnUrl) =>
+    public Task<CardFormSession> StartSavingCardSessionAsync(string identity, Func<long, string> returnUrl) =>
         SessionAsync(PaymentKind.Card, identity, "", new PlanPrice(0, 0), null, null,
             "Raven Hosting card check, nothing is charged", returnUrl);
 
@@ -130,7 +131,7 @@ public class PaymentService(
     /// after it. Null when the invoice is not the owner's to pay, or a payment for it is under way.
     /// </summary>
     /// <param name="returnUrl">Where Mollie sends them back to, given the payment's Id here</param>
-    public async Task<string?> StartPayingInvoiceSessionAsync(string identity, long invoiceId, Func<long, string> returnUrl)
+    public async Task<CardFormSession?> StartPayingInvoiceSessionAsync(string identity, long invoiceId, Func<long, string> returnUrl)
     {
         if (await subscriptionStore.OpenInvoiceOfOwnerAsync(invoiceId, identity) is not ({ } invoice, _))
         {
@@ -154,7 +155,7 @@ public class PaymentService(
 
     // A checkout session for a first payment on the owner's customer, which saves the card: a purchase, an invoice, or only
     // the card ($0). Loading the page again goes on with the open session there is, so two tabs do not pay twice
-    private async Task<string> SessionAsync(string kind, string identity, string planId, PlanPrice price, long? invoiceId,
+    private async Task<CardFormSession> SessionAsync(string kind, string identity, string planId, PlanPrice price, long? invoiceId,
         string? host, string description, Func<long, string> returnUrl)
     {
         // Only one made today on the customer they pay as now: a payment on another is not theirs any more (it saves the
@@ -167,7 +168,7 @@ public class PaymentService(
             if (existing.Status == "open")
             {
                 logger.LogInformation("Payment {id} (checkout session {session}) gone on with by {identity}", unused.Id, existing.Id, identity);
-                return existing.ClientAccessToken;
+                return new CardFormSession(unused.Id, existing.ClientAccessToken);
             }
         }
 
@@ -179,7 +180,7 @@ public class PaymentService(
             await store.SetSessionIdAsync(payment.Id, session.Id);
             logger.LogInformation("Payment {id} (checkout session {session}) started: {identity}, {kind} {planId} for {price}",
                 payment.Id, session.Id, identity, kind, planId, price.Text);
-            return session.ClientAccessToken;
+            return new CardFormSession(payment.Id, session.ClientAccessToken);
         }
         catch (Exception e) when (MollieException.IsUnreachable(e))
         {
@@ -239,7 +240,8 @@ public class PaymentService(
                 $"Raven Hosting {planName}, {invoice.Price.Text}, invoice {invoice.Id}", WebhookUrl,
                 new { payment = payment.Id, invoice = invoice.Id, identity = subscription.Owner },
                 saved?.CustomerId == customerId ? saved.Card.MandateId : null);
-            await store.SetMollieIdAsync(payment.Id, made.Id, made.Status);
+            // One declined at once is still open here, so settling it keeps and logs why
+            await store.SetMollieIdAsync(payment.Id, made.Id, made is { IsFinal: true, IsPaid: false } ? "open" : made.Status);
             logger.LogInformation("Payment {id} ({mollieId}) started: invoice {invoice} charged to {owner}'s saved card",
                 payment.Id, made.Id, invoice.Id, subscription.Owner);
             return await SettleAsync(made, (await store.GetAsync(payment.Id))!);
@@ -462,19 +464,26 @@ public class PaymentService(
             return payment;
         }
         var made = new List<MolliePayment>();
+        var madeAny = false;
         foreach (var remote in await mollie.PaymentsOfAsync(customerId))
         {
+            madeAny |= remote.OurId == payment.Id;
             if (remote.OurId == payment.Id && await IsForAsync(remote, payment, session))
             {
                 made.Add(remote);
             }
         }
 
+        // Each card tried, not only the one it stands with
+        foreach (var failed in made.Where(p => p is { IsFinal: true, IsPaid: false }))
+        {
+            LogStatus(payment, failed);
+        }
         if ((made.FirstOrDefault(p => p.IsPaid) ?? made.FirstOrDefault(p => !p.IsFinal) ?? made.FirstOrDefault()) is { } current)
         {
             payment = await SettleAsync(current, payment);
         }
-        if (made.Count == 0 && payment.SubmittedAt <= Now - (long)StuckAfter.TotalMilliseconds && await store.SetStuckAsync(payment.Id, Now))
+        if (!madeAny && payment.SubmittedAt <= Now - (long)StuckAfter.TotalMilliseconds && await store.SetStuckAsync(payment.Id, Now))
         {
             var what = payment.Kind switch
             {
@@ -489,7 +498,7 @@ public class PaymentService(
         }
         if (session.Status == "expired" && payment.AppliedAt == null && made.All(p => p.IsFinal && !p.IsPaid))
         {
-            await store.SetStatusAsync(payment.Id, "expired", null);
+            await store.SetStatusAsync(payment.Id, "expired", payment.Problem);
             payment = (await store.GetAsync(payment.Id))!;
         }
         return payment;
@@ -498,11 +507,17 @@ public class PaymentService(
     /// <summary>How long after the card form is sent Mollie should have made a payment</summary>
     public static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(2);
 
+    private readonly OnceEach _logged = new();
+
     // Why a card did not work is said nowhere else afterwards
     private void LogStatus(CardPayment payment, MolliePayment remote)
     {
         if (remote.IsFinal && !remote.IsPaid)
         {
+            if (!_logged.IsFirst(remote.Id))
+            {
+                return;
+            }
             logger.LogWarning("Payment {id} ({mollieId}, checkout session {session}) of {price} by {identity} is {status}: {why}", payment.Id,
                 remote.Id, payment.SessionId ?? "none", Money.Format(payment.AmountCents), payment.Identity, remote.Status, remote.Why);
             return;
@@ -550,6 +565,7 @@ public class PaymentService(
         try
         {
             payment = (await store.GetAsync(payment.Id))!;
+            var isNewTry = payment.MollieId != remote.Id;
             if (payment.Status == CardPayment.Refunded)
             {
                 // Its money was given back, by an admin: it is never applied
@@ -575,7 +591,7 @@ public class PaymentService(
             {
                 return payment;
             }
-            if (remote.Status != payment.Status)
+            if (remote.Status != payment.Status || isNewTry)
             {
                 await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);
                 LogStatus(payment, remote);
@@ -626,11 +642,12 @@ public class PaymentService(
         {
             return payment;
         }
-        if (payment.SessionId != null && payment.MollieId != remote.Id)
+        var isNewTry = payment.MollieId != remote.Id;
+        if (payment.SessionId != null && isNewTry)
         {
             await store.SetMollieIdAsync(payment.Id, remote.Id, payment.Status);
         }
-        if (remote.Status != payment.Status)
+        if (remote.Status != payment.Status || isNewTry)
         {
             await store.SetStatusAsync(payment.Id, remote.Status, remote.IsPaid ? null : remote.FailureReason);
             LogStatus(payment, remote);

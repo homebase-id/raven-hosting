@@ -8,10 +8,12 @@
   const problem = document.getElementById("card-problem");
 
   // Tells the server how the card form fares, for its log. Nothing waits for it, or fails with it
+  let attempt;
   const tell = (event, detail) => {
     const body = new URLSearchParams(new FormData(form));
     body.set("page", new URL(form.dataset.session, location.href).pathname);
     body.set("event", event);
+    if (attempt) body.set("attempt", attempt);
     if (detail) body.set("problem", String(detail).slice(0, 300));
     try {
       fetch(form.dataset.events, { method: "POST", body, keepalive: true }).catch(() => {});
@@ -63,6 +65,7 @@
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error);
     token = answer.clientAccessToken;
+    attempt = answer.attempt;
   } catch (error) {
     tell("not-loaded", error);
     cannotLoad(error instanceof TypeError || error instanceof SyntaxError ? "" : error.message);

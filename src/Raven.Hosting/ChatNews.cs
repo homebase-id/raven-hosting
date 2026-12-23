@@ -7,7 +7,7 @@ namespace Raven.Hosting;
 /// Tells the chat group of each new identity and each plan bought (README, "Chat alerts"). Never in the way of either: what
 /// goes wrong here is only logged.
 /// </summary>
-public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, MollieOptions mollie, TimeProvider time, ILogger<ChatNews> logger)
+public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, MollieOptions mollie, PerIdentity limits, TimeProvider time, ILogger<ChatNews> logger)
 {
     public const int MostSignupsPerHour = 30;
     public const int MostPurchasesPerHour = 30;
@@ -56,7 +56,10 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
 
     /// <param name="what">What the card form was for, as people read it</param>
     public Task PaymentStuckAsync(string identity, string what) => TryAsync(() =>
-        guard.NoteNewsAsync(GuardAlert.PaymentStuck, identity, [("what", what)]));
+        // Once an hour for each: the Payments page has them all
+        limits.Stuck(identity) == Allowed.Yes
+            ? guard.NoteNewsAsync(GuardAlert.PaymentStuck, identity, [("what", what)])
+            : Task.CompletedTask);
 
     /// <summary>Posts what is due. What cannot be posted is tried again later, and the rest waits behind it.</summary>
     public async Task SendAsync(CancellationToken cancellationToken)

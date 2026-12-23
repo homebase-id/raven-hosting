@@ -33,6 +33,9 @@ public static class VerificationMethod
 /// <param name="SessionId">The checkout session of Mollie's new card form, if it was opened</param>
 /// <param name="KeepCard">They ticked "Save this card for later"</param>
 /// <param name="SubmittedAt">When they last pressed the button on Mollie's card form, as their browser told</param>
+/// <param name="StuckAt">When it was noticed that Mollie made no payment after that</param>
+/// <param name="MollieId">The latest payment that failed on it</param>
+/// <param name="Problem">Why that failed</param>
 public record CardCheck(
     long Id,
     string Identity,
@@ -42,7 +45,10 @@ public record CardCheck(
     bool TestMode,
     long CreatedAt,
     bool KeepCard,
-    long? SubmittedAt = null);
+    long? SubmittedAt = null,
+    long? StuckAt = null,
+    string? MollieId = null,
+    string? Problem = null);
 
 public static class CardCheckStatus
 {
@@ -142,9 +148,23 @@ public class VerificationStore
         ChecksAsync("status = 'open' AND test_mode = @test AND created_at < @before ORDER BY id",
             ("@test", testMode), ("@before", before));
 
-    /// <summary>The card form was submitted</summary>
-    public Task SetSubmittedAsync(long id, long now) =>
-        ScalarAsync("UPDATE card_checks SET submitted_at = @now, stuck_at = NULL WHERE id = @id;", ("@id", id), ("@now", now));
+    /// <summary>Every check since then</summary>
+    public Task<List<CardCheck>> ChecksSinceAsync(bool testMode, long since) =>
+        ChecksAsync("test_mode = @test AND created_at >= @since ORDER BY id DESC", ("@test", testMode), ("@since", since));
+
+    /// <summary>The identity's checks, newest first</summary>
+    public Task<List<CardCheck>> ChecksOfAsync(string identity, bool testMode) =>
+        ChecksAsync("identity = @identity AND test_mode = @test ORDER BY id DESC", ("@identity", identity), ("@test", testMode));
+
+    /// <summary>A payment on it failed, and why</summary>
+    public Task SetProblemAsync(long id, string mollieId, string? problem) =>
+        ScalarAsync("UPDATE card_checks SET mollie_id = @mollie, problem = @problem WHERE id = @id;",
+            ("@id", id), ("@mollie", mollieId), ("@problem", problem));
+
+    /// <summary>The card form was submitted; false when the identity has no such check under way</summary>
+    public async Task<bool> SetSubmittedAsync(long id, string identity, long now) =>
+        await ScalarAsync("UPDATE card_checks SET submitted_at = @now WHERE id = @id AND identity = @identity AND status = 'open' RETURNING id;",
+            ("@id", id), ("@identity", identity), ("@now", now)) != null;
 
     /// <summary>Marks a submitted one that Mollie made no payment for; false when it was marked before</summary>
     public async Task<bool> SetStuckAsync(long id, long now) =>
@@ -222,10 +242,11 @@ public class VerificationStore
 
     private Task<List<CardCheck>> ChecksAsync(string where, params (string Name, object? Value)[] parameters) =>
         ReadAsync(
-            "SELECT id, identity, customer_id, session_id, status, test_mode, created_at, keep_card, submitted_at " +
+            "SELECT id, identity, customer_id, session_id, status, test_mode, created_at, keep_card, submitted_at, stuck_at, mollie_id, problem " +
             $"FROM card_checks WHERE {where};",
             reader => new CardCheck(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetStringOrNull(3),
-                reader.GetString(4), reader.GetBoolean(5), reader.GetInt64(6), reader.GetBoolean(7), reader.GetInt64OrNull(8)),
+                reader.GetString(4), reader.GetBoolean(5), reader.GetInt64(6), reader.GetBoolean(7), reader.GetInt64OrNull(8),
+                reader.GetInt64OrNull(9), reader.GetStringOrNull(10), reader.GetStringOrNull(11)),
             parameters);
 
 
@@ -324,6 +345,8 @@ public class VerificationStore
                     await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "kept_at", "INTEGER NULL");
                     await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "submitted_at", "INTEGER NULL");
                     await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "stuck_at", "INTEGER NULL");
+                    await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "mollie_id", "TEXT NULL");
+                    await Sqlite.AddColumnIfMissingAsync(setup, "card_checks", "problem", "TEXT NULL");
                     _initialized = true;
                 }
             }

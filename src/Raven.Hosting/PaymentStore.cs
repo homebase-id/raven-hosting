@@ -21,6 +21,7 @@ namespace Raven.Hosting;
 /// <param name="MadeBy">Who asked for a saved-card charge by hand (<c>admin:&lt;identity&gt;</c>); null for the worker and
 /// the owner. The worker's tries for an invoice do not count those</param>
 /// <param name="SubmittedAt">When the buyer last pressed the button on Mollie's card form, as their browser told</param>
+/// <param name="StuckAt">When it was noticed that Mollie made no payment after that</param>
 public record CardPayment(
     long Id,
     string? MollieId,
@@ -40,7 +41,8 @@ public record CardPayment(
     string? CustomerId = null,
     bool SavedCard = false,
     string? MadeBy = null,
-    long? SubmittedAt = null)
+    long? SubmittedAt = null,
+    long? StuckAt = null)
 {
     public PlanPrice Price => new(TermMonths, AmountCents);
 
@@ -263,28 +265,28 @@ public class PaymentStore
 
     /// <summary>
     /// Purchases on a checkout session that may yet be paid, made between the times given: the worker asks after them. A
-    /// failed one counts until its session expires, as the buyer can try another card on it.
+    /// failed one counts until its session expires, as the buyer can try another card on it; one just sent counts anyway.
     /// </summary>
     public Task<List<CardPayment>> OpenSessionsAsync(long after, long before) =>
-        SelectAsync(" WHERE session_id IS NOT NULL AND applied_at IS NULL AND status NOT IN ('paid', 'expired', 'error', 'refunded') " +
-                    "AND created_at > @after AND created_at < @before ORDER BY id", ("@after", after), ("@before", before));
+        SelectAsync(" WHERE session_id IS NOT NULL AND applied_at IS NULL AND status NOT IN ('paid', 'error', 'refunded') " +
+                    "AND (status <> 'expired' AND created_at > @after OR submitted_at > @after AND stuck_at IS NULL) " +
+                    "AND created_at < @before ORDER BY id", ("@after", after), ("@before", before));
 
-    /// <summary>The card form was submitted on the identity's latest checkout session of this kind; its payment's Id, if any</summary>
-    public async Task<long?> SetSubmittedAsync(string identity, string kind, long now)
+    /// <summary>Every one made since then, newest first</summary>
+    public Task<List<CardPayment>> SinceAsync(long since) =>
+        SelectAsync(" WHERE created_at >= @since ORDER BY id DESC", ("@since", since));
+
+    /// <summary>The card form was submitted; false when the identity has no such checkout session, or it is done</summary>
+    public async Task<bool> SetSubmittedAsync(long id, string identity, long now)
     {
         await using var connection = await OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE card_payments SET submitted_at = @now, stuck_at = NULL
-            WHERE id = (SELECT MAX(id) FROM card_payments WHERE identity = @identity AND kind = @kind AND session_id IS NOT NULL)
-              AND applied_at IS NULL
-            RETURNING id;
-            """;
+        command.CommandText = "UPDATE card_payments SET submitted_at = @now " +
+                              "WHERE id = @id AND identity = @identity AND session_id IS NOT NULL AND applied_at IS NULL;";
+        command.Parameters.AddWithValue("@id", id);
         command.Parameters.AddWithValue("@identity", identity);
-        command.Parameters.AddWithValue("@kind", kind);
         command.Parameters.AddWithValue("@now", now);
-        return await command.ExecuteScalarAsync() as long?;
+        return await command.ExecuteNonQueryAsync() == 1;
     }
 
     /// <summary>Marks a submitted one that Mollie made no payment for; false when it was marked before</summary>
@@ -460,7 +462,8 @@ public class PaymentStore
     private const string Select =
         """
         SELECT id, mollie_id, kind, identity, plan_id, term_months, amount_cents, invoice_id, host, status, created_at,
-               applied_at, subscription_id, problem, session_id, customer_id, saved_card, made_by, submitted_at
+               applied_at, subscription_id, problem, session_id, customer_id, saved_card, made_by, submitted_at,
+               stuck_at
         FROM card_payments
         """;
 
@@ -482,7 +485,7 @@ public class PaymentStore
                 reader.GetString(4), reader.GetInt32(5), reader.GetInt64(6), reader.GetInt64OrNull(7), reader.GetStringOrNull(8), reader.GetString(9),
                 reader.GetInt64(10), reader.GetInt64OrNull(11), reader.GetInt64OrNull(12), reader.GetStringOrNull(13),
                 reader.GetStringOrNull(14), reader.GetStringOrNull(15), reader.GetInt64(16) == 1, reader.GetStringOrNull(17),
-                reader.GetInt64OrNull(18)));
+                reader.GetInt64OrNull(18), reader.GetInt64OrNull(19)));
         }
         return list;
     }

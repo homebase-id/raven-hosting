@@ -796,10 +796,10 @@ public static class UpgradePage
     internal static IResult Refused(int status, string error) => Results.Json(new { error }, statusCode: status);
 
     // For checkout-embedded.js: the token Mollie's card form opens with, for this buyer only, so never kept by a cache
-    internal static IResult CardSession(HttpContext context, string token)
+    internal static IResult CardSession(HttpContext context, CardFormSession session)
     {
         context.Response.Headers.CacheControl = "no-store";
-        return Results.Json(new { clientAccessToken = token });
+        return Results.Json(new { clientAccessToken = session.ClientAccessToken, attempt = session.Id });
     }
 
     private static IResult ChooseATerm(Plan plan) =>
