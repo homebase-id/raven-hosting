@@ -1033,12 +1033,14 @@ public static class AdminPages
 
         admin.MapPost("/reports/{id:long}/delete", async (HttpContext context, long id, IFormCollection form, ReportStore reports) =>
         {
+            // Back to the period they were looking at
+            var list = int.TryParse(form["days"], out var days) && days > 0 ? $"{Root}/reports?days={days}" : $"{Root}/reports";
             if (!await reports.DeleteAsync(id))
             {
-                return Back($"{Root}/reports", error: $"There is no report #{id} any more.");
+                return Back(list, error: $"There is no report #{id} any more.");
             }
             Log(context, "deleted report {Id}", id);
-            return Back($"{Root}/reports", done: $"Report #{id} is deleted.");
+            return Back(list, done: $"Report #{id} is deleted.");
         });
 
         //

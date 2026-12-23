@@ -1,4 +1,3 @@
-using Homebase.SignupGuard;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Mvc;
@@ -80,7 +79,7 @@ public static class SitePages
 
         // A filed report is stored for admins (raven.sh reports); the form is the antiforgery-checked kind
         app.MapPost("/report", async (HttpContext context, IFormCollection form, UpgradeOptions options,
-                ReportStore reports, ReportMailer mailer, SignupGuardService guard, TimeProvider time, IAntiforgery antiforgery,
+                ReportStore reports, ReportMailer mailer, ReportAlerts alerts, TimeProvider time, IAntiforgery antiforgery,
                 ILogger<ReportStore> logger) =>
             {
                 if (!options.Enabled)
@@ -105,6 +104,7 @@ public static class SitePages
                 var filedAt = time.GetUtcNow().ToUnixTimeMilliseconds();
                 var id = await reports.AddAsync(report, filedAt);
                 logger.LogWarning("Content report {id} filed; read it with raven.sh reports", id);
+                alerts.Tell(id);
 
                 // The report is kept already, so a mail that fails is logged and the person reporting still sees it sent
                 try
@@ -114,16 +114,6 @@ public static class SitePages
                 catch (Exception e)
                 {
                     logger.LogError(e, "Content report {id} filed, but its notice was not mailed", id);
-                }
-                try
-                {
-                    // In the log and the chat group, every time. Only its number: what they wrote stays in the database.
-                    await guard.AlertAsync("abuse_report", [("id", $"{id}"), ("read_at", options.UrlOf($"{AdminPages.Root}/reports")!)],
-                        every: TimeSpan.Zero);
-                }
-                catch (Exception e)
-                {
-                    logger.LogError(e, "Content report {id} filed, but its alert was not raised", id);
                 }
                 return Results.Redirect("/report?sent=true");
             })

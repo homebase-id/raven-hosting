@@ -321,7 +321,7 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   (`Host:ReportContentUrl`), redirects to it. Reports are kept in the database (`content_reports`) and read with
   `./raven.sh reports` (`GET /api/v1/reports?sinceDays=<n>`, create key) or on the admin pages' `/admin/reports`,
   where one can also be deleted for good.
-  Each new one raises the [alert](#alerts) `abuse_report`, in the log and the chat group, and is mailed as a bare notice, if
+  New ones raise the [alert](#alerts) `abuse_report`, in the log and the chat group, and each is mailed as a bare notice, if
   [report mail](#report-mail) is set up.
 
 **Create a free identity** goes to the visitor's region's sign-up host: the page carries the EU host and
@@ -616,8 +616,9 @@ Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do
 
 Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale` (the list is over 90 days old, by its source), `not_configured`,
 `visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day, the list's once a week
-(once an hour for the hourly cap; again after the cap is changed); and `mode_changed`, `limit_changed`, `limit_reset` and
-`abuse_report` (someone filed one on `/report`; only its number and where to read it, never what they wrote), every time.
+(once an hour for the hourly cap; again after the cap is changed); and `mode_changed`, `limit_changed` and `limit_reset`,
+every time. `abuse_report` is for each report filed on `/report`: its number and where to read it, never what they wrote. After five
+in an hour comes one `abuse_reports_many`, then nothing until some of them are an hour old.
 
 ### Reports
 

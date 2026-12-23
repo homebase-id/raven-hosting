@@ -288,6 +288,47 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task AFloodOfReportsDoesNotFloodTheAlerts()
+    {
+        var told = new List<string>();
+        var guard = new SignupGuardService(_server.GuardDatabasePath, _server.Time,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SignupGuardService>.Instance, [new Recipient(told)]);
+        var alerts = new ReportAlerts(guard, new UpgradeOptions(InvitationCodeServer.PublicDomain, null), _server.Time);
+        for (var i = 1; i <= 50; i++)
+        {
+            alerts.Tell(i);
+        }
+        Assert.That(() => Told().Count, Is.EqualTo(ReportAlerts.MostPerHour + 1).After(5000, 50));
+        await Task.Delay(200);
+        Assert.That(Told().Count(e => e == "abuse_report"), Is.EqualTo(5));
+        Assert.That(Told().Count(e => e == "abuse_reports_many"), Is.EqualTo(1));
+
+        _server.Time.Offset += TimeSpan.FromHours(1);
+        alerts.Tell(51);
+        Assert.That(() => Told().Count(e => e == "abuse_report"), Is.EqualTo(6).After(5000, 50));
+
+        List<string> Told()
+        {
+            lock (told)
+            {
+                return [.. told];
+            }
+        }
+    }
+
+    private sealed class Recipient(List<string> told) : IGuardAlertRecipient
+    {
+        public Task SendAsync(GuardAlert alert, CancellationToken cancellationToken)
+        {
+            lock (told)
+            {
+                told.Add(alert.Event);
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    [Test]
     public async Task AnAdminDeletesAReport()
     {
         await FileReportAsync();
@@ -300,6 +341,7 @@ public class SignupGuardTests
         page = await GetPageAsync(Location(done));
         Assert.That(page, Does.Contain("Report #1 is deleted").And.Not.Contain("#1: secret").And.Contain("#2: secret"));
         Assert.That(await GetPageAsync(Location(await PostFormAsync($"{ReportsPage}/1/delete", page))), Does.Contain("There is no report #1 any more"));
+        Assert.That(Location(await PostFormAsync($"{ReportsPage}/1/delete", page, ("days", "7"))), Does.StartWith($"{ReportsPage}?days=7&"));
         await FileReportAsync();
         Assert.That(await GetPageAsync(ReportsPage), Does.Contain("#3: secret"), "a number is never used again");
         Assert.That((await _browser.PostAsync($"{ReportsPage}/2/delete", new FormUrlEncodedContent([]))).StatusCode,
@@ -311,7 +353,8 @@ public class SignupGuardTests
     {
         await FileReportAsync();
         await SignInAsync(admin: false);
-        await PostFormAsync($"{ReportsPage}/1/delete", await GetPageAsync("/report"));
+        var refused = await PostFormAsync($"{ReportsPage}/1/delete", await GetPageAsync("/report"));
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         Assert.That(await _server.Services.GetRequiredService<ReportStore>().ListAsync(), Has.Count.EqualTo(1));
     }
 
