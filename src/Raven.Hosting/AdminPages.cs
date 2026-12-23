@@ -1068,6 +1068,34 @@ public static class AdminPages
             }
         });
 
+        admin.MapPost("/signup-guard/reset", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            try
+            {
+                await guard.ResetLimitAsync(form["limit"], Who(context));
+                return Back($"{Root}/signup-guard", done: "That limit counts from zero again.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
+        admin.MapPost("/signup-guard/clear", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            try
+            {
+                var cleared = await guard.ClearAddressesAsync(form["addresses"], Who(context));
+                return Back($"{Root}/signup-guard", done: cleared == 0
+                    ? "Nothing was counted from there."
+                    : $"Cleared: {cleared} sign-up{(cleared == 1 ? "" : "s")} from there no longer count{(cleared == 1 ? "s" : "")}.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
         //
         // Sign-up guard: its alerts in a chat group
         //

@@ -23,6 +23,7 @@ internal static class ChatAlertText
             "hourly_cap_full" => Cap("The hourly sign-up cap is full"),
             "mode_changed" => $"**The sign-up guard is now {(Field("mode") == "on" ? "on" : "in Watch only")}**\nChanged by {Plain(Field("by"))}.",
             "limit_changed" => $"**A sign-up limit changed**\n{Plain(Field("limit"))}: {Plain(Field("old"))} to {Plain(Field("new"))}, by {Plain(Field("by"))}.",
+            "limit_reset" => $"**A sign-up limit was reset**\n{Plain(Field("limit"))} counts from zero again, by {Plain(Field("by"))}.",
             "network_list_stale" => "**The list of internet providers is missing or old**\nThe limit per provider may not work well until it is fetched again.",
             "not_configured" => "**The sign-up guard has limits that are not set**\nSet them on the Sign-up guard admin page.",
             "visitor_ip_private" => "**The sign-up guard sees private addresses instead of visitors' own**\nThe limits per address do not work until this is fixed.",

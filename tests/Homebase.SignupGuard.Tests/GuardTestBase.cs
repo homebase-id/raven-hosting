@@ -15,7 +15,11 @@ public abstract class GuardTestBase
     protected sealed class Clock : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = new(2026, 1, 1, 23, 30, 0, TimeSpan.Zero);
-        public override DateTimeOffset GetUtcNow() => Now;
+
+        /// <summary>How far it moves each time it is read</summary>
+        public TimeSpan Step { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now += Step;
     }
 
     protected sealed class LogLines : ILogger<SignupGuardService>
