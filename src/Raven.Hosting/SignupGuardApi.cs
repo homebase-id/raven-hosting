@@ -32,12 +32,12 @@ internal static class SignupGuardApi
         // Not held to the requests a minute each address gets: every visitor comes from their identity host's address,
         // so one busy visitor would stop everyone's sign-ups there
         var guardApi = app.MapGroup(Root)
-            .AddEndpointFilter(BadRequestOnInvalid)
+            .AddEndpointFilter(InvitationCodeApi.BadRequestOnInvalid)
             .WithMetadata(signupKey)
             .DisableRateLimiting();
 
         guardApi.MapPost("/check", async (GuardCheckRequest request, SignupGuardService guard) =>
-            new GuardAnswerResponse(Text(await guard.CheckAsync(request.Ip ?? "", request.Server ?? ""))));
+            new GuardAnswerResponse(Text(await guard.CheckAsync(request.Ip, request.Server))));
 
         guardApi.MapPost("/request", async (GuardPassRequest request, SignupGuardService guard) =>
         {
@@ -48,10 +48,10 @@ internal static class SignupGuardApi
         });
 
         guardApi.MapPost("/validate", async (GuardUseRequest request, SignupGuardService guard) =>
-            new GuardValidateResponse(await guard.ValidateAsync(request.PassId, request.Domain ?? "")));
+            new GuardValidateResponse(await guard.ValidateAsync(request.PassId, request.Domain)));
 
         guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard) =>
-            new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain ?? "")));
+            new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain)));
 
         guardApi.MapPost("/undo-use", async (GuardUndoUseRequest request, SignupGuardService guard) =>
         {
@@ -66,17 +66,4 @@ internal static class SignupGuardApi
         GuardAnswer.Busy => "busy",
         _ => "later",
     };
-
-    private static async ValueTask<object?> BadRequestOnInvalid(EndpointFilterInvocationContext context,
-        EndpointFilterDelegate next)
-    {
-        try
-        {
-            return await next(context);
-        }
-        catch (InvalidGuardInputException e)
-        {
-            return Results.BadRequest(e.Message);
-        }
-    }
 }

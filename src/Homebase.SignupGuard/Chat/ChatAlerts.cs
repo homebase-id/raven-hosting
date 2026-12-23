@@ -12,9 +12,14 @@ namespace Homebase.SignupGuard.Chat;
 public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecrets secrets, TimeProvider time,
     ILogger<ChatAlerts> logger) : IGuardAlertRecipient
 {
-    /// <summary>The drive chats are on: what the app connecting needs to read and write</summary>
+    /// <summary>
+    /// What the app connecting has to be allowed: this drive, with this permission (odin-core DrivePermission: read, for who
+    /// is in the group, and write), and these keys (PermissionKeys: UseTransitWrite, SendPushNotifications)
+    /// </summary>
     public const string DriveAlias = ChatClient.ChatDriveAlias;
     public const string DriveType = ChatClient.ChatDriveType;
+    public const int DrivePermission = 1 | 2;
+    public static readonly IReadOnlyList<int> PermissionKeys = [210, 405];
 
     /// <summary>The alert that the connection is about to end</summary>
     public const string EndingEvent = "chat_connection_ending";
@@ -42,7 +47,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     {
         var now = Now;
         await using var connection = await _database.OpenAsync();
-        await connection.ExecuteAsync(null,
+        await connection.ExecuteAsync(
             """
             INSERT INTO signup_guard_chat (id, identity, secrets, connected_by, connected_at, ends_at, enabled)
             VALUES (1, @identity, @secrets, @by, @now, @ends, 0)
@@ -63,7 +68,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     public async Task DisconnectAsync()
     {
         await using var connection = await _database.OpenAsync();
-        await connection.ExecuteAsync(null, "DELETE FROM signup_guard_chat;");
+        await connection.ExecuteAsync("DELETE FROM signup_guard_chat;");
     }
 
     /// <exception cref="ChatException">Why they cannot be listed</exception>
@@ -213,7 +218,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     private async Task<Stored?> ReadAsync()
     {
         await using var connection = await _database.OpenAsync();
-        await using var command = connection.Command(null,
+        await using var command = connection.Command(
             """
             SELECT identity, connected_by, connected_at, ends_at, group_id, group_name, enabled, last_sent_at,
                 last_error_at, last_error, secrets, checked_at
@@ -237,7 +242,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     private async Task UpdateAsync(ChatStatus status, string changes, params (string Name, object? Value)[] parameters)
     {
         await using var connection = await _database.OpenAsync();
-        await connection.ExecuteAsync(null,
+        await connection.ExecuteAsync(
             $"UPDATE signup_guard_chat SET {changes} WHERE identity = @identity AND connected_at = @connected;",
             [.. parameters, ("@identity", status.Identity), ("@connected", status.ConnectedAt)]);
     }

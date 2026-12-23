@@ -132,18 +132,14 @@ public record RenewalRow(SubscriptionView View, long Now, SavedCardRecord? Card 
 /// <param name="Limits">By field name, as <see cref="GuardLimits"/>' limits are named</param>
 public record SignupGuardForm(IReadOnlyDictionary<string, string> Limits, string Trusted, string Uncounted)
 {
-    private static readonly string[] Names =
-        ["daily_cap", "hourly_cap", "ip_per_day", "ip_per_30_days", "subnet_per_day", "network_per_day"];
-
     public static SignupGuardForm From(IFormCollection form) => new(
-        Names.ToDictionary(n => n, n => form[n].ToString().Trim()),
+        new GuardLimits().All.ToDictionary(l => l.Name, l => form[l.Name].ToString().Trim()),
         form["trusted_ips"].ToString(), form["uncounted_servers"].ToString());
 
     /// <summary>The settings with these limits and lists; the mode stays as it is</summary>
     public GuardSettings Apply(GuardSettings settings) => settings with
     {
-        Limits = new GuardLimits(Limit("daily_cap"), Limit("hourly_cap"), Limit("ip_per_day"), Limit("ip_per_30_days"),
-            Limit("subnet_per_day"), Limit("network_per_day")),
+        Limits = GuardLimits.From(Limit),
         TrustedIps = Lines(Trusted),
         UncountedServers = Lines(Uncounted),
     };
@@ -1095,43 +1091,43 @@ public static class AdminPages
             return Back(ChatAlertsApp.Path, done: $"{result.Identity} is connected.");
         });
 
-        MapChat("group", async (chat, form, cancellationToken) =>
+        MapChat("group", async (context, form, chat) =>
         {
             if (!Guid.TryParse(form["group"], out var id))
             {
                 throw new ChatException("Choose a chat group.");
             }
-            var group = await chat.ChooseGroupAsync(id, cancellationToken);
-            return ("chose the chat group {Group}", group.Id, $"Alerts go to {group.Name}.");
+            var group = await chat.ChooseGroupAsync(id, context.RequestAborted);
+            Log(context, "chose the chat group {Group} for the sign-up guard's alerts", group.Id);
+            return $"Alerts go to {group.Name}.";
         });
-        MapChat("test", async (chat, _, cancellationToken) =>
+        MapChat("test", async (context, _, chat) =>
         {
-            await chat.SendTestAsync(cancellationToken);
-            return ("sent a test message{None}", "", "Test message sent.");
+            await chat.SendTestAsync(context.RequestAborted);
+            Log(context, "sent a test message to the sign-up guard's chat group");
+            return "Test message sent.";
         });
-        MapChat("enabled", async (chat, form, _) =>
+        MapChat("enabled", async (context, form, chat) =>
         {
             var on = form["enabled"] == "true";
             await chat.SetEnabledAsync(on);
-            return ("turned the chat alerts {On}", on ? "on" : "off",
-                on ? "Alerts are posted to the chat group." : "Alerts go to the log only.");
+            Log(context, "turned the sign-up guard's chat alerts {On}", on ? "on" : "off");
+            return on ? "Alerts are posted to the chat group." : "Alerts go to the log only.";
         });
-        MapChat("disconnect", async (chat, _, _) =>
+        MapChat("disconnect", async (context, _, chat) =>
         {
             await chat.DisconnectAsync();
-            return ("disconnected the chat alerts{None}", "",
-                $"Disconnected. Its owner can now remove {ChatAlertsApp.Name} at the identity.");
+            Log(context, "disconnected the sign-up guard's chat alerts");
+            return $"Disconnected. Its owner can now remove {ChatAlertsApp.Name} at the identity.";
         });
 
-        // A change to the chat alerts: what to log, with its one value, and what to tell the admin
-        void MapChat(string path, Func<ChatAlerts, IFormCollection, CancellationToken, Task<(string Log, object Value, string Done)>> change) =>
+        // A change to the chat alerts, which says what it did
+        void MapChat(string path, Func<HttpContext, IFormCollection, ChatAlerts, Task<string>> change) =>
             admin.MapPost($"/signup-guard/chat/{path}", async (HttpContext context, IFormCollection form, ChatAlerts chat) =>
             {
                 try
                 {
-                    var (log, value, done) = await change(chat, form, context.RequestAborted);
-                    Log(context, log, value);
-                    return Back(ChatAlertsApp.Path, done: done);
+                    return Back(ChatAlertsApp.Path, done: await change(context, form, chat));
                 }
                 catch (ChatException e)
                 {

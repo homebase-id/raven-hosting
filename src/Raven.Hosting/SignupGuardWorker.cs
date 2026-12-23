@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Globalization;
 using Homebase.SignupGuard;
 using Homebase.SignupGuard.Chat;
 
@@ -56,11 +55,9 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
         await chat.CheckAsync(stoppingToken);
         if (await chat.StatusAsync() is { Enabled: true } status)
         {
-            var ends = DateTimeOffset.FromUnixTimeMilliseconds(status.EndsAt);
-            if (ends - time.GetUtcNow() < ChatAlerts.EndingSoon)
+            if (DateTimeOffset.FromUnixTimeMilliseconds(status.EndsAt) - time.GetUtcNow() < ChatAlerts.EndingSoon)
             {
-                await guard.AlertAsync(ChatAlerts.EndingEvent,
-                    [("ends", ends.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))], TimeSpan.FromDays(7));
+                await guard.AlertAsync(ChatAlerts.EndingEvent, [("ends", Dates.Iso(status.EndsAt))], TimeSpan.FromDays(7));
             }
         }
     }

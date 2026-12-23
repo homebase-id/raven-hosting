@@ -126,7 +126,7 @@ internal sealed class GuardDatabase
 
             await using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync(cancellationToken);
-            await connection.ExecuteAsync(null,
+            await connection.ExecuteAsync(
                 """
                 PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS signup_guard_migrations (
@@ -139,12 +139,12 @@ internal sealed class GuardDatabase
             {
                 // Takes the write lock at once, so another process starting now waits here and then finds it done
                 await using var transaction = connection.BeginTransaction();
-                var done = await connection.ScalarAsync(transaction,
+                var done = await connection.ScalarAsync(
                     "SELECT COUNT(*) FROM signup_guard_migrations WHERE number = @number;", ("@number", number));
                 if (done == 0)
                 {
-                    await connection.ExecuteAsync(transaction, _migrations[number - 1]);
-                    await connection.ExecuteAsync(transaction,
+                    await connection.ExecuteAsync(_migrations[number - 1]);
+                    await connection.ExecuteAsync(
                         "INSERT INTO signup_guard_migrations (number, applied_at) VALUES (@number, @now);",
                         ("@number", number), ("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
                 }
@@ -161,11 +161,10 @@ internal sealed class GuardDatabase
 
 internal static class SqliteCommands
 {
-    public static SqliteCommand Command(this SqliteConnection connection, SqliteTransaction? transaction, string sql,
+    public static SqliteCommand Command(this SqliteConnection connection, string sql,
         params (string Name, object? Value)[] parameters)
     {
         var command = connection.CreateCommand();
-        command.Transaction = transaction;
         command.CommandText = sql;
         foreach (var (name, value) in parameters)
         {
@@ -174,18 +173,18 @@ internal static class SqliteCommands
         return command;
     }
 
-    public static async Task<int> ExecuteAsync(this SqliteConnection connection, SqliteTransaction? transaction,
+    public static async Task<int> ExecuteAsync(this SqliteConnection connection,
         string sql, params (string Name, object? Value)[] parameters)
     {
-        await using var command = connection.Command(transaction, sql, parameters);
+        await using var command = connection.Command(sql, parameters);
         return await command.ExecuteNonQueryAsync();
     }
 
     /// <summary>A number; 0 for null or no row</summary>
-    public static async Task<long> ScalarAsync(this SqliteConnection connection, SqliteTransaction? transaction,
+    public static async Task<long> ScalarAsync(this SqliteConnection connection,
         string sql, params (string Name, object? Value)[] parameters)
     {
-        await using var command = connection.Command(transaction, sql, parameters);
+        await using var command = connection.Command(sql, parameters);
         return await command.ExecuteScalarAsync() is long value ? value : 0;
     }
 }

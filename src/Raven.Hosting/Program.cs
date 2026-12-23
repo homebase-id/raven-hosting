@@ -534,7 +534,7 @@ internal static class InvitationCodeApi
         {
             return await next(context);
         }
-        catch (InvalidInvitationCodeRequestException e)
+        catch (Exception e) when (e is InvalidInvitationCodeRequestException or InvalidGuardInputException)
         {
             return Results.BadRequest(e.Message);
         }

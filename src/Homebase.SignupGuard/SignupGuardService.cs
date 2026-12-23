@@ -51,17 +51,17 @@ public sealed class SignupGuardService
     //
 
     /// <summary>Whether this visitor could sign up now. Only looks: nothing is counted and no pass is given.</summary>
-    public async Task<GuardAnswer> CheckAsync(string ip, string server)
+    public async Task<GuardAnswer> CheckAsync(string? ip, string? server)
     {
         var visitor = VisitorAddress.Parse(ip);
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction(deferred: true);
-        var settings = await ReadSettingsAsync(connection, transaction);
+        var settings = await ReadSettingsAsync(connection);
         if (settings.Mode == GuardMode.WatchOnly || !IsCounted(settings, Server(server)))
         {
             return GuardAnswer.Pass;
         }
-        var over = await OverLimitAsync(connection, transaction, settings, visitor, _networks?.Find(visitor.Ip), Now);
+        var over = await OverLimitAsync(connection, settings, visitor, _networks?.Find(visitor.Ip), Now);
         return AnswerFor(over);
     }
 
@@ -82,21 +82,21 @@ public sealed class SignupGuardService
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
         {
-            if (await GoodPassAsync(connection, transaction, request.PassId, domain, now) is { } expires)
+            if (await GoodPassAsync(connection, request.PassId, domain, now) is { } expires)
             {
                 return new GuardResult(GuardAnswer.Pass, request.PassId, expires);
             }
 
-            var settings = await ReadSettingsAsync(connection, transaction);
+            var settings = await ReadSettingsAsync(connection);
             var counted = IsCounted(settings, server);
             var over = counted
-                ? await OverLimitAsync(connection, transaction, settings, visitor, network, now)
+                ? await OverLimitAsync(connection, settings, visitor, network, now)
                 : null;
 
             if (over != null && settings.Mode == GuardMode.On)
             {
                 // Counted by address and hour, not a row each, so a flood of refusals cannot fill the disk
-                await connection.ExecuteAsync(transaction,
+                await connection.ExecuteAsync(
                     """
                     INSERT INTO signup_guard_refusals (hour, over_limit, ip, server, times)
                     VALUES (@hour, @over, @ip, @server, 1)
@@ -110,7 +110,7 @@ public sealed class SignupGuardService
             {
                 var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
                 var expiresAt = now + (long)(request.OwnDomain ? OwnDomainPassLifetime : PassLifetime).TotalMilliseconds;
-                await connection.ExecuteAsync(transaction,
+                await connection.ExecuteAsync(
                     """
                     INSERT INTO signup_guard_passes (id, domain, server, given_at, expires_at, ip, subnet, network,
                         trusted, counted, over_limit, cookie_id, email, invitation_code)
@@ -127,7 +127,7 @@ public sealed class SignupGuardService
 
             if (counted)
             {
-                await AddAlertsAsync(connection, transaction, settings, visitor, now, alerts);
+                await AddAlertsAsync(connection, settings, visitor, now, alerts);
             }
             await transaction.CommitAsync();
         }
@@ -139,28 +139,28 @@ public sealed class SignupGuardService
     /// <summary>
     /// Whether the pass is good for the name, without using it. In Watch only nobody is refused, so having none is fine too.
     /// </summary>
-    public async Task<bool> ValidateAsync(string? passId, string domain)
+    public async Task<bool> ValidateAsync(string? passId, string? domain)
     {
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction(deferred: true);
-        return await GoodPassAsync(connection, transaction, passId, Domain(domain), Now) != null ||
-               (await ReadSettingsAsync(connection, transaction)).Mode == GuardMode.WatchOnly;
+        return await GoodPassAsync(connection, passId, Domain(domain), Now) != null ||
+               (await ReadSettingsAsync(connection)).Mode == GuardMode.WatchOnly;
     }
 
     /// <summary>
     /// Uses up the pass for the name, once. In Watch only nobody is refused, so having no good pass is fine too.
     /// </summary>
-    public async Task<bool> UseAsync(string? passId, string domain)
+    public async Task<bool> UseAsync(string? passId, string? domain)
     {
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction();
-        var used = await connection.ExecuteAsync(transaction,
+        var used = await connection.ExecuteAsync(
             """
             UPDATE signup_guard_passes SET used_at = @now
             WHERE id = @id AND domain = @domain AND used_at IS NULL AND expires_at > @now;
             """,
             ("@now", Now), ("@id", passId), ("@domain", Domain(domain)));
-        var settings = await ReadSettingsAsync(connection, transaction);
+        var settings = await ReadSettingsAsync(connection);
         await transaction.CommitAsync();
         return used == 1 || settings.Mode == GuardMode.WatchOnly;
     }
@@ -171,7 +171,7 @@ public sealed class SignupGuardService
     public async Task UndoUseAsync(string? passId)
     {
         await using var connection = await _database.OpenAsync();
-        await connection.ExecuteAsync(null, "UPDATE signup_guard_passes SET used_at = NULL WHERE id = @id;",
+        await connection.ExecuteAsync("UPDATE signup_guard_passes SET used_at = NULL WHERE id = @id;",
             ("@id", passId));
     }
 
@@ -183,7 +183,7 @@ public sealed class SignupGuardService
     {
         await using var connection = await _database.OpenAsync();
         await using var transaction = connection.BeginTransaction(deferred: true);
-        return await ReadSettingsAsync(connection, transaction);
+        return await ReadSettingsAsync(connection);
     }
 
     /// <summary>
@@ -196,7 +196,7 @@ public sealed class SignupGuardService
         await using (var connection = await _database.OpenAsync())
         await using (var transaction = connection.BeginTransaction())
         {
-            var before = await ReadSettingsAsync(connection, transaction);
+            var before = await ReadSettingsAsync(connection);
             var after = Checked(change(before));
             var old = Values(before);
             foreach (var (name, value) in Values(after))
@@ -205,7 +205,7 @@ public sealed class SignupGuardService
                 {
                     continue;
                 }
-                await connection.ExecuteAsync(transaction,
+                await connection.ExecuteAsync(
                     """
                     INSERT INTO signup_guard_settings (name, value) VALUES (@name, @value)
                     ON CONFLICT DO UPDATE SET value = excluded.value;
@@ -231,7 +231,7 @@ public sealed class SignupGuardService
     public async Task<List<SettingChange>> ChangesAsync(int most = 50)
     {
         await using var connection = await _database.OpenAsync();
-        await using var command = connection.Command(null,
+        await using var command = connection.Command(
             """
             SELECT changed_at, changed_by, setting, old_value, new_value FROM signup_guard_setting_changes
             ORDER BY id DESC LIMIT @most;
@@ -254,7 +254,7 @@ public sealed class SignupGuardService
         await using var transaction = connection.BeginTransaction(deferred: true);
 
         var over = new Dictionary<string, int>();
-        await using (var command = connection.Command(transaction,
+        await using (var command = connection.Command(
             """
             SELECT over_limit, SUM(times) FROM (
                 SELECT over_limit, times FROM signup_guard_refusals WHERE hour > @dayAgo
@@ -270,33 +270,17 @@ public sealed class SignupGuardService
             }
         }
 
-        var month = TimeSpan.FromDays(30);
-        return
-        [
-            Use("daily_cap", ((int)await CountAsync(connection, transaction, now, Day), null)),
-            Use("hourly_cap", ((int)await CountAsync(connection, transaction, now, Hour), null)),
-            Use("ip_per_day", await BusiestAsync("ip", Day)),
-            Use("ip_per_30_days", await BusiestAsync("ip", month)),
-            Use("subnet_per_day", await BusiestAsync("subnet", Day)),
-            Use("network_per_day", await BusiestAsync("network", Day)),
-        ];
-
-        LimitUse Use(string name, (int Count, string? Who) use) =>
-            new(name, use.Count, use.Who, over.GetValueOrDefault(name));
-
-        async Task<(int, string?)> BusiestAsync(string column, TimeSpan window)
+        var uses = new List<LimitUse>();
+        foreach (var (name, _) in new GuardLimits().All)
         {
-            await using var command = connection.Command(transaction,
-                $"""
-                SELECT {column}, COUNT(*) AS n FROM signup_guard_passes
-                WHERE counted = 1 AND trusted = 0 AND given_at > @since AND {column} IS NOT NULL
-                GROUP BY {column} ORDER BY n DESC LIMIT 1;
-                """, ("@since", Before(now, window)));
-            await using var reader = await command.ExecuteReaderAsync();
-            return await reader.ReadAsync()
-                ? (reader.GetInt32(1), column == "network" ? $"AS{reader.GetInt64(0)}" : reader.GetString(0))
-                : (0, null);
+            var rule = RuleOf(name);
+            var (who, count) = rule.Column == null
+                ? (null, (int)await CountAsync(connection, now, rule.Window))
+                : (await TopAsync(connection, rule.Column, 1, now, rule.Window, withTrusted: false))
+                    .Select(t => ((string?)t.Who, t.Count)).FirstOrDefault();
+            uses.Add(new LimitUse(name, count, who, over.GetValueOrDefault(name)));
         }
+        return uses;
     }
 
     //
@@ -307,7 +291,7 @@ public sealed class SignupGuardService
     public async Task DeleteOldAsync()
     {
         await using var connection = await _database.OpenAsync();
-        await connection.ExecuteAsync(null,
+        await connection.ExecuteAsync(
             """
             DELETE FROM signup_guard_passes WHERE given_at <= @before;
             DELETE FROM signup_guard_refusals WHERE hour <= @before;
@@ -317,81 +301,97 @@ public sealed class SignupGuardService
     /// <summary>Alerts of something found outside the guard, at most once in the given time</summary>
     public async Task AlertAsync(string name, IReadOnlyList<(string Name, string Value)> fields, TimeSpan every)
     {
-        var alerts = new List<GuardAlert>();
-        await using (var connection = await _database.OpenAsync())
-        await using (var transaction = connection.BeginTransaction())
+        await using var connection = await _database.OpenAsync();
+        if (await IsDueAsync(connection, name, every, Now))
         {
-            await AddAlertAsync(connection, transaction, name, fields, every, Now, alerts);
-            await transaction.CommitAsync();
+            Raise([new GuardAlert(name, fields)]);
         }
-        Raise(alerts);
     }
 
     //
     // The limits
     //
 
-    // The first limit the visitor is over, address first, as in GuardLimits; null when there is room
-    private static async Task<string?> OverLimitAsync(SqliteConnection connection, SqliteTransaction transaction,
-        GuardSettings settings, VisitorAddress visitor, long? network, long now)
-    {
-        var limits = settings.Limits;
-        var trusted = IpRanges.Contain(settings.TrustedIps, visitor.Ip);
+    /// <param name="Column">What a visitor is counted by; null for a cap, which counts everyone</param>
+    private sealed record Rule(string Name, TimeSpan Window, string? Column = null);
 
-        if (!trusted && await FullAsync(limits.IpPerDay, Day, "ip", visitor.Key))
+    // In the order they are checked: the address first, so that someone over their own limit is told so
+    private static readonly Rule[] Rules =
+    [
+        new("ip_per_day", Day, "ip"),
+        new("ip_per_30_days", TimeSpan.FromDays(30), "ip"),
+        new("daily_cap", Day),
+        new("hourly_cap", Hour),
+        new("subnet_per_day", Day, "subnet"),
+        new("network_per_day", Day, "network"),
+    ];
+
+    private static Rule RuleOf(string limit) => Rules.Single(r => r.Name == limit);
+
+    // The first limit the visitor is over; null when there is room
+    private static async Task<string?> OverLimitAsync(SqliteConnection connection, GuardSettings settings,
+        VisitorAddress visitor, long? network, long now)
+    {
+        var limits = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
+        var trusted = IpRanges.Contain(settings.TrustedIps, visitor.Ip);
+        foreach (var rule in Rules)
         {
-            return "ip_per_day";
-        }
-        if (!trusted && await FullAsync(limits.IpPer30Days, TimeSpan.FromDays(30), "ip", visitor.Key))
-        {
-            return "ip_per_30_days";
-        }
-        if (await FullAsync(limits.DailyCap, Day))
-        {
-            return "daily_cap";
-        }
-        if (await FullAsync(limits.HourlyCap, Hour))
-        {
-            return "hourly_cap";
-        }
-        if (!trusted && await FullAsync(limits.SubnetPerDay, Day, "subnet", visitor.Subnet))
-        {
-            return "subnet_per_day";
-        }
-        if (!trusted && network != null && await FullAsync(limits.NetworkPerDay, Day, "network", network))
-        {
-            return "network_per_day";
+            object? value = rule.Column switch
+            {
+                "ip" => visitor.Key,
+                "subnet" => visitor.Subnet,
+                "network" => network,
+                _ => null,
+            };
+            var applies = rule.Column == null || (!trusted && value != null);
+            if (applies && limits[rule.Name] is { } limit && await CountAsync(connection, now, rule.Window, rule.Column, value) >= limit)
+            {
+                return rule.Name;
+            }
         }
         return null;
-
-        async Task<bool> FullAsync(int? limit, TimeSpan window, string? column = null, object? value = null) =>
-            limit != null && await CountAsync(connection, transaction, now, window, column, value) >= limit;
     }
 
     // Passes given in the last window, used or not. Rolling, not by calendar day: a reset at midnight would let two
     // days' worth through back to back. Trusted addresses count towards the caps only.
-    private static Task<long> CountAsync(SqliteConnection connection, SqliteTransaction transaction, long now,
+    private static Task<long> CountAsync(SqliteConnection connection, long now,
         TimeSpan window, string? column = null, object? value = null) =>
-        connection.ScalarAsync(transaction,
+        connection.ScalarAsync(
             "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = 1 AND given_at > @since" +
             (column == null ? ";" : $" AND trusted = 0 AND {column} = @value;"),
             ("@since", Before(now, window)), ("@value", value));
 
-    private static GuardAnswer AnswerFor(string? overLimit) => overLimit switch
-    {
-        null => GuardAnswer.Pass,
-        "ip_per_day" or "ip_per_30_days" => GuardAnswer.TryLater,
-        _ => GuardAnswer.Busy,
-    };
+    private static GuardAnswer AnswerFor(string? overLimit) => overLimit == null
+        ? GuardAnswer.Pass
+        : RuleOf(overLimit).Column == "ip" ? GuardAnswer.TryLater : GuardAnswer.Busy;
 
-    private static async Task<long?> GoodPassAsync(SqliteConnection connection, SqliteTransaction transaction,
+    // Who or what the most passes went to in the window, most first; networks as AS64500
+    private static async Task<List<(string Who, int Count)>> TopAsync(SqliteConnection connection, string column, int most,
+        long now, TimeSpan window, bool withTrusted)
+    {
+        await using var command = connection.Command(
+            $"""
+            SELECT {(column == "network" ? "'AS' || network" : column)} AS who, COUNT(*) AS n FROM signup_guard_passes
+            WHERE counted = 1 {(withTrusted ? "" : "AND trusted = 0")} AND given_at > @since AND {column} IS NOT NULL
+            GROUP BY who ORDER BY n DESC LIMIT @most;
+            """, ("@since", Before(now, window)), ("@most", most));
+        await using var reader = await command.ExecuteReaderAsync();
+        var top = new List<(string, int)>();
+        while (await reader.ReadAsync())
+        {
+            top.Add((reader.GetString(0), reader.GetInt32(1)));
+        }
+        return top;
+    }
+
+    private static async Task<long?> GoodPassAsync(SqliteConnection connection,
         string? passId, string domain, long now)
     {
         if (string.IsNullOrEmpty(passId))
         {
             return null;
         }
-        var expires = await connection.ScalarAsync(transaction,
+        var expires = await connection.ScalarAsync(
             """
             SELECT expires_at FROM signup_guard_passes
             WHERE id = @id AND domain = @domain AND used_at IS NULL AND expires_at > @now;
@@ -403,66 +403,57 @@ public sealed class SignupGuardService
     // Alerts
     //
 
-    private static async Task AddAlertsAsync(SqliteConnection connection, SqliteTransaction transaction,
+    private static async Task AddAlertsAsync(SqliteConnection connection,
         GuardSettings settings, VisitorAddress visitor, long now, List<GuardAlert> alerts)
     {
-        if (!settings.Limits.AllSet)
+        if (!settings.Limits.AllSet && await IsDueAsync(connection, "not_configured", Day, now))
         {
-            await AddAlertAsync(connection, transaction, "not_configured", [], Day, now, alerts);
+            alerts.Add(new GuardAlert("not_configured", []));
         }
-        if (visitor.IsPrivate)
+        if (visitor.IsPrivate && await IsDueAsync(connection, "visitor_ip_private", Day, now))
         {
-            await AddAlertAsync(connection, transaction, "visitor_ip_private", [], Day, now, alerts);
+            alerts.Add(new GuardAlert("visitor_ip_private", []));
         }
-        await CapAsync("daily_cap", settings.Limits.DailyCap, Day);
-        await CapAsync("hourly_cap", settings.Limits.HourlyCap, Hour);
+        await CapAsync("daily_cap", settings.Limits.DailyCap);
+        await CapAsync("hourly_cap", settings.Limits.HourlyCap);
 
-        async Task CapAsync(string name, int? cap, TimeSpan window)
+        async Task CapAsync(string name, int? cap)
         {
-            var count = await CountAsync(connection, transaction, now, window);
-            if (cap is not { } max || count * 2 < max)
+            var window = RuleOf(name).Window;
+            if (cap is not { } max)
             {
                 return;
             }
-            var since = Before(now, window);
-            var servers = await TopAsync("server", 10, since);
-            var networks = await TopAsync("'AS' || network", 1, since);
-            await AddAlertAsync(connection, transaction, name + (count >= max ? "_full" : "_half"),
-                [("count", $"{count}"), ("cap", $"{max}"), ("region", servers), ("top_network", networks)], window, now, alerts);
+            var count = await CountAsync(connection, now, window);
+            if (count * 2 < max)
+            {
+                return;
+            }
+            var alert = name + (count >= max ? "_full" : "_half");
+            if (await IsDueAsync(connection, alert, window, now))
+            {
+                alerts.Add(new GuardAlert(alert,
+                [
+                    ("count", $"{count}"), ("cap", $"{max}"),
+                    ("region", await TopTextAsync("server", 10, window)), ("top_network", await TopTextAsync("network", 1, window)),
+                ]));
+            }
         }
 
-        async Task<string> TopAsync(string column, int most, long since)
+        async Task<string> TopTextAsync(string column, int most, TimeSpan window)
         {
-            await using var command = connection.Command(transaction,
-                $"""
-                SELECT {column} AS who, COUNT(*) AS n FROM signup_guard_passes
-                WHERE counted = 1 AND given_at > @since AND {column} IS NOT NULL
-                GROUP BY who ORDER BY n DESC LIMIT {most};
-                """, ("@since", since));
-            await using var reader = await command.ExecuteReaderAsync();
-            var top = new List<string>();
-            while (await reader.ReadAsync())
-            {
-                top.Add($"{reader.GetString(0)}:{reader.GetInt64(1)}");
-            }
-            return top.Count == 0 ? "unknown" : string.Join(',', top);
+            var top = await TopAsync(connection, column, most, now, window, withTrusted: true);
+            return top.Count == 0 ? "unknown" : string.Join(',', top.Select(t => $"{t.Who}:{t.Count}"));
         }
     }
 
-    // At most once in the given time for each event, across restarts
-    private static async Task AddAlertAsync(SqliteConnection connection, SqliteTransaction transaction, string name,
-        IReadOnlyList<(string, string)> fields, TimeSpan every, long now, List<GuardAlert> alerts)
-    {
-        var due = await connection.ExecuteAsync(transaction,
+    // Whether to give this alert now, which notes that it was: at most once in the given time, across restarts
+    private static async Task<bool> IsDueAsync(SqliteConnection connection, string name, TimeSpan every, long now) =>
+        await connection.ExecuteAsync(
             """
             INSERT INTO signup_guard_alerts (event, logged_at) VALUES (@event, @now)
             ON CONFLICT DO UPDATE SET logged_at = excluded.logged_at WHERE logged_at <= @before;
-            """, ("@event", name), ("@now", now), ("@before", Before(now, every)));
-        if (due == 1)
-        {
-            alerts.Add(new GuardAlert(name, fields));
-        }
-    }
+            """, ("@event", name), ("@now", now), ("@before", Before(now, every))) == 1;
 
     // Once what they say is saved: always to the log, and to each recipient without waiting for it
     private void Raise(IEnumerable<GuardAlert> alerts)
@@ -509,10 +500,10 @@ public sealed class SignupGuardService
         return values;
     }
 
-    private static async Task<GuardSettings> ReadSettingsAsync(SqliteConnection connection, SqliteTransaction transaction)
+    private static async Task<GuardSettings> ReadSettingsAsync(SqliteConnection connection)
     {
         var values = new Dictionary<string, string>();
-        await using var command = connection.Command(transaction, "SELECT name, value FROM signup_guard_settings;");
+        await using var command = connection.Command("SELECT name, value FROM signup_guard_settings;");
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
@@ -521,8 +512,7 @@ public sealed class SignupGuardService
 
         return new GuardSettings(
             values.GetValueOrDefault(ModeName) == "on" ? GuardMode.On : GuardMode.WatchOnly,
-            new GuardLimits(Limit("daily_cap"), Limit("hourly_cap"), Limit("ip_per_day"), Limit("ip_per_30_days"),
-                Limit("subnet_per_day"), Limit("network_per_day")),
+            GuardLimits.From(Limit),
             Lines(TrustedName), Lines(UncountedName));
 
         int? Limit(string name) =>

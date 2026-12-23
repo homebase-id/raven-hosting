@@ -34,7 +34,11 @@ public sealed record GuardLimits(
 {
     public bool AllSet => All.All(l => l.Value != null);
 
-    internal IEnumerable<(string Name, int? Value)> All =>
+    /// <summary>The limits from their values by name, as <see cref="All"/> has them</summary>
+    public static GuardLimits From(Func<string, int?> value) => new(value("daily_cap"), value("hourly_cap"),
+        value("ip_per_day"), value("ip_per_30_days"), value("subnet_per_day"), value("network_per_day"));
+
+    public IReadOnlyList<(string Name, int? Value)> All =>
     [
         ("daily_cap", DailyCap),
         ("hourly_cap", HourlyCap),

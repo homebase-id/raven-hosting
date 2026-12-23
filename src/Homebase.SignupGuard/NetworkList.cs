@@ -27,7 +27,8 @@ public sealed class NetworkList
     /// <summary>Throws <see cref="FormatException"/> on a line that is not one, so a broken download is never used</summary>
     public static NetworkList Read(TextReader reader)
     {
-        var ranges = new List<(UInt128, UInt128, long)>();
+        // The whole list has some 580,000: growing to that would copy it over and over
+        var ranges = new List<(UInt128, UInt128, long)>(600_000);
         while (reader.ReadLine() is { } line)
         {
             var fields = line.Split('\t', 4);

@@ -64,7 +64,10 @@ public record YouAuthApp(Guid Id, string CallbackUrl, string PermissionRequest);
 
 /// <summary>What an app calls the identity with after signing in, or why it did not</summary>
 /// <param name="Token">The client access token, as it is sent: base64</param>
-public record YouAuthAppResult(string? Identity, string? Token, byte[]? SharedSecret, string? Error);
+public record YouAuthAppResult(string? Identity, string? HostHint, string? Token, byte[]? SharedSecret, string? Error)
+{
+    public static YouAuthAppResult Failed(string error) => new(null, null, null, null, error);
+}
 
 /// <summary>
 /// Signs an identity's owner in with YouAuth, as a domain client, entirely on the server
@@ -142,27 +145,14 @@ public class YouAuthLogin(
         string? errorDescription)
     {
         var done = await CompleteAsync(false, state, publicKey, salt, error, errorDescription);
-        return done.Error != null
-            ? UpgradeLoginResult.Failed(done.Error)
-            : new UpgradeLoginResult(done.Login!.Identity, done.Login.HostHint, null);
+        return new UpgradeLoginResult(done.Identity, done.HostHint, done.Error);
     }
 
     /// <summary>As <see cref="CompleteAsync(string?, string?, string?, string?, string?)"/>, for a login begun as an app</summary>
-    public async Task<YouAuthAppResult> CompleteAppAsync(string? state, string? publicKey, string? salt, string? error,
-        string? errorDescription)
-    {
-        var done = await CompleteAsync(true, state, publicKey, salt, error, errorDescription);
-        return done.Error != null
-            ? new YouAuthAppResult(null, null, null, done.Error)
-            : new YouAuthAppResult(done.Login!.Identity, Convert.ToBase64String(done.Token!), done.SharedSecret, null);
-    }
+    public Task<YouAuthAppResult> CompleteAppAsync(string? state, string? publicKey, string? salt, string? error,
+        string? errorDescription) => CompleteAsync(true, state, publicKey, salt, error, errorDescription);
 
-    private record Completed(YouAuthLoginState? Login, byte[]? Token, byte[]? SharedSecret, string? Error)
-    {
-        public static Completed Failed(string error) => new(null, null, null, error);
-    }
-
-    private async Task<Completed> CompleteAsync(bool app, string? state, string? publicKey, string? salt, string? error,
+    private async Task<YouAuthAppResult> CompleteAsync(bool app, string? state, string? publicKey, string? salt, string? error,
         string? errorDescription)
     {
         var login = string.IsNullOrEmpty(state) || state.StartsWith(AppStatePrefix, StringComparison.Ordinal) != app
@@ -173,19 +163,19 @@ public class YouAuthLogin(
         {
             logger.LogInformation("YouAuth for {identity} came back with {error}: {description}",
                 login?.Identity ?? "(unknown)", error, errorDescription);
-            return Completed.Failed(error == "cancelled-by-user"
+            return YouAuthAppResult.Failed(error == "cancelled-by-user"
                 ? "You cancelled signing in."
                 : "Your identity did not let you sign in" + (string.IsNullOrWhiteSpace(errorDescription) ? "." : $": {errorDescription}"));
         }
 
         if (login == null)
         {
-            return Completed.Failed("This sign-in link has expired or was already used. Please start again.");
+            return YouAuthAppResult.Failed("This sign-in link has expired or was already used. Please start again.");
         }
 
         if (string.IsNullOrEmpty(publicKey) || string.IsNullOrEmpty(salt))
         {
-            return Completed.Failed("Your identity's answer was incomplete. Please start again.");
+            return YouAuthAppResult.Failed("Your identity's answer was incomplete. Please start again.");
         }
 
         try
@@ -200,7 +190,7 @@ public class YouAuthLogin(
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 logger.LogWarning("YouAuth token exchange with {identity} answered {status}", login.Identity, (int)response.StatusCode);
-                return Completed.Failed("Your identity did not confirm the sign-in. Please start again.");
+                return YouAuthAppResult.Failed("Your identity did not confirm the sign-in. Please start again.");
             }
 
             var token = await response.Content.ReadFromJsonAsync<TokenResponse>(JsonSerializerOptions.Web)
@@ -215,13 +205,13 @@ public class YouAuthLogin(
                 Convert.FromBase64String(token.Base64ClientAuthTokenCipher ?? ""));
 
             logger.LogInformation("{identity} signed in{as}", login.Identity, app ? " for the chat alerts" : " to the upgrade page");
-            return new Completed(login, clientAuthToken, sharedSecret, null);
+            return new YouAuthAppResult(login.Identity, login.HostHint, Convert.ToBase64String(clientAuthToken), sharedSecret, null);
         }
         catch (Exception e) when (e is CryptographicException or FormatException or JsonException or HttpRequestException
                                       or TaskCanceledException or KeyNotFoundException or InvalidOperationException)
         {
             logger.LogWarning(e, "YouAuth sign-in for {identity} failed", login.Identity);
-            return Completed.Failed("We could not confirm the sign-in with your identity. Please start again.");
+            return YouAuthAppResult.Failed("We could not confirm the sign-in with your identity. Please start again.");
         }
     }
 

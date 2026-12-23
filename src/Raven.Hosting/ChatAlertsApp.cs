@@ -17,22 +17,17 @@ public static class ChatAlertsApp
     private static readonly Guid Id = Guid.Parse("0d7fa025-bf59-41c1-a27f-72e4e6b30f26");
     private const string Slug = "raven-alerts";
 
-    // odin-core DrivePermission and PermissionKeys
-    private const int ReadAndWrite = 1 | 2;
-    private const int UseTransitWrite = 210;
-    private const int SendPushNotifications = 405;
-
     public static YouAuthApp For(UpgradeOptions options) => new(Id, options.UrlOf($"{Path}/callback") ??
         throw new InvalidOperationException("The admin pages need RavenHosting:PublicDomain"), PermissionRequest(options));
 
-    // Read, to see who is in the group; the drive is Chat's, and is there already
+    // odin-core YouAuthAppParameters. The drive is Chat's, and is there already.
     private static string PermissionRequest(UpgradeOptions options) => JsonSerializer.Serialize(new Dictionary<string, string>
     {
         ["appId"] = Id.ToString(),
         ["n"] = Name,
         ["as"] = Slug,
         ["fn"] = options.DisplayName,
-        ["p"] = $"{UseTransitWrite},{SendPushNotifications}",
+        ["p"] = string.Join(',', ChatAlerts.PermissionKeys),
         ["d"] = JsonSerializer.Serialize(new[]
         {
             new
@@ -43,7 +38,7 @@ public static class ChatAlertsApp
                 d = "To post alerts to a chat group",
                 ds = "chat",
                 ts = "chat",
-                p = ReadAndWrite,
+                p = ChatAlerts.DrivePermission,
             },
         }),
         ["return"] = "",

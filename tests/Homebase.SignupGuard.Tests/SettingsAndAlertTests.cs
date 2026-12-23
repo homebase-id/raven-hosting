@@ -142,6 +142,6 @@ public class SettingsAndAlertTests : GuardTestBase
     private async Task<long> Rows(string table)
     {
         await using var connection = await new GuardDatabase(Path).OpenAsync();
-        return await connection.ScalarAsync(null, $"SELECT COUNT(*) FROM {table};");
+        return await connection.ScalarAsync($"SELECT COUNT(*) FROM {table};");
     }
 }

@@ -10,7 +10,7 @@ public class MigrationTests : GuardTestBase
     private async Task<long> Count(IReadOnlyList<string> migrations, string sql)
     {
         await using var connection = await new GuardDatabase(Path, migrations).OpenAsync();
-        return await connection.ScalarAsync(null, sql);
+        return await connection.ScalarAsync(sql);
     }
 
     [Test]
