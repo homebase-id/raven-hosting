@@ -364,11 +364,36 @@ public class SignupGuardTests
         await News.SendAsync(default);
         Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(1));
 
-        _server.ChatIdentity.Refuse = HttpStatusCode.Forbidden;
         await Guard.NoteNewsAsync(GuardAlert.Purchase, "merry.example", []);
-        _server.Time.Offset += TimeSpan.FromHours(6);
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "sam.example", []);
+        _server.Time.Offset += TimeSpan.FromHours(6) + TimeSpan.FromMinutes(1);
         await News.SendAsync(default);
         Assert.That(await Guard.NextNewsAsync(), Is.Null);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(1), "old news is not posted any more");
+    }
+
+    [Test]
+    public async Task NewsWhoseAnswerIsLostIsNotTriedForHours()
+    {
+        await PostingAsync();
+        _server.ChatIdentity.LoseEveryAnswer = true;
+        await Guard.NoteNewsAsync(GuardAlert.Purchase, "pippin.example", []);
+        await News.SendAsync(default);
+        Assert.That(await Guard.NextNewsAsync(), Is.Null);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(3), "as often as an alert, at most");
+    }
+
+    [Test]
+    public async Task NewsThatWaitedIsCountedByWhenItHappened()
+    {
+        await PostingAsync();
+        for (var i = 0; i < 40; i++)
+        {
+            await Guard.NoteNewsAsync(GuardAlert.Purchase, $"name{i}.example", []);
+            _server.Time.Offset += TimeSpan.FromMinutes(6);
+        }
+        await News.SendAsync(default);
+        Assert.That(_server.ChatIdentity.Messages, Has.Count.EqualTo(40), "ten an hour, for four hours");
     }
 
     [Test]

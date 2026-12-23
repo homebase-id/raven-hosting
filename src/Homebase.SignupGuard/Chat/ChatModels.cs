@@ -14,6 +14,9 @@ public sealed record ChatGroup(Guid Id, string Name, IReadOnlyList<string> Membe
 /// <param name="passing">Whether trying again shortly may work</param>
 public sealed class ChatException(string message, bool passing = false, Exception? inner = null) : Exception(message, inner)
 {
+    /// <summary>It went wrong while the message was being sent, so it may be there</summary>
+    public bool MaybePosted { get; set; }
+
     public bool Passing => passing;
 }
 

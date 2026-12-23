@@ -256,7 +256,6 @@ public class VerificationService(
         var fingerprint = await FingerprintAsync(good);
 
         CardCheckOutcome outcome;
-        var isNew = false;
         await _lock.WaitAsync();
         try
         {
@@ -276,7 +275,11 @@ public class VerificationService(
             else
             {
                 outcome = CardCheckOutcome.Verified;
-                isNew = await VerifyAsync(check.Identity, VerificationMethod.CardCheck, good.Id, fingerprint);
+                // Told at once: should the check fail to be closed, it is settled again, but they are verified already
+                if (await VerifyAsync(check.Identity, VerificationMethod.CardCheck, good.Id, fingerprint))
+                {
+                    await news.CardVerifiedAsync(check.Identity, options.TestMode);
+                }
                 await store.SetStatusAsync(check.Id, CardCheckStatus.Verified);
             }
         }
@@ -285,10 +288,6 @@ public class VerificationService(
             _lock.Release();
         }
 
-        if (isNew)
-        {
-            await news.CardVerifiedAsync(check.Identity, options.TestMode);
-        }
         if (outcome == CardCheckOutcome.Verified && check.KeepCard)
         {
             await KeepCardAsync(check);
