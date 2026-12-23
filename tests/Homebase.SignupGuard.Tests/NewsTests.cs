@@ -7,7 +7,12 @@ public class NewsTests : GuardTestBase
     private async Task<IReadOnlyList<string>> TakeAsync()
     {
         Time.Now += SignupGuardService.NewsDelay;
-        return [.. (await Guard.TakeNewsAsync()).Select(n => n.ToString())];
+        var taken = new List<string>();
+        while (await Guard.TakeNewsAsync() is { } news)
+        {
+            taken.Add(news.ToString());
+        }
+        return taken;
     }
 
     [Test]
@@ -16,7 +21,7 @@ public class NewsTests : GuardTestBase
         await Set(High, uncounted: ["test.example"]);
         await Guard.UseAsync(null, "sam.example", "test.example");
         await Guard.NoteSignupAsync("sam.example", "CODE", [("code", "CODE"), ("plan", "Free")]);
-        Assert.That(await Guard.TakeNewsAsync(), Is.Empty);
+        Assert.That(await Guard.TakeNewsAsync(), Is.Null);
         Assert.That(await TakeAsync(), Is.EqualTo(new[] { "event=new_identity identity=sam.example server=test.example test=yes code=CODE plan=Free" }));
         Assert.That(await TakeAsync(), Is.Empty);
         Assert.That(Logged.Copy(), Has.None.Contain("sam.example"), "it is not in the log");
@@ -30,17 +35,49 @@ public class NewsTests : GuardTestBase
         await Guard.UndoUseAsync(null, "sam.example", Eu);
         await Guard.NoteSignupAsync("pippin.example", "CODE", []);
         await Guard.NoteSignupAsync("merry.example", "CODE", []);
-        await Guard.ForgetSignupAsync("CODE");
+        await Guard.ForgetSignupAsync("CODE", null);
         await Set(High);
         await Guard.UseAsync(null, "refused.example", Eu);
         Assert.That(await TakeAsync(), Is.EqualTo(new[] { "event=new_identity identity=pippin.example" }));
     }
 
     [Test]
+    public async Task OnlyTheSignupThatFailedIsLeftOut()
+    {
+        await Set(High, GuardMode.WatchOnly);
+        await Guard.NoteSignupAsync("pippin.example", "CODE", []);
+        // Both of its undo calls, of the pass and of the code
+        await Guard.UseAsync(null, "merry.example", Eu);
+        await Guard.NoteSignupAsync("merry.example", "CODE", []);
+        await Guard.UndoUseAsync(null, "merry.example", Eu);
+        await Guard.ForgetSignupAsync("CODE", "merry.example");
+        Assert.That(await TakeAsync(), Is.EqualTo(new[] { "event=new_identity identity=pippin.example" }));
+    }
+
+    [Test]
+    public async Task AnOlderRecordOfTheNameDoesNotTellAFailedSignup()
+    {
+        await Set(High);
+        async Task<string> PassAsync(string ip) => (await Request(ip)).PassId!;
+        var first = await PassAsync("20.0.0.1");
+        await Guard.UseAsync(first, "sam.example", Eu);
+        Assert.That(await TakeAsync(), Has.Count.EqualTo(1));
+        var second = await PassAsync("30.0.0.1");
+        await Guard.UseAsync(second, "sam.example", Eu);
+        await Guard.UndoUseAsync(second, "sam.example", Eu);
+        Assert.That(await TakeAsync(), Is.Empty);
+
+        // But another try that fails takes away nothing of the one that went well
+        await Guard.UseAsync(await PassAsync("40.0.0.1"), "sam.example", Eu);
+        await Guard.UndoUseAsync(second, "sam.example", Eu);
+        Assert.That(await TakeAsync(), Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public async Task NewsWaitsThroughARestart()
     {
         await Guard.NoteNewsAsync(GuardAlert.Purchase, "sam.example", [("plan", "Veterans")]);
-        Assert.That((await NewGuard().TakeNewsAsync()).Single().ToString(), Is.EqualTo("event=purchase identity=sam.example plan=Veterans"));
+        Assert.That((await NewGuard().TakeNewsAsync())!.ToString(), Is.EqualTo("event=purchase identity=sam.example plan=Veterans"));
     }
 
     [Test]

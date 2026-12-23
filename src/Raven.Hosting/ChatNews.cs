@@ -10,8 +10,10 @@ namespace Raven.Hosting;
 public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, TimeProvider time, ILogger<ChatNews> logger)
 {
     public const int MostSignupsPerHour = 30;
+    public const int MostPurchasesPerHour = 30;
 
     private readonly HourlyAllowance _signups = new(MostSignupsPerHour, time);
+    private readonly HourlyAllowance _purchases = new(MostPurchasesPerHour, time);
 
     public Task SignedUpAsync(string identity, InvitationCode code, Plan? plan) => TryAsync(() =>
         guard.NoteSignupAsync(identity, InvitationCodeFormat.Normalize(code.Code),
@@ -21,8 +23,11 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
             ("plan", plan != null ? $"{plan.Name}, {plan.Storage}" : code.PlanId ?? "none"),
         ]));
 
-    public Task SignupFailedAsync(string? code) => TryAsync(() =>
-        InvitationCodeFormat.Normalize(code) is { } normalized ? guard.ForgetSignupAsync(normalized) : Task.CompletedTask);
+    /// <param name="identity">Whose it was, if the host says</param>
+    public Task SignupFailedAsync(string? code, string? identity) => TryAsync(() =>
+        InvitationCodeFormat.Normalize(code) is { } normalized
+            ? guard.ForgetSignupAsync(normalized, DomainNames.Normalize(identity))
+            : Task.CompletedTask);
 
     /// <param name="was">The plan it replaces, if any</param>
     public Task BoughtAsync(string identity, Plan plan, PlanPrice price, string paidBy, string? was) => TryAsync(() =>
@@ -40,20 +45,34 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
     /// <summary>Posts what is due</summary>
     public async Task SendAsync(CancellationToken cancellationToken)
     {
-        foreach (var news in await guard.TakeNewsAsync())
+        while (!cancellationToken.IsCancellationRequested && await guard.TakeNewsAsync() is { } news)
         {
-            var allowed = news.Event == GuardAlert.NewIdentity ? _signups.Next() : Allowed.Yes;
-            if (allowed == Allowed.No)
+            try
             {
-                continue;
+                await SendAsync(news, cancellationToken);
             }
-            var identity = news.Fields.Single(f => f.Name == "identity").Value;
-            await chat.SendAsync(allowed == Allowed.SayMore
-                ? new GuardAlert(GuardAlert.NewIdentitiesMany, [])
-                : site.UrlOf($"{AdminPages.Root}/subscriptions/{Uri.EscapeDataString(identity)}") is { } link
-                    ? news with { Fields = [.. news.Fields, ("link", link)] }
-                    : news, cancellationToken);
+            catch (Exception e) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(e, "One of the news was not posted to the chat group");
+            }
         }
+    }
+
+    private async Task SendAsync(GuardAlert news, CancellationToken cancellationToken)
+    {
+        var isSignup = news.Event == GuardAlert.NewIdentity;
+        switch ((isSignup ? _signups : _purchases).Next())
+        {
+            case Allowed.No:
+                return;
+            case Allowed.SayMore:
+                await chat.SendAsync(new GuardAlert(isSignup ? GuardAlert.NewIdentitiesMany : GuardAlert.PurchasesMany, []), cancellationToken);
+                return;
+        }
+        var identity = news.Fields.Single(f => f.Name == "identity").Value;
+        await chat.SendAsync(site.UrlOf($"{AdminPages.Root}/subscriptions/{Uri.EscapeDataString(identity)}") is { } link
+            ? news with { Fields = [.. news.Fields, ("link", link)] }
+            : news, cancellationToken);
     }
 
     private async Task TryAsync(Func<Task> note)

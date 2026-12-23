@@ -4,7 +4,7 @@ public enum Allowed
 {
     Yes,
 
-    /// <summary>The first one over: say once that there are more</summary>
+    /// <summary>Over, and not said in the last hour: say that there are more</summary>
     SayMore,
 
     No,
@@ -15,22 +15,28 @@ public sealed class HourlyAllowance(int most, TimeProvider time)
 {
     private readonly Lock _lock = new();
     private readonly Queue<DateTimeOffset> _told = new();
+    private DateTimeOffset? _saidMore;
 
     public Allowed Next()
     {
         lock (_lock)
         {
-            var now = time.GetUtcNow();
-            while (_told.TryPeek(out var first) && now - first >= TimeSpan.FromHours(1))
+            var hourAgo = time.GetUtcNow() - TimeSpan.FromHours(1);
+            while (_told.TryPeek(out var first) && first <= hourAgo)
             {
                 _told.Dequeue();
             }
-            if (_told.Count > most)
+            if (_told.Count < most)
+            {
+                _told.Enqueue(time.GetUtcNow());
+                return Allowed.Yes;
+            }
+            if (_saidMore > hourAgo)
             {
                 return Allowed.No;
             }
-            _told.Enqueue(now);
-            return _told.Count > most ? Allowed.SayMore : Allowed.Yes;
+            _saidMore = time.GetUtcNow();
+            return Allowed.SayMore;
         }
     }
 }

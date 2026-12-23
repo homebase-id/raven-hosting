@@ -117,6 +117,7 @@ internal sealed class GuardDatabase
             event TEXT NOT NULL,
             identity TEXT NOT NULL,
             code TEXT NULL,
+            pass_id TEXT NULL,
             fields TEXT NOT NULL,
             due_at INTEGER NOT NULL
         );

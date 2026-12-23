@@ -349,6 +349,22 @@ public class SignupGuardTests
         Assert.That(_server.ChatIdentity.Messages.Count(m => m.Text.Contains("More new identities")), Is.EqualTo(1));
     }
 
+    [Test]
+    public void ManyInAnHourAreSaidToBeManyOnceAnHour()
+    {
+        var time = new MovableTime();
+        var allowance = new HourlyAllowance(30, time);
+        var said = new List<Allowed>();
+        // One every 90 seconds, 40 an hour, for 5 hours
+        for (var i = 0; i < 200; i++)
+        {
+            said.Add(allowance.Next());
+            time.Offset += TimeSpan.FromSeconds(90);
+        }
+        Assert.That(said.Count(a => a == Allowed.SayMore), Is.InRange(4, 5));
+        Assert.That(said.Count(a => a == Allowed.Yes), Is.InRange(145, 160), "and thirty an hour are still told one by one");
+    }
+
     private ChatNews News => _server.Services.GetRequiredService<ChatNews>();
 
     private async Task PostingAsync()

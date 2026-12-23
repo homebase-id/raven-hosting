@@ -618,7 +618,7 @@ Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`
 `visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day, the list's once a week
 (once an hour for the hourly cap; again after the cap is changed); and `mode_changed`, `limit_changed` and `limit_reset`,
 every time. `abuse_report` is for each report filed on `/report`: its number and where to read it, never what they wrote. After five
-in an hour comes one `abuse_reports_many`, then nothing until some of them are an hour old.
+in an hour comes an `abuse_reports_many`, at most once an hour, then nothing until some of them are an hour old.
 
 ### Reports
 
@@ -643,7 +643,7 @@ They can also be posted to a Homebase chat group, by an identity that is a membe
 - **What is posted** is chosen on that page, by kind and, for these two, by detail:
   - **Each new identity** (`new_identity`): its name, plan, invitation code, who the code is from, and the server. It is told a
     minute after its invitation code or pass was used, so one that fails and is given back within that time is not. After 30 in
-    an hour comes one message that there are more.
+    an hour comes a message that there are more, at most once an hour. The same goes for plans.
   - **Each plan bought** (`purchase`): who, the plan and the one before, the price and how it was paid. Renewals are not.
 
   These two name people, so they are not in the log like the alerts.

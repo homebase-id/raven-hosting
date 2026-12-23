@@ -30,7 +30,7 @@ public static class ChatChoices
             new("code_from", "Who the code is from", ["code_from"]),
             new("server", "Server it signed up on", ["server", "test"]),
         ]),
-        new("purchase", "Each plan bought", [GuardAlert.Purchase],
+        new("purchase", "Each plan bought", [GuardAlert.Purchase, GuardAlert.PurchasesMany],
         [
             new("identity", "Who bought it, with a link to their admin page", ["identity", "link"]),
             new("plan", "Plan, and the one before", ["plan", "was"]),

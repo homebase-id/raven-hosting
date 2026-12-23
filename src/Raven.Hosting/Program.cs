@@ -225,7 +225,8 @@ signup.MapPost("/validate", async (CodeRequest request) =>
 // says who is signing up (identity) has them kept on the use, for the channel pages, and starts their subscription
 // here: a free one of the code's plan, with no end, set on the host by the grant worker once the identity is there.
 // Hosts that do not say leave it to the host alone.
-signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Program> logger, TimeProvider time) =>
+signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Program> logger, TimeProvider time,
+    CancellationToken aborted) =>
 {
     var identity = DomainNames.Normalize(request.Identity);
     var code = await store.TryUseAsync(request.Code, identity);
@@ -254,7 +255,8 @@ signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Progra
             logger.LogWarning(e, "Could not start {identity}'s subscription from code {code}", identity, code.Code);
         }
     }
-    if (identity != null)
+    // A host that stopped waiting has refused the sign-up
+    if (identity != null && !aborted.IsCancellationRequested)
     {
         await news.SignedUpAsync(identity, code, plan);
     }
@@ -264,7 +266,7 @@ signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Progra
 signup.MapPost("/undo-use", async (CodeRequest request, ChatNews news) =>
 {
     await store.UndoUseAsync(request.Code);
-    await news.SignupFailedAsync(request.Code);
+    await news.SignupFailedAsync(request.Code, request.Identity);
     return Results.NoContent();
 });
 
@@ -445,7 +447,8 @@ string Required(string key)
     return string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException($"{key} is not configured") : value;
 }
 
-/// <param name="Identity">On /use, who is signing up with it, if the host says: starts their subscription here</param>
+/// <param name="Identity">Who is signing up with it, if the host says: on /use it starts their subscription here, on
+/// /undo-use it says whose sign-up failed</param>
 public record CodeRequest(string? Code, string? Identity = null);
 // EnablePublicWebPresence is optional and on by default: identity hosts from odin-core #1974 ignore it and take
 // public web presence from the plan. It is still stored and sent for hosts from before that.

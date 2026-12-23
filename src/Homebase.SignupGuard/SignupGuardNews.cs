@@ -1,11 +1,10 @@
 using System.Text.Json;
-using Homebase.SignupGuard.Chat;
 using Microsoft.Data.Sqlite;
 
 namespace Homebase.SignupGuard;
 
 // News for the chat group: each new identity, and each plan bought. It names people, so unlike alerts it is never logged.
-// Kept in the database until it is sent, so a restart loses none.
+// Kept in the database until its turn, so a restart loses at most the one being sent.
 public sealed partial class SignupGuardService
 {
     /// <summary>How long a new identity waits to be told: a sign-up that fails is given back before that</summary>
@@ -19,28 +18,32 @@ public sealed partial class SignupGuardService
     {
         using var writer = await WriterAsync(default);
         await using var connection = await _database.OpenAsync();
-        await NoteSignupAsync(connection, Domain(identity), code, fields);
+        await NoteSignupAsync(connection, Domain(identity), code, null, fields);
     }
 
-    private Task NoteSignupAsync(SqliteConnection connection, string identity, string? code,
+    private Task NoteSignupAsync(SqliteConnection connection, string identity, string? code, string? passId,
         IReadOnlyList<(string Name, string Value)> fields) =>
         connection.ExecuteAsync(
             """
-            INSERT INTO signup_guard_news (event, identity, code, fields, due_at) VALUES (@event, @identity, @code, @fields, @due)
+            INSERT INTO signup_guard_news (event, identity, code, pass_id, fields, due_at)
+                VALUES (@event, @identity, @code, @pass, @fields, @due)
             ON CONFLICT (identity) WHERE event = 'new_identity'
                 DO UPDATE SET code = coalesce(excluded.code, code), fields = json_patch(fields, excluded.fields);
             """,
-            ("@event", GuardAlert.NewIdentity), ("@identity", identity), ("@code", code), ("@fields", Json(fields)),
-            ("@due", Now + (long)NewsDelay.TotalMilliseconds));
+            ("@event", GuardAlert.NewIdentity), ("@identity", identity), ("@code", code), ("@pass", passId),
+            ("@fields", Json(fields)), ("@due", Now + (long)NewsDelay.TotalMilliseconds));
 
-    /// <summary>The latest sign-up with the code failed: it is not told, unless it was already</summary>
-    public async Task ForgetSignupAsync(string code)
+    /// <summary>A sign-up with the code failed: it is not told, unless it was already</summary>
+    /// <param name="identity">Whose it was; null when the host does not say, which is taken to be the latest</param>
+    public async Task ForgetSignupAsync(string code, string? identity)
     {
         using var writer = await WriterAsync(default);
         await using var connection = await _database.OpenAsync();
         await connection.ExecuteAsync(
-            "DELETE FROM signup_guard_news WHERE id = (SELECT MAX(id) FROM signup_guard_news WHERE event = @event AND code = @code);",
-            ("@event", GuardAlert.NewIdentity), ("@code", code));
+            """
+            DELETE FROM signup_guard_news WHERE id = (SELECT MAX(id) FROM signup_guard_news
+                WHERE event = @event AND code = @code AND (@identity IS NULL OR identity = @identity));
+            """, ("@event", GuardAlert.NewIdentity), ("@code", code), ("@identity", identity));
     }
 
     /// <summary>Notes something to tell at once</summary>
@@ -53,27 +56,27 @@ public sealed partial class SignupGuardService
             ("@event", name), ("@identity", identity), ("@fields", Json(fields)), ("@now", Now));
     }
 
-    /// <summary>The news that is due, oldest first, each given once</summary>
-    public async Task<IReadOnlyList<GuardAlert>> TakeNewsAsync()
+    /// <summary>The oldest news that is due, which is given once; null when there is none</summary>
+    public async Task<GuardAlert?> TakeNewsAsync()
     {
-        var news = new List<GuardAlert>();
         await using var connection = await _database.OpenAsync();
         if (await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_news WHERE due_at <= @now;", ("@now", Now)) == 0)
         {
-            return news;
+            return null;
         }
         using var writer = await WriterAsync(default);
         await using var command = connection.Command(
-            "DELETE FROM signup_guard_news WHERE due_at <= @now RETURNING id, event, identity, fields;", ("@now", Now));
-        var taken = new List<(long Id, GuardAlert Alert)>();
+            """
+            DELETE FROM signup_guard_news WHERE id = (SELECT MIN(id) FROM signup_guard_news WHERE due_at <= @now)
+            RETURNING event, identity, fields;
+            """, ("@now", Now));
         await using var reader = await command.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
+        if (!await reader.ReadAsync())
         {
-            var fields = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(3))!;
-            taken.Add((reader.GetInt64(0), new GuardAlert(reader.GetString(1),
-                [("identity", reader.GetString(2)), .. fields.Select(f => (f.Key, f.Value))])));
+            return null;
         }
-        return [.. taken.OrderBy(t => t.Id).Select(t => t.Alert)];
+        var fields = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(2))!;
+        return new GuardAlert(reader.GetString(0), [("identity", reader.GetString(1)), .. fields.Select(f => (f.Key, f.Value))]);
     }
 
     private static string Json(IReadOnlyList<(string Name, string Value)> fields) =>
