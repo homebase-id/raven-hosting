@@ -13,7 +13,7 @@ namespace Homebase.SignupGuard;
 /// Every decision is one SQLite write transaction, so sign-ups at the same moment cannot both take the last pass. That
 /// makes it one instance: servers with a file each would each count their own.
 /// </remarks>
-public sealed class SignupGuardService
+public sealed partial class SignupGuardService
 {
     /// <summary>What the security agent searches the logs for. It and the field names never change.</summary>
     public const string AlertMarker = "SIGNUP_GUARD_ALERT";
@@ -205,9 +205,22 @@ public sealed class SignupGuardService
             await connection.ExecuteAsync(
                 "UPDATE signup_guard_passes SET used_at = @now, used_counted = counted, used_on = @on WHERE id = @id;",
                 ("@now", Now), ("@on", IsOn(settings)), ("@id", held.Id));
-            await transaction.CommitAsync();
         }
-        return held != null || NeverRefuses(settings, Server(server));
+        else if (!NeverRefuses(settings, Server(server)))
+        {
+            return false;
+        }
+        if (IsCounted(settings, Server(server)))
+        {
+            // For the reports, with or without a pass. One name is one identity, however often its sign-up is tried.
+            await connection.ExecuteAsync(
+                """
+                INSERT INTO signup_guard_identities (domain, server, created_at) VALUES (@domain, @server, @now)
+                ON CONFLICT DO UPDATE SET server = excluded.server, created_at = excluded.created_at;
+                """, ("@domain", Domain(domain)), ("@server", Server(server)), ("@now", Now));
+        }
+        await transaction.CommitAsync();
+        return true;
     }
 
     /// <summary>
@@ -222,6 +235,7 @@ public sealed class SignupGuardService
             """
             UPDATE signup_guard_passes SET used_at = NULL, expires_at = max(expires_at, min(longest_until, @retry))
             WHERE id = @id AND domain = @domain AND server = @server AND used_at IS NOT NULL;
+            DELETE FROM signup_guard_identities WHERE domain = @domain AND server = @server;
             """,
             ("@id", passId), ("@domain", Domain(domain)), ("@server", Server(server)), ("@retry", Now + (long)RetryTime.TotalMilliseconds));
     }
@@ -367,11 +381,17 @@ public sealed class SignupGuardService
     public async Task DeleteOldAsync()
     {
         await using var connection = await _database.OpenAsync();
+        await using var transaction = connection.BeginTransaction();
         await connection.ExecuteAsync(
             """
+            INSERT INTO signup_guard_totals (name, value)
+                SELECT @total, COUNT(*) FROM signup_guard_identities WHERE created_at <= @before
+                ON CONFLICT DO UPDATE SET value = value + excluded.value;
+            DELETE FROM signup_guard_identities WHERE created_at <= @before;
             DELETE FROM signup_guard_passes WHERE given_at <= @before;
             DELETE FROM signup_guard_refusals WHERE hour <= @before;
-            """, ("@before", Before(Now, Retention)));
+            """, ("@before", Before(Now, Retention)), ("@total", TotalName));
+        await transaction.CommitAsync();
     }
 
     /// <summary>Alerts of something found outside the guard, at most once in the given time</summary>
@@ -730,7 +750,14 @@ public sealed class SignupGuardService
     {
         foreach (var alert in alerts)
         {
-            _logger.LogWarning("{Marker} {Alert}", AlertMarker, alert);
+            if (alert.IsReport)
+            {
+                _logger.LogInformation("{Marker} {Alert}", ReportMarker, alert);
+            }
+            else
+            {
+                _logger.LogWarning("{Marker} {Alert}", AlertMarker, alert);
+            }
             foreach (var recipient in _recipients)
             {
                 _ = Task.Run(() => SendAsync(recipient, alert));
