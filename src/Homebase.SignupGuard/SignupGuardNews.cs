@@ -78,6 +78,20 @@ public sealed partial class SignupGuardService
             new GuardAlert(reader.GetString(2), [("identity", reader.GetString(3)), .. fields.Select(f => (f.Key, f.Value))]));
     }
 
+    /// <summary>Gives up on news from before then; returns how many</summary>
+    public async Task<int> DropNewsAsync(DateTimeOffset before)
+    {
+        await using var connection = await _database.OpenAsync();
+        var until = ("@before", (object?)before.ToUnixTimeMilliseconds());
+        if (await connection.ScalarAsync("SELECT COUNT(*) FROM signup_guard_news WHERE noted_at < @before;", until) == 0)
+        {
+            return 0;
+        }
+        using var writer = await WriterAsync(default);
+        return (int)await connection.ScalarAsync(
+            "DELETE FROM signup_guard_news WHERE noted_at < @before; SELECT changes();", until);
+    }
+
     /// <summary>It was posted, or is not going to be</summary>
     public async Task NewsDoneAsync(long id)
     {

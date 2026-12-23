@@ -17,25 +17,28 @@ public sealed class HourlyAllowance(int most, TimeProvider time)
     private readonly Queue<DateTimeOffset> _told = new();
     private DateTimeOffset? _saidMore;
 
-    public Allowed Next()
+    public Allowed Next() => Next(time.GetUtcNow());
+
+    /// <param name="at">When it happened, which may be a while ago</param>
+    public Allowed Next(DateTimeOffset at)
     {
         lock (_lock)
         {
-            var hourAgo = time.GetUtcNow() - TimeSpan.FromHours(1);
-            while (_told.TryPeek(out var first) && first <= hourAgo)
+            var hourBefore = at - TimeSpan.FromHours(1);
+            while (_told.TryPeek(out var first) && first <= hourBefore)
             {
                 _told.Dequeue();
             }
             if (_told.Count < most)
             {
-                _told.Enqueue(time.GetUtcNow());
+                _told.Enqueue(at);
                 return Allowed.Yes;
             }
-            if (_saidMore > hourAgo)
+            if (_saidMore > hourBefore)
             {
                 return Allowed.No;
             }
-            _saidMore = time.GetUtcNow();
+            _saidMore = at;
             return Allowed.SayMore;
         }
     }

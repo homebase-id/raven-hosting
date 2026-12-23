@@ -138,7 +138,10 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     public async Task<bool> IsWantedAsync(GuardAlert alert) =>
         await ReadAsync() is { Status.Enabled: true } && ChatChoices.Shown(alert, await HiddenAsync()) != null;
 
-    /// <summary>Posts it if it is wanted; false when it could not be posted</summary>
+    /// <summary>
+    /// Posts it if it is wanted; false when it was not posted. True when only the answer was lost, as it may be there: it was
+    /// tried three times already, and trying on would post it again and again.
+    /// </summary>
     public async Task<bool> TrySendAsync(GuardAlert alert, CancellationToken cancellationToken)
     {
         if (await ReadAsync() is not { Status.Enabled: true } stored ||
@@ -154,7 +157,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         catch (ChatException e)
         {
             LogFailure(e);
-            return false;
+            return e.MaybePosted;
         }
     }
 
@@ -192,6 +195,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
     private async Task<string[]> PostAsync(Stored stored, string text, CancellationToken cancellationToken)
     {
         var status = stored.Status;
+        var maybePosted = false;
         try
         {
             var groupId = status.GroupId ?? throw new ChatException("Choose a chat group first.");
@@ -200,9 +204,10 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
             var (group, refused) = await TryAsync(stored, async (client, token) =>
             {
                 var found = await client.GroupAsync(groupId, token);
+                maybePosted = true;
                 return (found, await client.SendAsync(found, text, time.GetUtcNow(), token));
             }, cancellationToken);
-            await UpdateAsync(status,
+            await NoteAsync(
                 "group_name = @name, last_sent_at = @now, last_error_at = @failed, last_error = @error, check_error = NULL",
                 ("@name", group.Name), ("@now", Now), ("@failed", refused.Length == 0 ? null : Now),
                 ("@error", refused.Length == 0 ? null : $"The last message did not go to {string.Join(", ", refused)}."));
@@ -210,8 +215,22 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         }
         catch (ChatException e)
         {
-            await UpdateAsync(status, "last_error_at = @now, last_error = @error", ("@now", Now), ("@error", e.Message));
+            await NoteAsync("last_error_at = @now, last_error = @error", ("@now", Now), ("@error", e.Message));
+            e.MaybePosted = maybePosted && e.Passing;
             throw;
+        }
+
+        // How it went, for the admin page: when that cannot be kept, the message is posted all the same
+        async Task NoteAsync(string set, params (string Name, object? Value)[] values)
+        {
+            try
+            {
+                await UpdateAsync(status, set, values);
+            }
+            catch (SqliteException e)
+            {
+                logger.LogError(e, "Could not note how posting to the chat group went");
+            }
         }
     }
 

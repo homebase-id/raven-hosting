@@ -31,6 +31,7 @@ public sealed class FakeChatIdentity : HttpMessageHandler
 
     /// <summary>Takes the next message, and then does not say so</summary>
     public bool LoseNextAnswer { get; set; }
+    public bool LoseEveryAnswer { get; set; }
 
     /// <summary>Members the identity's server cannot send to</summary>
     public string[] Unreachable { get; set; } = [];
@@ -141,7 +142,7 @@ public sealed class FakeChatIdentity : HttpMessageHandler
             }
             _messages.Add(message);
         }
-        if (LoseNextAnswer)
+        if (LoseNextAnswer || LoseEveryAnswer)
         {
             LoseNextAnswer = false;
             throw new HttpRequestException("The connection was closed");

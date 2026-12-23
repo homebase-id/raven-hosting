@@ -7,7 +7,7 @@ namespace Raven.Hosting;
 /// Tells the chat group of each new identity and each plan bought (README, "Chat alerts"). Never in the way of either: what
 /// goes wrong here is only logged.
 /// </summary>
-public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, TimeProvider time, ILogger<ChatNews> logger)
+public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, MollieOptions mollie, TimeProvider time, ILogger<ChatNews> logger)
 {
     public const int MostSignupsPerHour = 30;
     public const int MostPurchasesPerHour = 30;
@@ -23,6 +23,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
     private readonly SemaphoreSlim _sending = new(1, 1);
     private DateTimeOffset _notBefore;
     private (long Id, Allowed Allowed)? _decided;
+    private long? _posted;
 
     private readonly HourlyAllowance _signups = new(MostSignupsPerHour, time);
     private readonly HourlyAllowance _purchases = new(MostPurchasesPerHour, time);
@@ -44,7 +45,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
         [
             ("plan", $"{plan.Name}, {plan.Storage}"), ("price", price.Text), ("paid_by", paidBy switch
             {
-                PaymentService.PaidBy => "card",
+                PaymentService.PaidBy => mollie.TestMode ? "a test card, no real payment" : "card",
                 InvoicePaidBy.TestCheckout => "the test checkout, no real payment",
                 _ => paidBy,
             }),
@@ -57,17 +58,20 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
         await _sending.WaitAsync(cancellationToken);
         try
         {
+            if (await guard.DropNewsAsync(time.GetUtcNow() - GivenUpAfter) is > 0 and var dropped)
+            {
+                logger.LogError("{count} news for the chat group could not be posted for {hours} hours and are given up on",
+                    dropped, GivenUpAfter.TotalHours);
+            }
             while (time.GetUtcNow() >= _notBefore && await guard.NextNewsAsync() is { } news)
             {
-                if (!await TrySendAsync(news, cancellationToken))
+                // Posted before, when it could not be taken out of the database
+                if (_posted != news.Id && !await TrySendAsync(news, cancellationToken))
                 {
                     _notBefore = time.GetUtcNow() + RetryAfter;
-                    if (time.GetUtcNow() - news.NotedAt < GivenUpAfter)
-                    {
-                        return;
-                    }
-                    logger.LogError("News {id} ({event}) for the chat group is given up on", news.Id, news.Alert.Event);
+                    return;
                 }
+                _posted = news.Id;
                 await guard.NewsDoneAsync(news.Id);
             }
         }
@@ -90,7 +94,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
             // A next try is not counted again
             if (_decided?.Id != news.Id)
             {
-                _decided = (news.Id, (isSignup ? _signups : _purchases).Next());
+                _decided = (news.Id, (isSignup ? _signups : _purchases).Next(news.NotedAt));
             }
             switch (_decided.Value.Allowed)
             {
