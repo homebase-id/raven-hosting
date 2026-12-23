@@ -315,6 +315,93 @@ public sealed partial class SignupGuardService
             : $"{value.Split('\n').Length}_listed";
     }
 
+    /// <summary>
+    /// Starts a limit's count again, for everyone: what was given until now no longer counts towards it. Returns how many
+    /// that were, or for a limit per address, subnet or network, how many the busiest had.
+    /// </summary>
+    public async Task<int> ResetLimitAsync(string? limit, string by)
+    {
+        var rule = Rules.SingleOrDefault(r => r.Name == limit) ?? throw new InvalidGuardInputException("There is no such limit");
+        var used = (await UseOfLimitsAsync()).Single(u => u.Name == rule.Name).Used;
+        await ResetAsync($"reset {rule.Name}", $"{used}", "0", rule.Name, by, async connection =>
+        {
+            await connection.ExecuteAsync(
+                """
+                INSERT INTO signup_guard_resets (name, reset_at) VALUES (@name, @now)
+                ON CONFLICT DO UPDATE SET reset_at = excluded.reset_at;
+                DELETE FROM signup_guard_alerts WHERE event IN (@name || '_half', @name || '_full');
+                """, ("@name", rule.Name), ("@now", Now));
+            return true;
+        });
+        return used;
+    }
+
+    /// <summary>
+    /// Makes the sign-ups from an address or range so far no longer count towards the limits per address, subnet and
+    /// network. They still count towards the two caps. Returns how many that were.
+    /// </summary>
+    public async Task<int> ClearAddressesAsync(string? range, string by)
+    {
+        var normalized = IpRanges.Normalize(range ?? "");
+        var cleared = 0;
+        await ResetAsync("reset addresses", normalized, "cleared", "addresses", by, async connection =>
+        {
+            var addresses = new List<string>();
+            await using (var command = connection.Command(
+                "SELECT DISTINCT ip FROM signup_guard_passes WHERE cleared = 0 AND given_at > @since;",
+                ("@since", Before(Now, Rules.Max(r => r.Window)))))
+            {
+                await using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    addresses.Add(reader.GetString(0));
+                }
+            }
+            // An IPv6 one is kept as its /64
+            foreach (var ip in addresses.Where(ip => IpRanges.Contain([normalized], IPAddress.Parse(ip.Split('/')[0]))))
+            {
+                cleared += await connection.ExecuteAsync(
+                    "UPDATE signup_guard_passes SET cleared = 1 WHERE cleared = 0 AND ip = @ip;", ("@ip", ip));
+            }
+            return cleared > 0;
+        });
+        return cleared;
+    }
+
+    // With a note of who did it, and an alert; neither when there was nothing to do. The alert has no address in it.
+    private async Task ResetAsync(string setting, string old, string value, string what, string by,
+        Func<SqliteConnection, Task<bool>> reset)
+    {
+        using (await WriterAsync(default))
+        await using (var connection = await _database.OpenAsync())
+        await using (var transaction = connection.BeginTransaction())
+        {
+            if (!await reset(connection))
+            {
+                return;
+            }
+            await connection.ExecuteAsync(
+                """
+                INSERT INTO signup_guard_setting_changes (changed_at, changed_by, setting, old_value, new_value)
+                VALUES (@now, @by, @setting, @old, @value);
+                """, ("@now", Now), ("@by", by), ("@setting", setting), ("@old", old), ("@value", value));
+            await transaction.CommitAsync();
+        }
+        Raise([new GuardAlert("limit_reset", [("limit", what), ("by", by)])]);
+    }
+
+    private static async Task<Dictionary<string, long>> ResetsAsync(SqliteConnection connection)
+    {
+        await using var command = connection.Command("SELECT name, reset_at FROM signup_guard_resets;");
+        await using var reader = await command.ExecuteReaderAsync();
+        var resets = new Dictionary<string, long>();
+        while (await reader.ReadAsync())
+        {
+            resets.Add(reader.GetString(0), reader.GetInt64(1));
+        }
+        return resets;
+    }
+
     /// <summary>Who changed what, newest first</summary>
     public async Task<List<SettingChange>> ChangesAsync(int most = 50)
     {
@@ -365,8 +452,8 @@ public sealed partial class SignupGuardService
         {
             var rule = RuleOf(name);
             var (who, count) = rule.Column == null
-                ? (null, (int)await CountAsync(connection, now, rule.Window, withOver: withOver))
-                : (await TopAsync(connection, rule.Column, 1, now, rule.Window, withTrusted: false, withOver))
+                ? (null, (int)await CountAsync(connection, now, rule, withOver: withOver))
+                : (await TopAsync(connection, rule.Column, 1, now, rule, withTrusted: false, withOver))
                     .Select(t => ((string?)t.Who, t.Count)).FirstOrDefault();
             uses.Add(new LimitUse(name, count, who, over.GetValueOrDefault(name)));
         }
@@ -444,7 +531,7 @@ public sealed partial class SignupGuardService
             ("@counted", counted), ("@since", Before(now, Day))) >= MostKept;
 
     private sealed record GivenPass(string Id, long At, string Ip, string Subnet, long? Network, bool Trusted, bool Counted,
-        string? Over, bool Used, bool UsedCounted, bool UsedOn);
+        string? Over, bool Used, bool UsedCounted, bool UsedOn, bool Cleared);
 
     // Goes over the passes already given as if these had been the settings then. When the guard is turned on, everyone's: in
     // Watch only they were given under other limits, or none, so a flood would fill the caps for everyone else, and its
@@ -454,6 +541,7 @@ public sealed partial class SignupGuardService
     private static async Task JudgeAgainAsync(SqliteConnection connection, GuardSettings settings, bool everyone, long now)
     {
         var most = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
+        var resets = await ResetsAsync(connection);
         var trustedByIp = new Dictionary<string, bool>();
         var kept = new List<GivenPass>();
         var moved = new List<GivenPass>();
@@ -461,7 +549,7 @@ public sealed partial class SignupGuardService
         await using (var command = connection.Command(
             """
             SELECT id, given_at, ip, subnet, network, trusted, counted, over_limit, used_at IS NOT NULL, server,
-                coalesce(used_counted, 0), coalesce(used_on, 0)
+                coalesce(used_counted, 0), coalesce(used_on, 0), cleared
             FROM signup_guard_passes WHERE given_at > @since ORDER BY given_at, rowid;
             """, ("@since", Before(now, Rules.Max(r => r.Window)))))
         {
@@ -470,7 +558,7 @@ public sealed partial class SignupGuardService
             {
                 var before = new GivenPass(reader.GetString(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3),
                     reader.IsDBNull(4) ? null : reader.GetInt64(4), reader.GetBoolean(5), reader.GetBoolean(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8), reader.GetBoolean(10), reader.GetBoolean(11));
+                    reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8), reader.GetBoolean(10), reader.GetBoolean(11), reader.GetBoolean(12));
                 if (!trustedByIp.TryGetValue(before.Ip, out var trusted))
                 {
                     // An IPv6 one is kept as its /64
@@ -538,7 +626,8 @@ public sealed partial class SignupGuardService
                     "network" => pass.Network,
                     _ => null,
                 };
-                if (rule.Column != null && (value == null || pass.Trusted))
+                if (pass.At <= resets.GetValueOrDefault(rule.Name) ||
+                    (rule.Column != null && (value == null || pass.Trusted || pass.Cleared)))
                 {
                     continue;
                 }
@@ -605,7 +694,7 @@ public sealed partial class SignupGuardService
                 _ => null,
             };
             var applies = rule.Column == null || (!trusted && value != null);
-            if (applies && limits[rule.Name] is { } limit && await CountAsync(connection, now, rule.Window, rule.Column, value) >= limit)
+            if (applies && limits[rule.Name] is { } limit && await CountAsync(connection, now, rule, value) >= limit)
             {
                 return rule.Name;
             }
@@ -617,12 +706,16 @@ public sealed partial class SignupGuardService
     // days' worth through back to back. Trusted addresses count towards the caps only. Passes given over a limit, in Watch
     // only, are left out: they end when the guard is turned on, which must not start with the caps full of them.
     private static Task<long> CountAsync(SqliteConnection connection, long now,
-        TimeSpan window, string? column = null, object? value = null, bool withOver = false) =>
+        Rule rule, object? value = null, bool withOver = false) =>
         connection.ScalarAsync(
-            "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = 1 AND given_at > @since" +
+            "SELECT COUNT(*) FROM signup_guard_passes WHERE counted = 1 AND given_at > " + Since +
             (withOver ? "" : " AND over_limit IS NULL") +
-            (column == null ? ";" : $" AND trusted = 0 AND {column} = @value;"),
-            ("@since", Before(now, window)), ("@value", value));
+            (rule.Column == null ? ";" : $" AND trusted = 0 AND cleared = 0 AND {rule.Column} = @value;"),
+            ("@since", Before(now, rule.Window)), ("@rule", rule.Name), ("@value", value));
+
+    // The start of the window, or when an admin reset the limit in it
+    private const string Since =
+        "max(@since, coalesce((SELECT reset_at FROM signup_guard_resets WHERE name = @rule), 0))";
 
     private static GuardAnswer AnswerFor(string? overLimit) => overLimit == null
         ? GuardAnswer.Pass
@@ -630,14 +723,14 @@ public sealed partial class SignupGuardService
 
     // Who or what the most passes went to in the window, most first; networks as AS64500
     private static async Task<List<(string Who, int Count)>> TopAsync(SqliteConnection connection, string column, int most,
-        long now, TimeSpan window, bool withTrusted, bool withOver = false)
+        long now, Rule rule, bool withTrusted, bool withOver = false)
     {
         await using var command = connection.Command(
             $"""
             SELECT {(column == "network" ? "'AS' || network" : column)} AS who, COUNT(*) AS n FROM signup_guard_passes
-            WHERE counted = 1 {(withOver ? "" : "AND over_limit IS NULL")} {(withTrusted ? "" : "AND trusted = 0")} AND given_at > @since AND {column} IS NOT NULL
+            WHERE counted = 1 {(withOver ? "" : "AND over_limit IS NULL")} {(withTrusted ? "" : "AND trusted = 0 AND cleared = 0")} AND given_at > {Since} AND {column} IS NOT NULL
             GROUP BY who ORDER BY n DESC LIMIT @most;
-            """, ("@since", Before(now, window)), ("@most", most));
+            """, ("@since", Before(now, rule.Window)), ("@rule", rule.Name), ("@most", most));
         await using var reader = await command.ExecuteReaderAsync();
         var top = new List<(string, int)>();
         while (await reader.ReadAsync())
@@ -709,12 +802,13 @@ public sealed partial class SignupGuardService
 
         async Task CapAsync(string name, int? cap)
         {
-            var window = RuleOf(name).Window;
+            var rule = RuleOf(name);
+            var window = rule.Window;
             if (cap is not { } max)
             {
                 return;
             }
-            var count = await CountAsync(connection, now, window);
+            var count = await CountAsync(connection, now, rule);
             if (count * 2 < max)
             {
                 return;
@@ -725,14 +819,14 @@ public sealed partial class SignupGuardService
                 alerts.Add(new GuardAlert(alert,
                 [
                     ("count", $"{count}"), ("cap", $"{max}"),
-                    ("region", await TopTextAsync("server", 10, window)), ("top_network", await TopTextAsync("network", 1, window)),
+                    ("region", await TopTextAsync("server", 10, rule)), ("top_network", await TopTextAsync("network", 1, rule)),
                 ]));
             }
         }
 
-        async Task<string> TopTextAsync(string column, int most, TimeSpan window)
+        async Task<string> TopTextAsync(string column, int most, Rule rule)
         {
-            var top = await TopAsync(connection, column, most, now, window, withTrusted: true);
+            var top = await TopAsync(connection, column, most, now, rule, withTrusted: true);
             return top.Count == 0 ? "unknown" : string.Join(',', top.Select(t => $"{t.Who}:{t.Count}"));
         }
     }

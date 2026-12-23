@@ -213,6 +213,24 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task AnAdminResetsALimitAndClearsAnAddress()
+    {
+        await TurnOnAsync(dailyCap: 1);
+        await SignInAsync(admin: true);
+        await RequestAsync("sam.example");
+        Assert.That((await RequestAsync("pippin.example")).Answer, Is.EqualTo("busy"));
+
+        await PostFormAsync($"{Page}/reset", await GetPageAsync(), ("limit", "daily_cap"));
+        Assert.That((await RequestAsync("pippin.example")).Answer, Is.EqualTo("pass"));
+
+        async Task<string> ClearAsync(string addresses) => await _browser.GetStringAsync(
+            (await PostFormAsync($"{Page}/clear", await GetPageAsync(), ("addresses", addresses))).Headers.Location);
+        Assert.That(await ClearAsync("20.0.0.0/24"), Does.Contain("2 sign-ups from there no longer count"));
+        Assert.That(await ClearAsync("20.0.0.0/24"), Does.Contain("Nothing was counted from there"));
+        Assert.That(await ClearAsync("20.0.0/24"), Does.Contain("is not an IP address or a range"));
+    }
+
+    [Test]
     public async Task ItCannotBeTurnedOnByHandWithoutLimits()
     {
         await SignInAsync(admin: true);

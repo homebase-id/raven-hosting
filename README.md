@@ -600,6 +600,12 @@ only so many are given:
 - **How long:** sign-up records, which hold IP addresses and emails, are deleted after 90 days, as are the names of new identities; only how
   many there were is kept.
 
+### Resetting
+
+On the same page. **Reset** beside a limit starts its count again for everyone. **Clear an address** makes the sign-ups so far
+from one address or range stop counting towards the address, subnet and network limits, though not the two caps. Both are in
+the list of changes, and raise the alert `limit_reset`.
+
 ### Alerts
 
 Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do not change:
@@ -608,7 +614,7 @@ Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do
 
 Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale` (the list is over 90 days old, by its source), `not_configured`,
 `visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day, the list's once a week
-(once an hour for the hourly cap; again after the cap is changed); and `mode_changed` and `limit_changed`, every time.
+(once an hour for the hourly cap; again after the cap is changed); and `mode_changed`, `limit_changed` and `limit_reset`, every time.
 
 ### Reports
 

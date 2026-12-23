@@ -42,7 +42,7 @@
             <div class="table-wrap">
                 <table class="table">
                     <thead>
-                        <tr><th>Most sign-ups</th><th>Limit</th><th>Now</th><th>@(On ? "Refused" : "Would have refused") in 24 hours</th></tr>
+                        <tr><th>Most sign-ups</th><th>Limit</th><th>Now</th><th>@(On ? "Refused" : "Would have refused") in 24 hours</th><th></th></tr>
                     </thead>
                     <tbody>
                         @foreach (var (field, label, value) in Fields)
@@ -53,6 +53,8 @@
                                 <td><input class="input" id="@field" name="@field" type="number" min="1" inputmode="numeric" required="@On" value="@value"></td>
                                 <td>@(use?.Used ?? 0)@if (use?.Busiest != null) {<span class="text-xs text-muted"> busiest: @use.Busiest</span>}</td>
                                 <td>@(use?.OverInLastDay ?? 0)</td>
+                                <td><button type="submit" form="resets" name="limit" value="@field" class="btn btn-secondary"
+                                            aria-label="Reset the count @label" onclick="return confirm('Count from zero again, for everyone? As many can sign up again as this limit allows.')">Reset</button></td>
                             </tr>
                         }
                     </tbody>
@@ -69,6 +71,23 @@
                 <span class="field-hint">Provisioning domains, one a line. Their sign-ups are never refused or counted.</span>
             </label>
             <button type="submit" class="btn mt-4">Save</button>
+        </form>
+        @* The reset buttons' own form: in the one above, Enter in a field would press the first of them *@
+        <form id="resets" method="post" action="@($"{AdminPages.Root}/signup-guard/reset")">
+            <Csrf Admin="Admin" />
+        </form>
+    </section>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">Clear an address</h2>
+        <form method="post" action="@($"{AdminPages.Root}/signup-guard/clear")">
+            <Csrf Admin="Admin" />
+            <label class="field">
+                IP address or range
+                <input class="input" name="addresses" required spellcheck="false" autocomplete="off" placeholder="203.0.113.0/24">
+                <span class="field-hint">Its sign-ups so far stop counting towards the address, subnet and network limits. They still count towards the two caps, and new ones count again.</span>
+            </label>
+            <button type="submit" class="btn mt-4">Clear</button>
         </form>
     </section>
 

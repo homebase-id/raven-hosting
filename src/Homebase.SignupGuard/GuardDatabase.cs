@@ -93,6 +93,14 @@ internal sealed class GuardDatabase
             value INTEGER NOT NULL
         );
         """,
+        // Limits an admin reset, which count from then on, and passes cleared by address
+        """
+        CREATE TABLE signup_guard_resets (
+            name TEXT NOT NULL PRIMARY KEY,
+            reset_at INTEGER NOT NULL
+        );
+        ALTER TABLE signup_guard_passes ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0;
+        """,
     ];
 
     private readonly string _path;
