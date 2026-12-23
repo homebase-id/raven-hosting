@@ -37,7 +37,8 @@ public sealed partial class SignupGuardService
             ON CONFLICT (identity) WHERE event = 'new_identity'
                 -- Without a code it comes from the guard, for the pass of this try
                 DO UPDATE SET code = coalesce(excluded.code, code), fields = json_patch(fields, excluded.fields),
-                    pass_id = CASE WHEN excluded.code IS NULL THEN excluded.pass_id ELSE pass_id END, due_at = excluded.due_at;
+                    pass_id = CASE WHEN excluded.code IS NULL THEN excluded.pass_id ELSE pass_id END,
+                    noted_at = excluded.noted_at, due_at = excluded.due_at;
             """,
             ("@event", GuardAlert.NewIdentity), ("@identity", identity), ("@code", code), ("@pass", passId),
             ("@fields", Json(fields)), ("@now", Now), ("@due", Now + (long)NewsDelay.TotalMilliseconds));

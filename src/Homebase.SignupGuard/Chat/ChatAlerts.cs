@@ -204,8 +204,15 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
             var (group, refused) = await TryAsync(stored, async (client, token) =>
             {
                 var found = await client.GroupAsync(groupId, token);
-                maybePosted = true;
-                return (found, await client.SendAsync(found, text, time.GetUtcNow(), token));
+                try
+                {
+                    return (found, await client.SendAsync(found, text, time.GetUtcNow(), token));
+                }
+                catch (Exception e) when (e is OperationCanceledException or ChatException { Passing: true, NotTaken: false })
+                {
+                    maybePosted = true;
+                    throw;
+                }
             }, cancellationToken);
             await NoteAsync(
                 "group_name = @name, last_sent_at = @now, last_error_at = @failed, last_error = @error, check_error = NULL",
@@ -216,7 +223,7 @@ public sealed class ChatAlerts(string databasePath, HttpClient http, IChatSecret
         catch (ChatException e)
         {
             await NoteAsync("last_error_at = @now, last_error = @error", ("@now", Now), ("@error", e.Message));
-            e.MaybePosted = maybePosted && e.Passing;
+            e.MaybePosted = maybePosted;
             throw;
         }
 
