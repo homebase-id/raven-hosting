@@ -48,8 +48,8 @@ public class PassTests : GuardTestBase
     {
         var pass = (await Request("20.0.0.1")).PassId!;
         await Guard.UseAsync(pass, "sam.example", Eu);
-        await Guard.UndoUseAsync(pass);
-        await Guard.UndoUseAsync(null);
+        await Guard.UndoUseAsync(pass, "sam.example", Eu);
+        await Guard.UndoUseAsync(null, "sam.example", Eu);
         Assert.That(await Guard.UseAsync(pass, "sam.example", Eu), Is.True);
     }
 
@@ -60,10 +60,10 @@ public class PassTests : GuardTestBase
         Time.Now += SignupGuardService.PassLifetime - TimeSpan.FromMinutes(1);
         await Guard.UseAsync(pass, "sam.example", Eu);
         Time.Now += TimeSpan.FromMinutes(2);
-        await Guard.UndoUseAsync(pass);
+        await Guard.UndoUseAsync(pass, "sam.example", Eu);
         Assert.That(await Guard.ValidateAsync(pass, "sam.example", Eu), Is.True);
         Time.Now += SignupGuardService.RetryTime;
-        await Guard.UndoUseAsync(pass);
+        await Guard.UndoUseAsync(pass, "sam.example", Eu);
         Assert.That(await Guard.ValidateAsync(pass, "sam.example", Eu), Is.False, "one never used is not made longer");
     }
 
@@ -108,7 +108,12 @@ public class PassTests : GuardTestBase
     {
         var pass = (await Request("20.0.0.1", ownDomain: ownDomain)).PassId!;
         Time.Now += TimeSpan.FromHours(hours) - TimeSpan.FromMinutes(1);
-        Assert.That((await Request("20.0.0.1", passId: pass)).PassId, Is.EqualTo(pass));
+        Assert.That(await Guard.ValidateAsync(pass, "sam.example", Eu), Is.True);
+        var again = await Request("20.0.0.1", passId: pass);
+        Assert.That(again.PassId, Is.EqualTo(pass));
+        Assert.That(again.ExpiresAt, Is.EqualTo((Time.Now + SignupGuardService.RetryTime).ToUnixTimeMilliseconds()));
+        Time.Now += SignupGuardService.RetryTime - TimeSpan.FromMinutes(1);
+        Assert.That(await Guard.ValidateAsync(pass, "sam.example", Eu), Is.True);
         Time.Now += TimeSpan.FromMinutes(1);
         Assert.That(await Guard.UseAsync(pass, "sam.example", Eu), Is.False);
         Assert.That((await Request("20.0.0.1", passId: pass)).PassId, Is.Not.EqualTo(pass));
@@ -143,6 +148,33 @@ public class PassTests : GuardTestBase
         await Request("20.0.0.1");
         Time.Now += TimeSpan.FromHours(2);
         Assert.That((await Request("30.0.0.1")).Answer, Is.EqualTo(GuardAnswer.Busy));
+    }
+
+    [Test]
+    public async Task AUseTheHostNoLongerWaitsForUsesNothing()
+    {
+        var pass = (await Request("20.0.0.1")).PassId!;
+        Assert.That(async () => await Guard.UseAsync(pass, "sam.example", Eu, new CancellationToken(true)),
+            Throws.InstanceOf<OperationCanceledException>());
+        Assert.That(await Guard.UseAsync(pass, "sam.example", Eu), Is.True);
+    }
+
+    [Test]
+    public async Task OnlyTheHostAPassWasGivenForGivesItBack()
+    {
+        var pass = (await Request("20.0.0.1")).PassId!;
+        await Guard.UseAsync(pass, "sam.example", Eu);
+        await Guard.UndoUseAsync(pass, "sam.example", Na);
+        await Guard.UndoUseAsync(pass, "pippin.example", Eu);
+        Assert.That(await Guard.UseAsync(pass, "sam.example", Eu), Is.False);
+    }
+
+    [Test]
+    public async Task AFloodInWatchOnlyIsNotAllKept()
+    {
+        await Set(High, GuardMode.WatchOnly);
+        Assert.That(await Given(SignupGuardService.MostKeptPerIp + 5, _ => "20.0.0.1"), Is.EqualTo(SignupGuardService.MostKeptPerIp + 5));
+        Assert.That((await Guard.UseOfLimitsAsync()).Single(u => u.Name == "daily_cap").Used, Is.EqualTo(SignupGuardService.MostKeptPerIp));
     }
 
     [Test]

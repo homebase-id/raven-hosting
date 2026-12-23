@@ -605,8 +605,8 @@ Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do
 
 `SIGNUP_GUARD_ALERT event=daily_cap_half count=250 cap=500 region=createme.eu.example:200,createme.na.example:50 top_network=AS64500:180`
 
-Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale`, `not_configured`,
-`visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day
+Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale` (the list is over 90 days old, by its source), `not_configured`,
+`visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day, the list's once a week
 (once an hour for the hourly cap; again after the cap is changed); and `mode_changed` and `limit_changed`, every time.
 
 ### Chat alerts
@@ -641,7 +641,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only always true |
 | `POST /use` | `passId`, `domain`, `server` | `used`. In Watch only always true |
-| `POST /undo-use` | `passId` | 204; the pass can be used again, for 15 minutes at least |
+| `POST /undo-use` | `passId`, `domain`, `server` | 204; the pass can be used again, for 15 minutes at least |
 
 A pass is good only for the `server` it was given for. One given over a limit while in Watch only stops working when the
 guard is turned on.

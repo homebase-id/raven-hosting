@@ -79,7 +79,7 @@ public class SignupGuardTests
         Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.True);
         Assert.That((await PostAsync<GuardValidateResponse>("/validate", use)).Valid, Is.False);
         Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.False);
-        var undone = await _host.PostAsJsonAsync(Root + "/undo-use", new { passId = pass.PassId });
+        var undone = await _host.PostAsJsonAsync(Root + "/undo-use", use);
         Assert.That(undone.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
         Assert.That((await PostAsync<GuardUseResponse>("/use", use)).Used, Is.True);
     }

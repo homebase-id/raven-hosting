@@ -24,13 +24,15 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
 
     private static readonly TimeSpan Every = TimeSpan.FromHours(1);
     private static readonly TimeSpan FetchAfter = TimeSpan.FromDays(7);
-    private static readonly TimeSpan StaleAfter = TimeSpan.FromDays(14);
+    // Its source can go weeks without a new one, and few addresses change hands in that time
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromDays(90);
     private static readonly TimeSpan FetchPatience = TimeSpan.FromMinutes(10);
 
     // The whole internet is some 580,000 ranges; far fewer is not the whole list
     private const int FewestRanges = 100_000;
 
     private bool _loaded;
+    private DateTimeOffset? _fetchedAt;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -78,16 +80,17 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
                 return Task.CompletedTask;
             });
         }
-        if (!_loaded || Age > FetchAfter)
+        if (!_loaded || (Age > FetchAfter && !(time.GetUtcNow() - _fetchedAt < FetchAfter)))
         {
             await TryAsync("fetch the network list", () => FetchAsync(stoppingToken));
         }
         if (!_loaded || Age > StaleAfter)
         {
-            await guard.AlertAsync("network_list_stale", [], TimeSpan.FromDays(1));
+            await guard.AlertAsync("network_list_stale", [], TimeSpan.FromDays(7));
         }
     }
 
+    // Of the list, not of our copy: the file has the date its source gave it
     private TimeSpan Age => time.GetUtcNow() - File.GetLastWriteTimeUtc(options.Path);
 
     // Beside the one in use, which it replaces only once it has been read
@@ -99,7 +102,7 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
         patience.CancelAfter(FetchPatience);
         try
         {
-            await DownloadAsync(fetched, patience.Token);
+            File.SetLastWriteTimeUtc(fetched, (await DownloadAsync(fetched, patience.Token)).UtcDateTime);
         }
         catch (OperationCanceledException e) when (!stoppingToken.IsCancellationRequested)
         {
@@ -107,16 +110,18 @@ public class SignupGuardWorker(SignupGuardService guard, ChatAlerts chat, Networ
         }
         Use(fetched);
         File.Move(fetched, options.Path, overwrite: true);
+        _fetchedAt = time.GetUtcNow();
     }
 
-    private async Task DownloadAsync(string path, CancellationToken cancellationToken)
+    // Returns when the list was made
+    private async Task<DateTimeOffset> DownloadAsync(string path, CancellationToken cancellationToken)
     {
-        using (var client = httpClients.CreateClient(HttpClientName))
-        await using (var from = await client.GetStreamAsync(options.Url, cancellationToken))
-        await using (var to = File.Create(path))
-        {
-            await from.CopyToAsync(to, cancellationToken);
-        }
+        using var client = httpClients.CreateClient(HttpClientName);
+        using var response = await client.GetAsync(options.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var to = File.Create(path);
+        await response.Content.CopyToAsync(to, cancellationToken);
+        return response.Content.Headers.LastModified ?? time.GetUtcNow();
     }
 
     private void Use(string path)
