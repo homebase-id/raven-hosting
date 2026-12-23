@@ -64,6 +64,38 @@ public class ReportTests : GuardTestBase
     }
 
     [Test]
+    public async Task AProblemIsInTheSummaryOfItsDayWhateverHappenedSince()
+    {
+        await Set(High with { DailyCap = 2 });
+        await Given(2, Scattered);
+        await Set(High);
+        await Request("10.0.0.1");
+        Time.Now = Tuesday.AddDays(1).AddHours(9);
+        await Request("10.0.0.1", "second.example");
+        Time.Now = Tuesday.AddDays(1).AddHours(13);
+        await Guard.ReportAsync([]);
+        Assert.That(Reports("daily_summary").Single(), Does.Contain("problems=daily_cap_full,visitor_ip_private "));
+        Time.Now = Tuesday.AddDays(2).AddHours(13);
+        await Guard.ReportAsync([]);
+        Assert.That(Reports("daily_summary")[1], Does.Contain("problems=visitor_ip_private "), "its alert was held back that day");
+        Time.Now = Tuesday.AddDays(3).AddHours(13);
+        await Guard.ReportAsync([]);
+        Assert.That(Reports("daily_summary")[2], Does.Contain("status=ok"));
+    }
+
+    [Test]
+    public async Task AServerThatIsPutOnTheTestListLaterIsLeftOut()
+    {
+        await Make(12, Na);
+        await Make(3);
+        await Set(High, GuardMode.WatchOnly, uncounted: [Na]);
+        Time.Now = Tuesday.AddDays(1).AddHours(13);
+        await Guard.ReportAsync([]);
+        Assert.That(Reports("daily_summary").Single(), Does.Contain($"new=3 before=0 region={Eu}:3 "));
+        Assert.That(Reports("milestone"), Is.Empty);
+    }
+
+    [Test]
     public async Task SignupsOverALimitAreInTheSummary()
     {
         await Set(High with { IpPerDay = 1 });
