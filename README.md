@@ -648,7 +648,7 @@ Days are UTC days. An identity counts when `/use` answers `used`, with or withou
 ### Chat alerts
 
 They can also be posted to a Homebase chat group, by an identity that is a member of it. An admin sets this up on
-**Safety -> Sign-up guard -> Chat alerts** (`/admin/signup-guard/chat`):
+**Safety -> Chat alerts** (`/admin/chat`):
 
 1. **Connect** the identity: its owner signs in there and allows the app **Raven Alerts**.
 2. Choose one of its groups, send a test message, and turn it on.

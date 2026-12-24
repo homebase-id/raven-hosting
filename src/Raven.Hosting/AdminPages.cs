@@ -1116,10 +1116,16 @@ public static class AdminPages
         });
 
         //
-        // Sign-up guard: its alerts in a chat group
+        // Chat alerts: the sign-up guard's alerts and the news, in a chat group
         //
 
-        admin.MapGet("/signup-guard/chat", async (HttpContext context, ChatAlerts chat, bool? choose) =>
+        // Where the page was, under the sign-up guard: bookmarks, and a sign-in begun before the move
+        admin.MapGet("/signup-guard/chat", (HttpContext context) =>
+            Results.Redirect(ChatAlertsApp.Path + context.Request.QueryString));
+        admin.MapGet("/signup-guard/chat/callback", (HttpContext context) =>
+            Results.Redirect($"{ChatAlertsApp.Path}/callback{context.Request.QueryString}"));
+
+        admin.MapGet("/chat", async (HttpContext context, ChatAlerts chat, bool? choose) =>
         {
             var status = await chat.StatusAsync();
             List<ChatGroup>? groups = null;
@@ -1138,7 +1144,7 @@ public static class AdminPages
             return await Show<AdminChatAlerts>(context, new { Status = status, Groups = groups, Hidden = await chat.HiddenAsync() }, error);
         });
 
-        admin.MapPost("/signup-guard/chat/connect", async (HttpContext context, IFormCollection form, YouAuthLogin login,
+        admin.MapPost("/chat/connect", async (HttpContext context, IFormCollection form, YouAuthLogin login,
             UpgradeOptions options, IdentityPing ping) =>
         {
             if (DomainNames.Normalize(form["identity"]) is not { } identity)
@@ -1153,7 +1159,7 @@ public static class AdminPages
         });
 
         // Only for an admin, as every page here, and only for a login one of them began
-        admin.MapGet("/signup-guard/chat/callback", async (HttpContext context, string? state,
+        admin.MapGet("/chat/callback", async (HttpContext context, string? state,
             [FromQuery(Name = "public_key")] string? publicKey, string? salt, string? error,
             [FromQuery(Name = "error_description")] string? errorDescription, YouAuthLogin login, ChatAlerts chat) =>
         {
@@ -1205,7 +1211,7 @@ public static class AdminPages
 
         // A change to the chat alerts, which says what it did
         void MapChat(string path, Func<HttpContext, IFormCollection, ChatAlerts, Task<string>> change) =>
-            admin.MapPost($"/signup-guard/chat/{path}", async (HttpContext context, IFormCollection form, ChatAlerts chat) =>
+            admin.MapPost($"/chat/{path}", async (HttpContext context, IFormCollection form, ChatAlerts chat) =>
             {
                 try
                 {
