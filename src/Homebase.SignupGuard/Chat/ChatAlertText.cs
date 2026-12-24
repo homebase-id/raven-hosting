@@ -66,7 +66,7 @@ internal static class ChatAlertText
         string Line(string label, string name, string after = "") =>
             fields.TryGetValue(name, out var value) ? $"\n{label}: {Plain(value)}{after}" : "";
         static string About(string setting) =>
-            GuardSettingNames.Description(setting) is { Length: > 0 } description ? $"\n_{Plain(description)}_" : "";
+            GuardSettingNames.Description(setting) is { Length: > 0 } description ? $"\n{Plain(description)}" : "";
         string Link() => fields.TryGetValue("link", out var link) ? $"\n{link}" : "";
 
         string New() => Field("new") == "1" ? "1 new identity" : $"{Plain(Field("new"))} new identities";
