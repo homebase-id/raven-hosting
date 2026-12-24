@@ -10,6 +10,8 @@
         <Tile Href="@($"{AdminPages.Root}/subscriptions?state=out-of-sync")" Label="Host not in sync"
               Value="@Counts.GetValueOrDefault("out-of-sync").ToString()" Tone="@(Counts.GetValueOrDefault("out-of-sync") > 0 ? "bad" : null)"
               Hint="pending or failed" />
+        <Tile Href="@($"{AdminPages.Root}/payments?show=failed&days=7#attempts")" Label="Failed payments" Value="@FailedPayments.ToString()"
+              Tone="@(FailedPayments > 0 ? "warn" : null)" Hint="in the last 7 days, card checks too" />
         <Tile Href="@($"{AdminPages.Root}/plans")" Label="Plans" Value="@Plans.Count.ToString()"
               Hint="@($"{Plans.Count(UpgradePage.IsForSale)} for sale")" />
     </div>
@@ -88,6 +90,9 @@
     [Parameter] public InvitationCodeStats WeekStats { get; set; } = null!;
 
     [Parameter] public int RecentReports { get; set; }
+
+    /// <summary>Card payments and checks of the last 7 days that failed or got nowhere</summary>
+    [Parameter] public int FailedPayments { get; set; }
     [Parameter] public List<Raven.Hosting.Admin> Admins { get; set; } = [];
 
     private InvitationCodeStatsLine? TopChannel =>

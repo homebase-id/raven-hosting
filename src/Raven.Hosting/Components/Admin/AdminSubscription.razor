@@ -145,6 +145,12 @@
     /// <summary>Its card payments, newest first</summary>
     [Parameter] public List<CardPayment> Payments { get; set; } = [];
 
+    /// <summary>Its $0 card checks, newest first</summary>
+    [Parameter] public List<PaymentAttempt> CardChecks { get; set; } = [];
+
+    // How a payment came out, as on the Payments page
+    private static PaymentAttempt AttemptOf(CardPayment payment) => PaymentAttempt.Of(payment, new Dictionary<string, string>());
+
     /// <summary>Refunds given for its payments, by Mollie payment Id</summary>
     [Parameter] public Dictionary<string, CardRefund> Refunds { get; set; } = [];
 
@@ -666,6 +672,15 @@
             </section>
         }
 
+        @* Its $0 card checks: a person who writes that verifying does not work is found here *@
+        @if (CardChecks.Count > 0)
+        {
+            <section class="panel mt-6" id="card-checks">
+                <h2 class="panel-title">Card checks</h2>
+                <PaymentAttemptsTable Attempts="CardChecks" ShowIdentity="false" />
+            </section>
+        }
+
         @* Every card payment it made or was charged, newest first: what Mollie said, and refunds given *@
         <section class="panel mt-6" id="payments">
             <h2 class="panel-title">Card payments</h2>
@@ -687,11 +702,11 @@
                                     <td class="text-xs whitespace-nowrap">@AdminForm.Usd(payment.AmountCents)</td>
                                     <td class="text-xs text-muted">@(payment.SavedCard ? "saved card" : "new card")</td>
                                     <td class="text-xs">
-                                        <StatusTag Text="@(payment.AppliedAt != null ? (payment.Kind == PaymentKind.Card ? "card saved" : "paid") : payment.Status)"
-                                                   Tone="@(payment.AppliedAt != null ? "good" : payment.Status == "paid" ? "bad" : payment.IsInFlight ? "warn" : "plain")" />
-                                        @if (payment.Problem != null)
+                                        @{ var attempt = AttemptOf(payment); }
+                                        <StatusTag Text="@attempt.Tag.Text" Tone="@attempt.Tag.Tone" />
+                                        @if ((attempt.Why ?? payment.Problem) is { } why)
                                         {
-                                            <span class="block text-muted">@payment.Problem</span>
+                                            <span class="block text-muted">@why</span>
                                         }
                                     </td>
                                     <td class="font-mono text-xs">@payment.MollieId</td>

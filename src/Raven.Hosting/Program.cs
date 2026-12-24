@@ -103,7 +103,9 @@ var reportMailOptions = ReportMailOptions.FromConfiguration(builder.Configuratio
 builder.Services.AddSingleton(reportMailOptions);
 builder.Services.AddSingleton<ReportMailer>();
 builder.Services.AddSingleton<ReportAlerts>();
+builder.Services.AddSingleton<PerIdentity>();
 builder.Services.AddSingleton<ChatNews>();
+builder.Services.AddSingleton<PaymentAttempts>();
 builder.Services.AddHostedService<ChatNewsWorker>();
 builder.Services.AddHttpClient(ReportMailer.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
 // Card payments by Mollie; off without RavenHosting:Mollie, and the checkout is the test one (README, "Payments")
@@ -196,6 +198,7 @@ UpgradePage.Map(app);
 SitePages.Map(app);
 AccountPages.Map(app);
 VerifyPages.Map(app);
+CardFormEvents.Map(app);
 AdminPages.Map(app);
 SignupGuardApi.Map(app, new ApiKey(signupApiKey));
 

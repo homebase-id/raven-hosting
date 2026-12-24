@@ -41,6 +41,11 @@ public static class ChatChoices
         [
             new("identity", "Who it is, with a link to their admin page", ["identity", "link"]),
         ]),
+        new("payment_stuck", "Each card payment that got nowhere: sent, but Mollie made no payment", [GuardAlert.PaymentStuck, GuardAlert.PaymentsStuckMany],
+        [
+            new("identity", "Whose it is, with a link to their admin page", ["identity", "link"]),
+            new("what", "What it was for", ["what"]),
+        ]),
         new("abuse_report", "New abuse reports", ["abuse_report", "abuse_reports_many"], []),
         new("daily_summary", "Daily summary, which says whether all is well", [GuardAlert.DailySummary], []),
         new("weekly_summary", "Weekly summary", [GuardAlert.WeeklySummary], []),

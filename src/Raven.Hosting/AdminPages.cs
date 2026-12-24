@@ -201,7 +201,7 @@ public static class AdminPages
 
         admin.MapGet("", async (HttpContext context, PlanStore plans, PlanGrantStore grants, AddOnStore addOns,
             SubscriptionService subscriptions, InvitationCodeStore codes, ReportStore reports, AdminStore admins,
-            TimeProvider time) =>
+            PaymentAttempts attempts, TimeProvider time) =>
         {
             // Read side by side: none waits on another
             var rowsRead = SubscriptionRowsAsync(grants, addOns, plans, subscriptions, time);
@@ -210,7 +210,8 @@ public static class AdminPages
             var weekRead = codes.StatsAsync(DaysAgo(time, 7));
             var reportsRead = reports.ListAsync(DaysAgo(time, 7));
             var adminsRead = admins.ListAsync();
-            await Task.WhenAll(rowsRead, plansRead, statsRead, weekRead, reportsRead, adminsRead);
+            var attemptsRead = attempts.LatestAsync(7);
+            await Task.WhenAll(rowsRead, plansRead, statsRead, weekRead, reportsRead, adminsRead, attemptsRead);
             var rows = rowsRead.Result;
             return await Show<AdminHome>(context, new
             {
@@ -220,6 +221,7 @@ public static class AdminPages
                 Stats = statsRead.Result,
                 WeekStats = weekRead.Result,
                 RecentReports = reportsRead.Result.Count,
+                FailedPayments = attemptsRead.Result.Count(a => a.IsProblem),
                 Admins = adminsRead.Result,
             });
         });
@@ -423,7 +425,7 @@ public static class AdminPages
         admin.MapGet("/subscriptions/{identity}", async (HttpContext context, string identity, PlanGrantStore grants,
             AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, VerificationService verifications,
             PlanHosts hosts, TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments,
-            BillingStore billing, string? tab, string? all) =>
+            BillingStore billing, PaymentAttempts attempts, string? tab, string? all) =>
         {
             if (DomainNames.Normalize(identity) is not { } found)
             {
@@ -431,7 +433,7 @@ public static class AdminPages
             }
             return await Show<AdminSubscription>(context,
                 await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time,
-                    planService, savedCards, payments, billing, AdminSubscriptionTabs.Of(tab), all));
+                    planService, savedCards, payments, billing, attempts, AdminSubscriptionTabs.Of(tab), all));
         });
 
         // End the subscription it pays for now, as if its grace were over: its members go to the free plan
@@ -531,10 +533,15 @@ public static class AdminPages
         // Payments: what needs a person (paid but not applied, paid twice), and refunds
         //
 
-        admin.MapGet("/payments", async (HttpContext context, PaymentStore payments) =>
+        admin.MapGet("/payments", async (HttpContext context, PaymentStore payments, PaymentAttempts attempts, string? show, int? days) =>
         {
             var (open, resolved) = await payments.AlertsAsync(20);
-            return await Show<AdminPayments>(context, new { Open = open, Resolved = resolved });
+            var period = days is 7 or 90 ? days.Value : 30;
+            return await Show<AdminPayments>(context, new
+            {
+                Open = open, Resolved = resolved, Show = show is "failed" or "nowhere" ? show : "all", Days = period,
+                Attempts = await attempts.LatestAsync(period),
+            });
         });
 
         // Give a payment's money back in full; the plan it paid for stays as it is
@@ -1290,13 +1297,14 @@ public static class AdminPages
     private static async Task<object> SubscriptionPageAsync(string identity, PlanGrantStore grants, AddOnStore addOns,
         PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
         TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments, BillingStore billing,
-        string tab, string? showAll)
+        PaymentAttempts attempts, string tab, string? showAll)
     {
         // Asked of Mollie while the rest is gathered, and so are its payments and billing details
         var savedCard = savedCards.LookUpAsync(identity, HostPatience);
         var alertsTask = payments.AlertsAsync(0);
         var paymentsTask = payments.OfIdentityAsync(identity);
         var refundsTask = payments.RefundsAsync(identity);
+        var checksTask = attempts.ChecksOfAsync(identity);
         var billingTask = billing.ForAsync(identity);
         var history = await grants.ListAsync(identity, null);
         var all = await addOns.ListAsync(identity);
@@ -1334,6 +1342,7 @@ public static class AdminPages
             Verification = await verifications.ForAsync(identity),
             SavedCard = await savedCard,
             Payments = await paymentsTask,
+            CardChecks = await checksTask,
             Refunds = await refundsTask,
             Billing = await billingTask,
             // Payments of its that need a person, for the attention box

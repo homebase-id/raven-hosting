@@ -7,11 +7,12 @@ namespace Raven.Hosting;
 /// Tells the chat group of each new identity, plan bought and card verified (README, "Chat alerts"). Never in the way of them: what
 /// goes wrong here is only logged.
 /// </summary>
-public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, MollieOptions mollie, TimeProvider time, ILogger<ChatNews> logger)
+public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions site, MollieOptions mollie, PerIdentity limits, TimeProvider time, ILogger<ChatNews> logger)
 {
     public const int MostSignupsPerHour = 30;
     public const int MostPurchasesPerHour = 30;
     public const int MostVerifiedPerHour = 30;
+    public const int MostStuckPerHour = 10;
 
     // While the chat identity cannot be reached
     private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(15);
@@ -29,6 +30,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
     private readonly HourlyAllowance _signups = new(MostSignupsPerHour, time);
     private readonly HourlyAllowance _purchases = new(MostPurchasesPerHour, time);
     private readonly HourlyAllowance _verified = new(MostVerifiedPerHour, time);
+    private readonly HourlyAllowance _stuck = new(MostStuckPerHour, time);
 
     public Task SignedUpAsync(string identity, InvitationCode code, Plan? plan) => TryAsync(() =>
         guard.NoteSignupAsync(identity, InvitationCodeFormat.Normalize(code.Code),
@@ -57,6 +59,12 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
     /// <summary>A $0 card check verified them; buying a plan does too, but that is told as the purchase</summary>
     public Task CardVerifiedAsync(string identity, bool testMode) => TryAsync(() =>
         guard.NoteNewsAsync(GuardAlert.CardVerified, identity, [("test", testMode ? "yes" : "no")]));
+    /// <param name="what">What the card form was for, as people read it</param>
+    public Task PaymentStuckAsync(string identity, string what) => TryAsync(() =>
+        // Once an hour for each: the Payments page has them all
+        limits.Stuck(identity) == Allowed.Yes
+            ? guard.NoteNewsAsync(GuardAlert.PaymentStuck, identity, [("what", what)])
+            : Task.CompletedTask);
 
     /// <summary>Posts what is due. What cannot be posted is tried again later, and the rest waits behind it.</summary>
     public async Task SendAsync(CancellationToken cancellationToken)
@@ -100,6 +108,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
             {
                 GuardAlert.NewIdentity => (_signups, GuardAlert.NewIdentitiesMany),
                 GuardAlert.CardVerified => (_verified, GuardAlert.CardsVerifiedMany),
+                GuardAlert.PaymentStuck => (_stuck, GuardAlert.PaymentsStuckMany),
                 _ => (_purchases, GuardAlert.PurchasesMany),
             };
             // A next try is not counted again
