@@ -209,7 +209,7 @@ public class SignupGuardTests
     public async Task ALinkFromElsewhereCannotPutItsTextOnThePage()
     {
         await SignInAsync(admin: true);
-        var back = await _browser.GetAsync($"{Page}/chat/callback?error=x&error_description=go-to-evil.example");
+        var back = await _browser.GetAsync($"/admin/chat/callback?error=x&error_description=go-to-evil.example");
         var page = await _browser.GetStringAsync(back.Headers.Location);
         Assert.That(page, Does.Contain("expired or was already used").And.Not.Contain("evil.example"));
     }
@@ -584,7 +584,7 @@ public class SignupGuardTests
         Assert.That(stored, Does.Not.Contain(Convert.ToBase64String(_server.YouAuthIdentity.Token)).And.Not.Contain(Alerts));
     }
 
-    private const string ChatPage = $"{Page}/chat";
+    private const string ChatPage = "/admin/chat";
     private const string Alerts = "alerts.example";
 
     private ChatAlerts Chat => _server.Services.GetRequiredService<ChatAlerts>();

@@ -11,7 +11,7 @@ namespace Raven.Hosting;
 public static class ChatAlertsApp
 {
     public const string Name = "Raven Alerts";
-    public const string Path = $"{AdminPages.Root}/signup-guard/chat";
+    public const string Path = $"{AdminPages.Root}/chat";
 
     // Identities know the app by these: never change them
     private static readonly Guid Id = Guid.Parse("0d7fa025-bf59-41c1-a27f-72e4e6b30f26");
