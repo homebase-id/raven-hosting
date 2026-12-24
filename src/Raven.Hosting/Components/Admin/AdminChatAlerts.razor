@@ -91,6 +91,10 @@
                     {
                         <li class="py-3">
                             <label class="check"><input type="checkbox" name="show" value="@kind.Name" checked="@(!Hidden.Contains(kind.Name))"> @kind.Label</label>
+                            @if (kind.Hint != "")
+                            {
+                                <p class="ml-7 text-sm text-muted">@kind.Hint</p>
+                            }
                             @if (kind.Details.Count > 0)
                             {
                                 <div class="ml-7 mt-2 space-y-1">

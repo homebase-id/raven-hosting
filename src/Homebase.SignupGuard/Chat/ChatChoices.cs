@@ -9,7 +9,8 @@ public sealed record ChatDetail(string Name, string Label, IReadOnlyList<string>
 /// <param name="Label">What an admin reads</param>
 /// <param name="Events">The alerts it is about</param>
 /// <param name="Details">What of them can be left out</param>
-public sealed record ChatKind(string Name, string Label, IReadOnlyList<string> Events, IReadOnlyList<ChatDetail> Details)
+/// <param name="Hint">When it is posted, and what it says, in a sentence</param>
+public sealed record ChatKind(string Name, string Label, IReadOnlyList<string> Events, IReadOnlyList<ChatDetail> Details, string Hint = "")
 {
     public string NameOf(ChatDetail detail) => $"{Name}.{detail.Name}";
 }
@@ -22,35 +23,40 @@ public static class ChatChoices
 
     public static readonly IReadOnlyList<ChatKind> Kinds =
     [
-        new("new_identity", "Each new identity", [GuardAlert.NewIdentity, GuardAlert.NewIdentitiesMany],
+        new("new_identity", "New identities", [GuardAlert.NewIdentity, GuardAlert.NewIdentitiesMany],
         [
             new("identity", "Its name, with a link to its admin page", ["identity", "link"]),
             new("plan", "Plan and storage", ["plan"]),
             new("code", "Invitation code, and its uses left", ["code", "uses_left"]),
             new("code_from", "Who the code is from", ["code_from"]),
             new("server", "Server it signed up on", ["server", "test"]),
-        ]),
-        new("purchase", "Each plan bought", [GuardAlert.Purchase, GuardAlert.PurchasesMany],
+        ], "Each one, five minutes after it signs up."),
+        new("purchase", "Plans bought", [GuardAlert.Purchase, GuardAlert.PurchasesMany],
         [
             new("identity", "Who bought it, with a link to their admin page", ["identity", "link"]),
             new("plan", "Plan, and the one before", ["plan", "was"]),
             new("price", "Price and term", ["price"]),
             new("paid_by", "How it was paid", ["paid_by"]),
-        ]),
-        new("card_verified", "Each identity verified by a card check", [GuardAlert.CardVerified, GuardAlert.CardsVerifiedMany],
+        ], "Each purchase or change of plan. Renewals are not posted."),
+        new("card_verified", "Card verifications", [GuardAlert.CardVerified, GuardAlert.CardsVerifiedMany],
         [
             new("identity", "Who it is, with a link to their admin page", ["identity", "link"]),
-        ]),
-        new("payment_stuck", "Each card payment that got nowhere: sent, but Mollie made no payment", [GuardAlert.PaymentStuck, GuardAlert.PaymentsStuckMany],
+        ], "Each identity verified by a $0 card check. Nothing about the card is posted."),
+        new("payment_stuck", "Stuck card payments", [GuardAlert.PaymentStuck, GuardAlert.PaymentsStuckMany],
         [
             new("identity", "Whose it is, with a link to their admin page", ["identity", "link"]),
             new("what", "What it was for", ["what"]),
-        ]),
-        new("abuse_report", "New abuse reports", ["abuse_report", "abuse_reports_many"], []),
-        new("daily_summary", "Daily summary, which says whether all is well", [GuardAlert.DailySummary], []),
-        new("weekly_summary", "Weekly summary", [GuardAlert.WeeklySummary], []),
-        new("milestone", "Milestones", [GuardAlert.Milestone], []),
-        new(Guard, "Sign-up guard alerts: caps filling up, changed limits, problems", [], []),
+        ], "Someone sent the card form, but Mollie made no payment, so nothing was charged. At most once an hour per identity."),
+        new("abuse_report", "Abuse reports", ["abuse_report", "abuse_reports_many"], [],
+            "Each new report: its number and where to read it, never what was written."),
+        new("daily_summary", "Daily summary", [GuardAlert.DailySummary], [],
+            "At 13:00 UTC: yesterday's new identities, and whether anything needs a look. A day without one means something is wrong."),
+        new("weekly_summary", "Weekly summary", [GuardAlert.WeeklySummary], [],
+            "On Mondays: last week's new identities and its busiest day."),
+        new("milestone", "Milestones", [GuardAlert.Milestone], [],
+            "When the total of new identities reaches 10, 25, 50, 100, 250, 500, 1,000 and so on."),
+        new(Guard, "Sign-up guard alerts", [], [],
+            "Caps half full or full, a limit changed or reset, the guard turned on or off, and set-up problems."),
     ];
 
     /// <summary>Every name that can be turned off</summary>

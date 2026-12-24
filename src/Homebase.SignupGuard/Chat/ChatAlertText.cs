@@ -22,8 +22,13 @@ internal static class ChatAlertText
             "hourly_cap_half" => Cap("Sign-ups in the last hour reached half the hourly cap"),
             "hourly_cap_full" => Cap("The hourly sign-up cap is full"),
             "mode_changed" => $"**The sign-up guard is now {(Field("mode") == "on" ? "on" : "in Watch only")}**\nChanged by {Plain(Field("by"))}.",
-            "limit_changed" => $"**A sign-up limit changed**\n{Plain(Field("limit"))}: {Plain(Field("old"))} to {Plain(Field("new"))}, by {Plain(Field("by"))}.",
-            "limit_reset" => $"**A sign-up limit was reset**\n{Plain(Field("limit"))} counts from zero again, by {Plain(Field("by"))}.",
+            "limit_changed" => $"**Sign-up guard: {Plain(GuardSettingNames.Name(Field("limit")))} changed**\n" +
+                $"{Plain(GuardSettingNames.Value(Field("limit"), Field("old")))} → **{Plain(GuardSettingNames.Value(Field("limit"), Field("new")))}**" +
+                About(Field("limit")) + $"\nChanged by {Plain(Field("by"))}",
+            "limit_reset" => Field("limit") == "addresses"
+                ? $"**Sign-up guard: addresses cleared**{About("addresses")}\nCleared by {Plain(Field("by"))}"
+                : $"**Sign-up guard: {Plain(GuardSettingNames.Name(Field("limit")))} reset**\nIt counts from zero again." +
+                  About(Field("limit")) + $"\nReset by {Plain(Field("by"))}",
             "abuse_report" => $"🚩 **New abuse report: #{Plain(Field("id"))}**\nRead it at {Field("read_at")}",
             "abuse_reports_many" => $"🚩 **More abuse reports are coming in**\nThey are not all posted here for now. Read them at {Field("read_at")}",
             GuardAlert.NewIdentity => Titled("🆕", "New identity", "identity") + Line("Plan", "plan") +
@@ -60,6 +65,8 @@ internal static class ChatAlertText
             fields.TryGetValue(name, out var value) ? $"{icon} **{title}: {Plain(value)}**" : $"{icon} **{title}**";
         string Line(string label, string name, string after = "") =>
             fields.TryGetValue(name, out var value) ? $"\n{label}: {Plain(value)}{after}" : "";
+        static string About(string setting) =>
+            GuardSettingNames.Description(setting) is { Length: > 0 } description ? $"\n_{Plain(description)}_" : "";
         string Link() => fields.TryGetValue("link", out var link) ? $"\n{link}" : "";
 
         string New() => Field("new") == "1" ? "1 new identity" : $"{Plain(Field("new"))} new identities";
