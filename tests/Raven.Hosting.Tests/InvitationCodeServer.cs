@@ -88,6 +88,8 @@ public sealed class InvitationCodeServer(int requestsPerMinutePerIp = 100_000, b
             services.AddHttpClient(PlanService.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => IdentityHosts);
             services.AddHttpClient(YouAuthLogin.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => YouAuthIdentity);
             services.AddHttpClient(ChatSecrets.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => ChatIdentity);
+            // Every made-up identity answers the ping before sign-in as a Homebase identity
+            services.AddHttpClient(IdentityPing.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new PingAnswered());
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Time);
         });
@@ -158,4 +160,11 @@ public sealed class InvitationCodeServer(int requestsPerMinutePerIp = 100_000, b
         TempDatabase.Delete(_path);
         TempDatabase.Delete(_guardPath);
     }
+}
+
+/// <summary>Answers every request 200, as a Homebase identity answers its ping</summary>
+internal sealed class PingAnswered : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));
 }

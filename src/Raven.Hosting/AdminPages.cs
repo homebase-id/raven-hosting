@@ -1139,11 +1139,15 @@ public static class AdminPages
         });
 
         admin.MapPost("/signup-guard/chat/connect", async (HttpContext context, IFormCollection form, YouAuthLogin login,
-            UpgradeOptions options) =>
+            UpgradeOptions options, IdentityPing ping) =>
         {
             if (DomainNames.Normalize(form["identity"]) is not { } identity)
             {
                 return Back(ChatAlertsApp.Path, error: $"'{form["identity"]}' is not a Homebase identity.");
+            }
+            if (await ping.ProblemAsync(identity, context.RequestAborted) is { } problem)
+            {
+                return Back(ChatAlertsApp.Path, error: problem);
             }
             return Results.Redirect(await login.BeginAppAsync(identity, ChatAlertsApp.For(options)));
         });

@@ -98,6 +98,8 @@ builder.Services.AddSingleton<YouAuthLogin>();
 builder.Services.AddSingleton<UpgradeSession>();
 builder.Services.AddSingleton<PublicProfiles>();
 builder.Services.AddHttpClient(YouAuthLogin.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddSingleton<IdentityPing>();
+IdentityPing.AddHttpClient(builder.Services);
 // A notice of each new report, by SMTP2GO; off without RavenHosting:ReportMail (README, "Report mail")
 var reportMailOptions = ReportMailOptions.FromConfiguration(builder.Configuration, upgradeOptions);
 builder.Services.AddSingleton(reportMailOptions);
