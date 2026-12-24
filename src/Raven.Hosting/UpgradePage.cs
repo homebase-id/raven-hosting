@@ -171,7 +171,7 @@ public static class UpgradePage
         // used only if it is a host this service knows. plan, from the landing page, goes straight to confirming it
         page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, string? next, UpgradeOptions options,
             UpgradeSession session, YouAuthLogin login, PlanService plans, PlanStore planStore, PlanHosts hosts,
-            VerificationService verifications) =>
+            VerificationService verifications, IdentityPing ping) =>
         {
             if (!options.Enabled)
             {
@@ -238,6 +238,13 @@ public static class UpgradePage
                 return Results.Redirect(chosen != null ? SitePages.SignInFor(chosen.Id)
                     : nextPath != null ? SitePages.SignInThen(next!)
                     : SitePages.Pricing);
+            }
+
+            // Sent there only if it answers as a Homebase identity, rather than to an error page of someone else's
+            if (await ping.ProblemAsync(requested, context.RequestAborted) is { } problem)
+            {
+                return Show<SignInPage>(new { Plan = chosen, Identity = requested, Problem = problem },
+                    StatusCodes.Status400BadRequest);
             }
 
             if (nextPath != null)
