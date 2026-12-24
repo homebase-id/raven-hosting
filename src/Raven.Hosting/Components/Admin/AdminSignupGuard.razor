@@ -41,19 +41,20 @@
             <div class="table-wrap">
                 <table class="table">
                     <thead>
-                        <tr><th>Most sign-ups</th><th>Limit</th><th>Now</th><th>@(On ? "Refused" : "Would have refused") in 24 hours</th><th></th></tr>
+                        <tr><th>Limit</th><th>Most</th><th>Now</th><th>@(On ? "Refused" : "Would have refused") in 24 hours</th><th></th></tr>
                     </thead>
                     <tbody>
-                        @foreach (var (field, label, value) in Fields)
+                        @foreach (var (field, value) in Fields)
                         {
                             var use = Use.FirstOrDefault(u => u.Name == field);
                             <tr>
-                                <td><label for="@field">@label</label></td>
+                                <td><label for="@field" class="font-semibold">@GuardSettingNames.Name(field)</label>
+                                    <span class="block text-xs text-muted">@GuardSettingNames.Description(field)</span></td>
                                 <td><input class="input" id="@field" name="@field" type="number" min="1" inputmode="numeric" required="@On" value="@value"></td>
                                 <td>@(use?.Used ?? 0)@if (use?.Busiest != null) {<span class="text-xs text-muted"> busiest: @use.Busiest</span>}</td>
                                 <td>@(use?.OverInLastDay ?? 0)</td>
                                 <td><button type="submit" form="resets" name="limit" value="@field" class="btn btn-secondary"
-                                            aria-label="Reset the count @label" onclick="return confirm('Count from zero again, for everyone? As many can sign up again as this limit allows.')">Reset</button></td>
+                                            aria-label="Reset the count of @GuardSettingNames.Name(field)" onclick="return confirm('Count from zero again, for everyone? As many can sign up again as this limit allows.')">Reset</button></td>
                             </tr>
                         }
                     </tbody>
@@ -62,7 +63,7 @@
             <label class="field mt-6">
                 Trusted IP addresses
                 <textarea class="input" name="trusted_ips" rows="3" spellcheck="false" placeholder="203.0.113.0/24">@Shown.Trusted</textarea>
-                <span class="field-hint">One address or range a line, for events and offices. They skip the address, subnet and network limits, never the two caps.</span>
+                <span class="field-hint">One address or range a line, for events and offices. They skip the per-address, subnet and provider limits, never the two caps.</span>
             </label>
             <label class="field mt-4">
                 Test servers
@@ -84,7 +85,7 @@
             <label class="field">
                 IP address or range
                 <input class="input" name="addresses" required spellcheck="false" autocomplete="off" placeholder="203.0.113.0/24">
-                <span class="field-hint">Its sign-ups so far stop counting towards the address, subnet and network limits. They still count towards the two caps, and new ones count again.</span>
+                <span class="field-hint">Its sign-ups so far stop counting towards the per-address, subnet and provider limits. They still count towards the two caps, and new ones count again.</span>
             </label>
             <button type="submit" class="btn mt-4">Clear</button>
         </form>
@@ -123,7 +124,7 @@
                             <tr>
                                 <td>@AdminForm.When(change.ChangedAt)</td>
                                 <td>@change.ChangedBy</td>
-                                <td>@change.Setting</td>
+                                <td>@GuardSettingNames.Change(change.Setting)</td>
                                 <td class="whitespace-pre-line">@change.OldValue</td>
                                 <td class="whitespace-pre-line">@change.NewValue</td>
                             </tr>
@@ -157,15 +158,6 @@
     private SignupGuardForm Shown => Typed ?? SignupGuardForm.Of(Settings);
     private SignupGuardForm Was => Typed?.Was ?? SignupGuardForm.Of(Settings);
 
-    private IEnumerable<(string Field, string Label, string? Value)> Fields =>
-    [
-        Field("daily_cap", "in 24 hours, everyone"),
-        Field("hourly_cap", "in an hour, everyone"),
-        Field("ip_per_day", "in 24 hours, from one address"),
-        Field("ip_per_30_days", "in 30 days, from one address"),
-        Field("subnet_per_day", "in 24 hours, from one subnet (a.b.c.*)"),
-        Field("network_per_day", "in 24 hours, from one internet or hosting provider"),
-    ];
-
-    private (string, string, string?) Field(string name, string label) => (name, label, Shown.Limits.GetValueOrDefault(name));
+    private IEnumerable<(string Field, string? Value)> Fields =>
+        new GuardLimits().All.Select(l => (l.Name, Shown.Limits.GetValueOrDefault(l.Name)));
 }

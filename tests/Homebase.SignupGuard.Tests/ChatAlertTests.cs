@@ -282,7 +282,7 @@ public class ChatAlertTests : GuardTestBase
     {
         Assert.That(ChatAlertText.For(new GuardAlert("some_new", [("a", "1")])), Does.Contain("event=some\\_new a=1"));
         Assert.That(ChatAlertText.For(new GuardAlert("limit_changed", [("limit", "daily_cap"), ("old", "none"), ("new", "5"), ("by", "a*b")])),
-            Does.Contain("daily\\_cap: none to 5, by a\\*b."));
+            Does.Contain("Daily cap changed").And.Contain("not set → **5**").And.Contain("Changed by a\\*b"));
     }
 
     [Test]
