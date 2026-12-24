@@ -15,6 +15,8 @@ public sealed record GuardAlert(string Event, IReadOnlyList<(string Name, string
     public const string NewIdentitiesMany = "new_identities_many";
     public const string Purchase = "purchase";
     public const string PurchasesMany = "purchases_many";
+    public const string CardVerified = "card_verified";
+    public const string CardsVerifiedMany = "cards_verified_many";
     public const string PaymentStuck = "payment_stuck";
     public const string PaymentsStuckMany = "payments_stuck_many";
 

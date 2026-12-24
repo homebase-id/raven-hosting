@@ -33,6 +33,9 @@ internal static class ChatAlertText
             GuardAlert.PurchasesMany => "💳 **More plans are being bought**\nThey are not all posted here for now.",
             GuardAlert.Purchase => Titled("💳", "Plan bought", "plan") + Line("By", "identity") + Line("Price", "price") +
                 Line("Paid by", "paid_by") + Line("Plan before", "was") + Link(),
+            GuardAlert.CardVerified => Titled("✅", "Card verified", "identity") +
+                (Field("test") == "yes" ? "\nWith a test card" : "\nThey can now have a public page.") + Link(),
+            GuardAlert.CardsVerifiedMany => "✅ **More identities are being verified by card**\nThey are not all posted here for now.",
             GuardAlert.PaymentStuck => Titled("⚠️", "A card payment got nowhere", "identity") + Line("For", "what") +
                 "\nThey sent the card form, but Mollie made no payment. Nothing was charged." + Link(),
             GuardAlert.PaymentsStuckMany => "⚠️ **More card payments are getting nowhere**\nThey are not all posted here for now.",

@@ -37,6 +37,10 @@ public static class ChatChoices
             new("price", "Price and term", ["price"]),
             new("paid_by", "How it was paid", ["paid_by"]),
         ]),
+        new("card_verified", "Each identity verified by a card check", [GuardAlert.CardVerified, GuardAlert.CardsVerifiedMany],
+        [
+            new("identity", "Who it is, with a link to their admin page", ["identity", "link"]),
+        ]),
         new("payment_stuck", "Each card payment that got nowhere: sent, but Mollie made no payment", [GuardAlert.PaymentStuck, GuardAlert.PaymentsStuckMany],
         [
             new("identity", "Whose it is, with a link to their admin page", ["identity", "link"]),

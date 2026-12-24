@@ -293,7 +293,11 @@ public class VerificationService(
             else
             {
                 outcome = CardCheckOutcome.Verified;
-                await VerifyAsync(check.Identity, VerificationMethod.CardCheck, good.Id, fingerprint);
+                // Told at once: should the check fail to be closed, it is settled again, but they are verified already
+                if (await VerifyAsync(check.Identity, VerificationMethod.CardCheck, good.Id, fingerprint))
+                {
+                    await news.CardVerifiedAsync(check.Identity, options.TestMode);
+                }
                 await store.SetStatusAsync(check.Id, CardCheckStatus.Verified);
             }
         }
