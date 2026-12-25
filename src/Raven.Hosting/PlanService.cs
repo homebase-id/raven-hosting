@@ -207,10 +207,11 @@ public class PlanService(
         await _applyLock.WaitAsync();
         try
         {
-            var current = await store.GetAsync(grant.Id) ?? grant;
-            if (current.Status != PlanGrantStatus.Pending)
+            var current = await store.GetAsync(grant.Id);
+            if (current is not { Status: PlanGrantStatus.Pending })
             {
-                return current;
+                // Gone when the signup it was for failed meanwhile
+                return current ?? grant;
             }
 
             var located = await LocateAsync(current.Identity, current.HostHint);

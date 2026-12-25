@@ -344,6 +344,24 @@ public class PlanGrantStore
     //
 
     /// <summary>
+    /// Takes back what using the code gave the identity, for a signup that failed after it: another try without a code must
+    /// not get the plan. Only its latest grant; the ones before are of an earlier identity of that name.
+    /// </summary>
+    public async Task UndoCodeAsync(string identity, string code)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            DELETE FROM plan_grants WHERE id = (SELECT MAX(id) FROM plan_grants WHERE identity = @identity)
+                AND source = 'code' AND reference LIKE 'code:' || @code || ':%';
+            """;
+        command.Parameters.AddWithValue("@identity", identity);
+        command.Parameters.AddWithValue("@code", code);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
     /// The host that last said it serves the identity; null when none has
     /// </summary>
     public async Task<string?> GetKnownHostAsync(string identity)
