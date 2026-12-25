@@ -233,6 +233,8 @@ public class InvitationCodeApiTests
         await SignUpAsync("pippin.example");
         Assert.That(await PlansOfAsync("sam.example"), Is.EqualTo(1));
 
+        await _signup.PostAsJsonAsync(Root + "/undo-use", new CodeRequest(code.Code));
+        Assert.That(await PlansOfAsync("pippin.example"), Is.EqualTo(1), "the host did not say whose failed, so not the latest's");
         await _signup.PostAsJsonAsync(Root + "/undo-use", new CodeRequest(code.Code, "sam.example"));
 
         Assert.That(await PlansOfAsync("sam.example"), Is.Zero, "a new try without a code must not get it");

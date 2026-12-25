@@ -11,7 +11,8 @@ public record GuardPassRequest(string? Domain, string? Ip, string? Server, bool 
     string? CookieId = null, string? Email = null, string? InvitationCode = null);
 
 /// <param name="Server">The identity host's provisioning domain: a pass is good only where it was given</param>
-/// <param name="WithoutCode">Only for /use: no invitation code says what plan they get, so they start on the free one</param>
+/// <param name="WithoutCode">For /use and /undo-use: no invitation code says what plan they get, so they start on the free
+/// one, or no longer do</param>
 public record GuardUseRequest(string? PassId, string? Domain, string? Server, bool WithoutCode = false);
 
 /// <param name="Answer">pass, busy or later</param>
@@ -79,6 +80,11 @@ internal static class SignupGuardApi
                 return new GuardUseResponse(true);
             }
             await grants.TryStartSignupAsync(request.Domain, plan, null, time.GetUtcNow().ToUnixTimeMilliseconds(), logger);
+            if (stopped.IsCancellationRequested && DomainNames.Normalize(request.Domain) is { } identity)
+            {
+                // The host stopped waiting and refused the sign-up, and may have given it back before the plan was there
+                await grants.UndoSignupAsync(identity, null);
+            }
             return new GuardUseResponse(true, new GuardStartPlan(plan.Id, plan.QuotaBytes, plan.PublicWebPresence));
         });
 
@@ -88,7 +94,7 @@ internal static class SignupGuardApi
         guardApi.MapPost("/undo-use", async (GuardUseRequest request, SignupGuardService guard, PlanGrantStore grants) =>
         {
             await guard.UndoUseAsync(request.PassId, request.Domain, request.Server);
-            if (DomainNames.Normalize(request.Domain) is { } identity)
+            if (request.WithoutCode && DomainNames.Normalize(request.Domain) is { } identity)
             {
                 await grants.UndoSignupAsync(identity, null);
             }

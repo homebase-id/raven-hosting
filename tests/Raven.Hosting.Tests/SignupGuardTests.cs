@@ -210,6 +210,10 @@ public class SignupGuardTests
         Assert.That((await PostAsync<GuardUseResponse>("/use", new { domain = "pippin.example", server = Eu })).Plan, Is.Null, "their code says");
         Assert.That(await PlansOfAsync("pippin.example"), Is.Empty);
 
+        // Another sign-up for the name failed, one with a code
+        (await _host.PostAsJsonAsync(Root + "/undo-use", new { domain = "sam.example", server = Eu })).EnsureSuccessStatusCode();
+        Assert.That(await PlansOfAsync("sam.example"), Has.Count.EqualTo(1));
+
         // Their sign-up failed
         (await _host.PostAsJsonAsync(Root + "/undo-use", use)).EnsureSuccessStatusCode();
         Assert.That(await PlansOfAsync("sam.example"), Is.Empty);

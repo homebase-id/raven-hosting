@@ -692,7 +692,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
 | `POST /use` | `passId`, `domain`, `server`, optional `withoutCode` | `used`. In Watch only, and for a test server, always true. With `withoutCode`, also the free plan they start on: `plan` with `planId`, `quotaBytes` and `publicWebPresence` |
-| `POST /undo-use` | `passId`, `domain`, `server` | 204; the pass can be used again, up to 15 minutes past its usual time |
+| `POST /undo-use` | `passId`, `domain`, `server`, and `withoutCode` as sent to `/use` | 204; the pass can be used again, up to 15 minutes past its usual time, and the plan `/use` started them on is taken back |
 | `POST /invitation-code` | `server` | `required`: whether signing up on that host takes an invitation code |
 
 A pass is good only for the `server` it was given for. One given over a limit while in Watch only stops working when the

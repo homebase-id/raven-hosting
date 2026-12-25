@@ -265,7 +265,11 @@ signup.MapPost("/undo-use", async (CodeRequest request, ChatNews news) =>
     var usedBy = await store.UndoUseAsync(request.Code, named);
     if ((named ?? usedBy) is { } identity && InvitationCodeFormat.Normalize(request.Code) is { } code)
     {
-        await grantStore.UndoSignupAsync(identity, InvitationCodeFormat.Display(code));
+        // Only when the host says whose signup failed: the latest use can be someone else's, who keeps their plan
+        if (named != null)
+        {
+            await grantStore.UndoSignupAsync(named, InvitationCodeFormat.Display(code));
+        }
         await news.SignupFailedAsync(code, identity);
     }
     return Results.NoContent();
