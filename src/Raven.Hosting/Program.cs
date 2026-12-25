@@ -274,7 +274,7 @@ signup.MapPost("/undo-use", async (CodeRequest request, ChatNews news) =>
     var usedBy = await store.UndoUseAsync(request.Code, named);
     if ((named ?? usedBy) is { } identity && InvitationCodeFormat.Normalize(request.Code) is { } code)
     {
-        await grantStore.UndoCodeAsync(identity, InvitationCodeFormat.Display(code));
+        await grantStore.UndoSignupAsync(identity, $"code:{InvitationCodeFormat.Display(code)}:");
         await news.SignupFailedAsync(code, identity);
     }
     return Results.NoContent();

@@ -30,7 +30,7 @@
 
     <section class="panel mt-6">
         <h2 class="panel-title">Invitation code required</h2>
-        <p class="mb-4 text-sm text-muted">Where this is off, people can sign up without a code. They get no plan, and no public page until they verify a card or have a plan with one. A code they do enter must still be valid.</p>
+        <p class="mb-4 text-sm text-muted">Where this is off, people can sign up without a code. They start on the <a class="link" href="@AdminPages.PlanUrl(SitePages.FreePlanId)">free plan</a>, with what it offers then. A code they do enter must still be valid.</p>
         @if (!On && Settings.CodeOptionalServers.Count > 0)
         {
             <p class="mb-4 text-sm text-amber-700">The guard is in Watch only, so nothing holds back junk sign-ups where no code is required.</p>

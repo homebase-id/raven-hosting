@@ -194,6 +194,29 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task WithoutACodeTheyStartOnTheFreePlanAsItIsThen()
+    {
+        using var admin = _server.ClientWithKey(InvitationCodeServer.CreateKey);
+        async Task<List<PlanGrant>> PlansOfAsync(string identity) =>
+            (await admin.GetFromJsonAsync<List<PlanGrant>>($"/api/v1/plans/grants/?identity={identity}"))!;
+        (await admin.PatchAsJsonAsync("/api/v1/plans/free", new { quotaBytes = 5L << 30, publicWebPresence = false })).EnsureSuccessStatusCode();
+        var use = new { domain = "sam.example", server = Eu, withoutCode = true };
+
+        Assert.That(await PostAsync<GuardUseResponse>("/use", use),
+            Is.EqualTo(new GuardUseResponse(true, new GuardStartPlan("free", 5L << 30, false))));
+        var plan = (await PlansOfAsync("sam.example")).Single();
+        Assert.That((plan.PlanId, plan.QuotaBytes, plan.Source), Is.EqualTo(("free", (long?)5L << 30, PlanGrantSource.Signup)));
+
+        Assert.That((await PostAsync<GuardUseResponse>("/use", new { domain = "pippin.example", server = Eu })).Plan, Is.Null, "their code says");
+        Assert.That(await PlansOfAsync("pippin.example"), Is.Empty);
+
+        // Their sign-up failed
+        (await _host.PostAsJsonAsync(Root + "/undo-use", use)).EnsureSuccessStatusCode();
+        Assert.That(await PlansOfAsync("sam.example"), Is.Empty);
+        Assert.That((await admin.DeleteAsync("/api/v1/plans/free")).StatusCode, Is.EqualTo(HttpStatusCode.Conflict), "it is always there");
+    }
+
+    [Test]
     public async Task ARefusedFormComesBackAsItWasTyped()
     {
         await SignInAsync(admin: true);

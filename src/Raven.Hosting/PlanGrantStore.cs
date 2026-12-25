@@ -65,6 +65,10 @@ public static class PlanGrantStatus
 public static class PlanGrantSource
 {
     public const string Code = "code";
+
+    /// <summary>A new identity that had no code, and so starts on the free plan</summary>
+    public const string Signup = "signup";
+
     public const string Purchase = "purchase";
     public const string Admin = "admin";
 
@@ -74,7 +78,7 @@ public static class PlanGrantSource
     /// <summary>The service, moving an identity whose paid term ran out (and its grace) back to the free plan</summary>
     public const string Expiry = "expiry";
 
-    public static readonly string[] All = [Code, Purchase, Admin, Group, Expiry];
+    public static readonly string[] All = [Code, Signup, Purchase, Admin, Group, Expiry];
 }
 
 /// <summary>
@@ -344,20 +348,21 @@ public class PlanGrantStore
     //
 
     /// <summary>
-    /// Takes back what using the code gave the identity, for a signup that failed after it: another try without a code must
-    /// not get the plan. Only its latest grant; the ones before are of an earlier identity of that name.
+    /// Takes back the plan the identity was to start on, for a signup that failed after it: another try, with another code
+    /// or none, must not get it. Only its latest grant; the ones before are of an earlier identity of that name.
     /// </summary>
-    public async Task UndoCodeAsync(string identity, string code)
+    /// <param name="reference">What its reference starts with: "code:K7QX-M2PD-9FHW:", or "signup:" without a code</param>
+    public async Task UndoSignupAsync(string identity, string reference)
     {
         await using var connection = await OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText =
             """
             DELETE FROM plan_grants WHERE id = (SELECT MAX(id) FROM plan_grants WHERE identity = @identity)
-                AND source = 'code' AND reference LIKE 'code:' || @code || ':%';
+                AND source IN ('code', 'signup') AND reference LIKE @reference || '%';
             """;
         command.Parameters.AddWithValue("@identity", identity);
-        command.Parameters.AddWithValue("@code", code);
+        command.Parameters.AddWithValue("@reference", reference);
         await command.ExecuteNonQueryAsync();
     }
 

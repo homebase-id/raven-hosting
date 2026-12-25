@@ -11,7 +11,8 @@ public record GuardPassRequest(string? Domain, string? Ip, string? Server, bool 
     string? CookieId = null, string? Email = null, string? InvitationCode = null);
 
 /// <param name="Server">The identity host's provisioning domain: a pass is good only where it was given</param>
-public record GuardUseRequest(string? PassId, string? Domain, string? Server);
+/// <param name="WithoutCode">Only for /use: no invitation code says what plan they get, so they start on the free one</param>
+public record GuardUseRequest(string? PassId, string? Domain, string? Server, bool WithoutCode = false);
 
 /// <param name="Answer">pass, busy or later</param>
 public record GuardAnswerResponse(string Answer, string? PassId = null, long? ExpiresAt = null);
@@ -22,7 +23,10 @@ public record GuardCheckResponse(string Answer, bool CodeRequired);
 
 public record GuardValidateResponse(bool Valid);
 
-public record GuardUseResponse(bool Used);
+/// <param name="Plan">The plan they start on, for the host to store on the new identity; null when their code says</param>
+public record GuardUseResponse(bool Used, GuardStartPlan? Plan = null);
+
+public record GuardStartPlan(string PlanId, long QuotaBytes, bool PublicWebPresence);
 
 public record GuardCodeRequest(string? Server);
 
@@ -57,15 +61,47 @@ internal static class SignupGuardApi
         guardApi.MapPost("/validate", async (GuardUseRequest request, SignupGuardService guard) =>
             new GuardValidateResponse(await guard.ValidateAsync(request.PassId, request.Domain, request.Server)));
 
-        guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard, CancellationToken stopped) =>
-            new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain, request.Server, stopped)));
+        guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard, PlanStore plans,
+            PlanGrantStore grants, TimeProvider time, ILogger<SignupGuardService> logger, CancellationToken stopped) =>
+        {
+            var plan = request.WithoutCode ? await plans.GetAsync(SitePages.FreePlanId) : null;
+            if (!await guard.UseAsync(request.PassId, request.Domain, request.Server, stopped,
+                    plan != null ? [("plan", $"{plan.Name}, {plan.Storage}")] : null))
+            {
+                return new GuardUseResponse(false);
+            }
+            if (plan == null)
+            {
+                if (request.WithoutCode)
+                {
+                    logger.LogError("There is no '{free}' plan for {identity} to start on", SitePages.FreePlanId, request.Domain);
+                }
+                return new GuardUseResponse(true);
+            }
+
+            // Never in the way of the signup, as with a code's plan
+            try
+            {
+                await grants.CreateAsync(request.Domain, plan, PlanGrantSource.Signup, $"signup:{Guid.NewGuid():N}", null,
+                    time.GetUtcNow().ToUnixTimeMilliseconds(), note: "Signed up without a code");
+            }
+            catch (Exception e) when (e is InvalidInvitationCodeRequestException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                logger.LogWarning(e, "Could not start {identity}'s subscription", request.Domain);
+            }
+            return new GuardUseResponse(true, new GuardStartPlan(plan.Id, plan.QuotaBytes, plan.PublicWebPresence));
+        });
 
         guardApi.MapPost("/invitation-code", async (GuardCodeRequest request, SignupGuardService guard) =>
             new GuardCodeResponse(await guard.IsCodeRequiredAsync(request.Server)));
 
-        guardApi.MapPost("/undo-use", async (GuardUseRequest request, SignupGuardService guard) =>
+        guardApi.MapPost("/undo-use", async (GuardUseRequest request, SignupGuardService guard, PlanGrantStore grants) =>
         {
             await guard.UndoUseAsync(request.PassId, request.Domain, request.Server);
+            if (DomainNames.Normalize(request.Domain) is { } identity)
+            {
+                await grants.UndoSignupAsync(identity, "signup:");
+            }
             return Results.NoContent();
         });
     }

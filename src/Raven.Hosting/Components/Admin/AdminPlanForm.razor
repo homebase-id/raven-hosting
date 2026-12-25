@@ -145,7 +145,11 @@
 
             <section class="panel mt-6 border-red-200">
                 <h2 class="panel-title">Delete</h2>
-                @if (CodesUsing + GrantsUsing > 0)
+                @if (UpgradePage.SamePlan(Plan.Id, SitePages.FreePlanId))
+                {
+                    <p class="text-sm text-muted">People without an invitation code start on this plan, and go back to it when a paid plan runs out, so it cannot be deleted. What it offers can change: that goes for new sign-ups.</p>
+                }
+                else if (CodesUsing + GrantsUsing > 0)
                 {
                     <p class="text-sm text-muted">@CodesUsing code(s) and @GrantsUsing grant(s) use this plan, so it cannot be deleted. To retire it, untick "For sale".</p>
                 }

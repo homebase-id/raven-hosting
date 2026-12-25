@@ -204,8 +204,9 @@ public sealed partial class SignupGuardService
     /// <param name="server">Who asks: a pass is good only on the identity host it was given for</param>
     /// <param name="cancellationToken">Ended when the host stops waiting: it then gives the pass back, and one used after
     /// that would stay used</param>
+    /// <param name="facts">What else to tell of the new identity, by the names of <see cref="GuardAlert.NewIdentity"/></param>
     public async Task<bool> UseAsync(string? passId, string? domain, string? server,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, IReadOnlyList<(string Name, string Value)>? facts = null)
     {
         using var writer = await WriterAsync(cancellationToken);
         await using var connection = await _database.OpenAsync();
@@ -235,7 +236,7 @@ public sealed partial class SignupGuardService
                 """, ("@domain", Domain(domain)), ("@server", Server(server)), ("@now", Now), ("@id", passId));
         }
         await NoteSignupAsync(connection, Domain(domain), null, passId,
-            [("server", Server(server)), ("test", IsCounted(settings, Server(server)) ? "no" : "yes")]);
+            [("server", Server(server)), ("test", IsCounted(settings, Server(server)) ? "no" : "yes"), .. facts ?? []]);
         await transaction.CommitAsync();
         return true;
     }
