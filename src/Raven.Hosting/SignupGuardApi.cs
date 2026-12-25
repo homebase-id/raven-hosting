@@ -11,14 +11,27 @@ public record GuardPassRequest(string? Domain, string? Ip, string? Server, bool 
     string? CookieId = null, string? Email = null, string? InvitationCode = null);
 
 /// <param name="Server">The identity host's provisioning domain: a pass is good only where it was given</param>
-public record GuardUseRequest(string? PassId, string? Domain, string? Server);
+/// <param name="WithoutCode">For /use and /undo-use: no invitation code says what plan they get, so they start on the free
+/// one, or no longer do</param>
+public record GuardUseRequest(string? PassId, string? Domain, string? Server, bool WithoutCode = false);
 
 /// <param name="Answer">pass, busy or later</param>
 public record GuardAnswerResponse(string Answer, string? PassId = null, long? ExpiresAt = null);
 
+/// <param name="Answer">pass, busy or later</param>
+/// <param name="CodeRequired">Whether signing up on that server takes an invitation code, so its page asks once</param>
+public record GuardCheckResponse(string Answer, bool CodeRequired);
+
 public record GuardValidateResponse(bool Valid);
 
-public record GuardUseResponse(bool Used);
+/// <param name="Plan">The plan they start on, for the host to store on the new identity; null when their code says</param>
+public record GuardUseResponse(bool Used, GuardStartPlan? Plan = null);
+
+public record GuardStartPlan(string PlanId, long QuotaBytes, bool PublicWebPresence);
+
+public record GuardCodeRequest(string? Server);
+
+public record GuardCodeResponse(bool Required);
 
 /// <summary>
 /// The sign-up guard's API for the identity hosts, with the signup key (README, "Sign-up guard")
@@ -34,7 +47,9 @@ internal static class SignupGuardApi
             .WithMetadata(signupKey);
 
         guardApi.MapPost("/check", async (GuardCheckRequest request, SignupGuardService guard) =>
-            new GuardAnswerResponse(Text(await guard.CheckAsync(request.Ip, request.Server, request.PassId))));
+            new GuardCheckResponse(
+                Text(await guard.CheckAsync(request.Ip, request.Server, request.PassId)),
+                await guard.IsCodeRequiredAsync(request.Server)));
 
         guardApi.MapPost("/request", async (GuardPassRequest request, SignupGuardService guard, CancellationToken stopped) =>
         {
@@ -47,12 +62,42 @@ internal static class SignupGuardApi
         guardApi.MapPost("/validate", async (GuardUseRequest request, SignupGuardService guard) =>
             new GuardValidateResponse(await guard.ValidateAsync(request.PassId, request.Domain, request.Server)));
 
-        guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard, CancellationToken stopped) =>
-            new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain, request.Server, stopped)));
+        guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard, PlanStore plans,
+            PlanGrantStore grants, TimeProvider time, ILogger<SignupGuardService> logger, CancellationToken stopped) =>
+        {
+            var plan = request.WithoutCode ? await plans.GetAsync(SitePages.FreePlanId) : null;
+            if (request.WithoutCode && plan == null)
+            {
+                logger.LogError("There is no '{free}' plan for {identity} to start on", SitePages.FreePlanId, request.Domain);
+            }
+            if (!await guard.UseAsync(request.PassId, request.Domain, request.Server, stopped,
+                    plan != null ? [("plan", plan.NameAndStorage)] : null))
+            {
+                return new GuardUseResponse(false);
+            }
+            if (plan == null)
+            {
+                return new GuardUseResponse(true);
+            }
+            await grants.TryStartSignupAsync(request.Domain, plan, null, time.GetUtcNow().ToUnixTimeMilliseconds(), logger);
+            if (stopped.IsCancellationRequested && DomainNames.Normalize(request.Domain) is { } identity)
+            {
+                // The host stopped waiting and refused the sign-up, and may have given it back before the plan was there
+                await grants.UndoSignupAsync(identity, null);
+            }
+            return new GuardUseResponse(true, new GuardStartPlan(plan.Id, plan.QuotaBytes, plan.PublicWebPresence));
+        });
 
-        guardApi.MapPost("/undo-use", async (GuardUseRequest request, SignupGuardService guard) =>
+        guardApi.MapPost("/invitation-code", async (GuardCodeRequest request, SignupGuardService guard) =>
+            new GuardCodeResponse(await guard.IsCodeRequiredAsync(request.Server)));
+
+        guardApi.MapPost("/undo-use", async (GuardUseRequest request, SignupGuardService guard, PlanGrantStore grants) =>
         {
             await guard.UndoUseAsync(request.PassId, request.Domain, request.Server);
+            if (request.WithoutCode && DomainNames.Normalize(request.Domain) is { } identity)
+            {
+                await grants.UndoSignupAsync(identity, null);
+            }
             return Results.NoContent();
         });
     }

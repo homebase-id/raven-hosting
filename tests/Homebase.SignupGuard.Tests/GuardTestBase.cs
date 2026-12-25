@@ -76,7 +76,7 @@ public abstract class GuardTestBase
 
     protected Task Set(GuardLimits limits, GuardMode mode = GuardMode.On, string[]? trusted = null,
         string[]? uncounted = null) =>
-        Guard.ChangeSettingsAsync(_ => new GuardSettings(mode, limits, trusted ?? [], uncounted ?? []), "frodo.example");
+        Guard.ChangeSettingsAsync(_ => new GuardSettings(mode, limits, trusted ?? [], uncounted ?? [], []), "frodo.example");
 
     protected Task<GuardResult> Request(string ip, string domain = "sam.example", string server = Eu, string? passId = null,
         bool ownDomain = false) =>

@@ -221,6 +221,26 @@ public class InvitationCodeApiTests
         Assert.That(await ValidateAsync(code.Code), Is.True);
     }
 
+    [Test]
+    public async Task UndoTakesTheFailedSignupsPlanBackToo()
+    {
+        var code = await _server.CreateCodeAsync(maxUses: 3);
+        async Task SignUpAsync(string identity) =>
+            await _signup.PostAsJsonAsync(Root + "/use", new CodeRequest(code.Code, identity));
+        async Task<int> PlansOfAsync(string identity) =>
+            (await _admin.GetFromJsonAsync<List<PlanGrant>>($"/api/v1/plans/grants/?identity={identity}"))!.Count;
+        await SignUpAsync("sam.example");
+        await SignUpAsync("pippin.example");
+        Assert.That(await PlansOfAsync("sam.example"), Is.EqualTo(1));
+
+        await _signup.PostAsJsonAsync(Root + "/undo-use", new CodeRequest(code.Code));
+        Assert.That(await PlansOfAsync("pippin.example"), Is.EqualTo(1), "the host did not say whose failed, so not the latest's");
+        await _signup.PostAsJsonAsync(Root + "/undo-use", new CodeRequest(code.Code, "sam.example"));
+
+        Assert.That(await PlansOfAsync("sam.example"), Is.Zero, "a new try without a code must not get it");
+        Assert.That(await PlansOfAsync("pippin.example"), Is.EqualTo(1), "whose sign-up did not fail");
+    }
+
     [TestCase(null, TestName = "no code")]
     [TestCase("", TestName = "an empty code")]
     [TestCase("not-a-code", TestName = "something that cannot be a code")]

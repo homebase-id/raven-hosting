@@ -26,7 +26,7 @@
                                     <td class="tabular-nums text-muted">@plan.SortOrder</td>
                                     <td>
                                         <a class="link" href="@AdminPages.PlanUrl(plan.Id)">@plan.Name</a>
-                                        <span class="block text-xs text-muted">@plan.Id</span>
+                                        <span class="block text-xs text-muted">@plan.Id@(plan.IsTheFreePlan ? ": new identities without a code start here" : "")</span>
                                     </td>
                                     <td class="whitespace-nowrap">@plan.Storage</td>
                                     <td class="tabular-nums">@plan.Seats</td>

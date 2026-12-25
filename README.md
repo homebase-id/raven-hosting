@@ -187,6 +187,7 @@ hosts are told. Where an identity's plan came from:
 | Grant source | | Until |
 |---|---|---|
 | `code` | signed up with an invitation code (when the host says who, on `/use`) | no end |
+| `signup` | signed up without a code: the free plan (Id `free`), with what it offers then | no end |
 | `admin` | an admin changed its plan; it comes off any subscription it was on | no end |
 | `purchase` | the owner, on a subscription they pay for | its term, then its grace |
 | `group` | a member of someone else's subscription, who joined it | its term, then its grace; or leaving's grace |
@@ -605,6 +606,9 @@ only so many are given:
   in **Watch only**: it counts and alerts but refuses nobody. It can be turned **On** once every limit is set. Trusted IP
   addresses skip all but the caps; test servers' sign-ups are never refused or counted. Every change is kept with who
   made it.
+- **Invitation codes** are required on every identity host until an admin turns that off for one, on the same page. Someone
+  without a code gets no plan, and no public page until they verify a card or have a plan with one; a code they do enter must
+  be valid. Turn the guard on first: without codes it is what holds back junk sign-ups.
 - **Windows roll:** the last 24 hours, not the calendar day. A pass counts from when it is given, used or not. It works
   once, for one name, for an hour (7 days for someone's own domain).
 - **Networks** come from [iptoasn.com](https://iptoasn.com)'s list (public domain), fetched weekly and searched here: no
@@ -684,11 +688,12 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Gives no pass, and counts only that someone was turned away |
+| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Gives no pass, and counts only that someone was turned away. `codeRequired`: as `POST /invitation-code` says |
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
-| `POST /use` | `passId`, `domain`, `server` | `used`. In Watch only, and for a test server, always true |
-| `POST /undo-use` | `passId`, `domain`, `server` | 204; the pass can be used again, up to 15 minutes past its usual time |
+| `POST /use` | `passId`, `domain`, `server`, optional `withoutCode` | `used`. In Watch only, and for a test server, always true. With `withoutCode`, also the free plan they start on: `plan` with `planId`, `quotaBytes` and `publicWebPresence` |
+| `POST /undo-use` | `passId`, `domain`, `server`, and `withoutCode` as sent to `/use` | 204; the pass can be used again, up to 15 minutes past its usual time, and the plan `/use` started them on is taken back |
+| `POST /invitation-code` | `server` | `required`: whether signing up on that host takes an invitation code |
 
 A pass is good only for the `server` it was given for. One given over a limit while in Watch only stops working when the
 guard is turned on. Then the passes already given are judged again by the settings as they are now; when the trusted
