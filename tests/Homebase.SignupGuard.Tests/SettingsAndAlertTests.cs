@@ -23,6 +23,21 @@ public class SettingsAndAlertTests : GuardTestBase
     }
 
     [Test]
+    public async Task ACodeIsRequiredUntilAServerIsMadeAnException()
+    {
+        await Guard.SetCodeRequiredAsync(" CreateMe.EU.example ", required: false, "frodo.example");
+        Assert.That(await Guard.IsCodeRequiredAsync("createme.eu.example"), Is.False);
+        Assert.That(await Guard.IsCodeRequiredAsync("createme.na.example"), Is.True, "each server has its own");
+        Assert.That(await Guard.ServersAsync(), Does.Contain("createme.eu.example"));
+        Assert.That(Logged.Lines, Does.Contain("SIGNUP_GUARD_ALERT event=limit_changed limit=code_optional_servers old=none new=1_listed by=frodo.example"));
+        Assert.That(await Guard.SetCodeRequiredAsync("createme.eu.example", required: false, "frodo.example"), Is.Empty, "it is already");
+
+        await Guard.SetCodeRequiredAsync("createme.eu.example", required: true, "frodo.example");
+        Assert.That(await Guard.IsCodeRequiredAsync("createme.eu.example"), Is.True);
+        Assert.ThrowsAsync<InvalidGuardInputException>(() => Guard.SetCodeRequiredAsync("not a name", required: false, "frodo.example"));
+    }
+
+    [Test]
     public void ALimitMustBeAboveZero() =>
         Assert.ThrowsAsync<InvalidGuardInputException>(() => Set(High with { DailyCap = 0 }));
 

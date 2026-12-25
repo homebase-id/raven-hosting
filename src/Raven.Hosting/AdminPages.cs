@@ -1087,6 +1087,22 @@ public static class AdminPages
             }
         });
 
+        admin.MapPost("/signup-guard/code", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            var required = form["required"] != "false";
+            try
+            {
+                await guard.SetCodeRequiredAsync(form["server"], required, Who(context));
+                return Back($"{Root}/signup-guard", done: required
+                    ? "Signing up there takes an invitation code."
+                    : "People can sign up there without an invitation code.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
         admin.MapPost("/signup-guard/reset", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
         {
             try
@@ -1231,6 +1247,7 @@ public static class AdminPages
             Settings = await guard.GetSettingsAsync(),
             Use = await guard.UseOfLimitsAsync(),
             Changes = await guard.ChangesAsync(),
+            Servers = context.RequestServices.GetRequiredService<PlanHosts>().Hosts.Union(await guard.ServersAsync()).Order().ToList(),
             Chat = await context.RequestServices.GetRequiredService<ChatAlerts>().StatusAsync(),
             Typed = typed,
         }, error, error == null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest);

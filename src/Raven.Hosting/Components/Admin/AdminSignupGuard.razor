@@ -29,6 +29,31 @@
     </section>
 
     <section class="panel mt-6">
+        <h2 class="panel-title">Invitation code required</h2>
+        <p class="mb-4 text-sm text-muted">Where this is off, people can sign up without a code. They get no plan, and no public page until they verify a card or have a plan with one. A code they do enter must still be valid.</p>
+        @if (!On && Settings.CodeOptionalServers.Count > 0)
+        {
+            <p class="mb-4 text-sm text-amber-700">The guard is in Watch only, so nothing holds back junk sign-ups where no code is required.</p>
+        }
+        @foreach (var server in Servers)
+        {
+            var required = !Settings.CodeOptionalServers.Contains(server);
+            <div class="flex flex-wrap items-center justify-between gap-4 border-t border-line py-3">
+                <p>@server <span class="block text-sm text-muted">@(required ? "Code required" : "Code optional")</span></p>
+                <form method="post" action="@($"{AdminPages.Root}/signup-guard/code")" onsubmit="@(required ? ConfirmOptional : null)">
+                    <Csrf Admin="Admin" />
+                    <input type="hidden" name="server" value="@server">
+                    <input type="hidden" name="required" value="@(required ? "false" : "true")">
+                    <button type="submit" role="switch" aria-checked="@(required ? "true" : "false")" aria-label="Invitation code required on @server"
+                            class="flex h-8 w-14 cursor-pointer items-center rounded-full p-1 @(required ? "justify-end bg-green" : "justify-start bg-muted")">
+                        <span class="size-6 rounded-full bg-white"></span>
+                    </button>
+                </form>
+            </div>
+        }
+    </section>
+
+    <section class="panel mt-6">
         <h2 class="panel-title">Limits</h2>
         <form method="post" action="@($"{AdminPages.Root}/signup-guard")">
             <Csrf Admin="Admin" />
@@ -142,6 +167,8 @@
     [Parameter] public List<LimitUse> Use { get; set; } = [];
     [Parameter] public List<SettingChange> Changes { get; set; } = [];
 
+    [Parameter] public IReadOnlyList<string> Servers { get; set; } = [];
+
     /// <summary>Where alerts are posted; null when no identity is connected</summary>
     [Parameter] public ChatStatus? Chat { get; set; }
 
@@ -155,6 +182,9 @@
         On ? "return confirm('Stop refusing sign-ups? Nothing will hold back junk ones.')"
         : Settings.Limits.AllSet ? "return confirm('Start refusing sign-ups over a limit? The sign-up page must send passes already: without one, every sign-up is refused.')"
         : null;
+    private string ConfirmOptional => On
+        ? "return confirm('Let people sign up there without an invitation code?')"
+        : "return confirm('Let people sign up there without an invitation code? The guard is in Watch only, so nothing will hold back junk sign-ups.')";
     private SignupGuardForm Shown => Typed ?? SignupGuardForm.Of(Settings);
     private SignupGuardForm Was => Typed?.Was ?? SignupGuardForm.Of(Settings);
 

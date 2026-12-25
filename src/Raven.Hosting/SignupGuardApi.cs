@@ -20,6 +20,10 @@ public record GuardValidateResponse(bool Valid);
 
 public record GuardUseResponse(bool Used);
 
+public record GuardCodeRequest(string? Server);
+
+public record GuardCodeResponse(bool Required);
+
 /// <summary>
 /// The sign-up guard's API for the identity hosts, with the signup key (README, "Sign-up guard")
 /// </summary>
@@ -49,6 +53,9 @@ internal static class SignupGuardApi
 
         guardApi.MapPost("/use", async (GuardUseRequest request, SignupGuardService guard, CancellationToken stopped) =>
             new GuardUseResponse(await guard.UseAsync(request.PassId, request.Domain, request.Server, stopped)));
+
+        guardApi.MapPost("/invitation-code", async (GuardCodeRequest request, SignupGuardService guard) =>
+            new GuardCodeResponse(await guard.IsCodeRequiredAsync(request.Server)));
 
         guardApi.MapPost("/undo-use", async (GuardUseRequest request, SignupGuardService guard) =>
         {

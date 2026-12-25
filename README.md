@@ -605,6 +605,9 @@ only so many are given:
   in **Watch only**: it counts and alerts but refuses nobody. It can be turned **On** once every limit is set. Trusted IP
   addresses skip all but the caps; test servers' sign-ups are never refused or counted. Every change is kept with who
   made it.
+- **Invitation codes** are required on every identity host until an admin turns that off for one, on the same page. Someone
+  without a code gets no plan, and no public page until they verify a card or have a plan with one; a code they do enter must
+  be valid. Turn the guard on first: without codes it is what holds back junk sign-ups.
 - **Windows roll:** the last 24 hours, not the calendar day. A pass counts from when it is given, used or not. It works
   once, for one name, for an hour (7 days for someone's own domain).
 - **Networks** come from [iptoasn.com](https://iptoasn.com)'s list (public domain), fetched weekly and searched here: no
@@ -689,6 +692,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
 | `POST /use` | `passId`, `domain`, `server` | `used`. In Watch only, and for a test server, always true |
 | `POST /undo-use` | `passId`, `domain`, `server` | 204; the pass can be used again, up to 15 minutes past its usual time |
+| `POST /invitation-code` | `server` | `required`: whether signing up on that host takes an invitation code |
 
 A pass is good only for the `server` it was given for. One given over a limit while in Watch only stops working when the
 guard is turned on. Then the passes already given are judged again by the settings as they are now; when the trusted

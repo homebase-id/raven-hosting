@@ -170,6 +170,28 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task AnAdminMakesTheInvitationCodeOptionalOnOneServer()
+    {
+        await SignInAsync(admin: true);
+        Assert.That(await GetPageAsync(), Does.Contain($"Invitation code required on {InvitationCodeServer.Hosts[0]}").And.Not.Contain(Eu));
+        await RequestAsync("sam.example");
+        Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.True);
+        var page = await GetPageAsync();
+        Assert.That(page, Does.Contain($"Invitation code required on {Eu}").And.Contain("Code required"), "listed once someone signs up there");
+
+        await PostFormAsync($"{Page}/code", page, ("server", Eu), ("required", "false"));
+        Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.False);
+        page = await GetPageAsync();
+        Assert.That(page, Does.Contain("Code optional").And.Contain("nothing holds back junk sign-ups"));
+
+        // Saving the limits leaves it as it is
+        await PostFormAsync(Page, page, Limits);
+        Assert.That(await Guard.IsCodeRequiredAsync(Eu), Is.False);
+        await PostFormAsync($"{Page}/code", page, ("server", Eu), ("required", "true"));
+        Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.True);
+    }
+
+    [Test]
     public async Task ARefusedFormComesBackAsItWasTyped()
     {
         await SignInAsync(admin: true);

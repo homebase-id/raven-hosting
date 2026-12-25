@@ -269,6 +269,36 @@ public sealed partial class SignupGuardService
         return await ReadSettingsAsync(connection);
     }
 
+    /// <summary>Whether signing up on this identity host takes an invitation code, whatever the guard's mode</summary>
+    public async Task<bool> IsCodeRequiredAsync(string? server) =>
+        !(await GetSettingsAsync()).CodeOptionalServers.Contains(Server(server));
+
+    public Task<IReadOnlyList<SettingChange>> SetCodeRequiredAsync(string? server, bool required, string by)
+    {
+        var name = Server(server);
+        return ChangeSettingsAsync(s => s with
+        {
+            CodeOptionalServers = required
+                ? s.CodeOptionalServers.Where(o => o != name).ToArray()
+                : [.. s.CodeOptionalServers, name],
+        }, by);
+    }
+
+    /// <summary>The identity hosts someone signed up on in the last <see cref="Retention"/>, or that are in a setting</summary>
+    public async Task<IReadOnlyList<string>> ServersAsync()
+    {
+        var settings = await GetSettingsAsync();
+        var servers = new SortedSet<string>([.. settings.UncountedServers, .. settings.CodeOptionalServers], StringComparer.Ordinal);
+        await using var connection = await _database.OpenAsync();
+        await using var command = connection.Command("SELECT DISTINCT server FROM signup_guard_passes;");
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            servers.Add(reader.GetString(0));
+        }
+        return [.. servers];
+    }
+
     /// <summary>
     /// Changes the settings, noting who changed what. Returns what changed; refused as a whole when any of it cannot be.
     /// </summary>
@@ -916,6 +946,7 @@ public sealed partial class SignupGuardService
     private const string ModeName = "mode";
     private const string TrustedName = "trusted_ips";
     private const string UncountedName = "uncounted_servers";
+    private const string CodeOptionalName = "code_optional_servers";
 
     private static Dictionary<string, string> Values(GuardSettings settings)
     {
@@ -923,6 +954,7 @@ public sealed partial class SignupGuardService
             l => l.Value?.ToString(CultureInfo.InvariantCulture) ?? "");
         values[TrustedName] = string.Join('\n', settings.TrustedIps);
         values[UncountedName] = string.Join('\n', settings.UncountedServers);
+        values[CodeOptionalName] = string.Join('\n', settings.CodeOptionalServers);
         values[ModeName] = settings.Mode == GuardMode.On ? "on" : "watch_only";
         return values;
     }
@@ -940,7 +972,7 @@ public sealed partial class SignupGuardService
         return new GuardSettings(
             values.GetValueOrDefault(ModeName) == "on" ? GuardMode.On : GuardMode.WatchOnly,
             GuardLimits.From(Limit),
-            Lines(TrustedName), Lines(UncountedName));
+            Lines(TrustedName), Lines(UncountedName), Lines(CodeOptionalName));
 
         int? Limit(string name) =>
             values.GetValueOrDefault(name) is { Length: > 0 } value ? int.Parse(value, CultureInfo.InvariantCulture) : null;
@@ -967,6 +999,7 @@ public sealed partial class SignupGuardService
         {
             TrustedIps = settings.TrustedIps.Select(IpRanges.Normalize).Distinct().ToArray(),
             UncountedServers = settings.UncountedServers.Select(Server).Distinct().ToArray(),
+            CodeOptionalServers = settings.CodeOptionalServers.Select(Server).Distinct().ToArray(),
         };
     }
 
