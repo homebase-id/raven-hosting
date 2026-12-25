@@ -348,11 +348,32 @@ public class PlanGrantStore
     //
 
     /// <summary>
+    /// Grants the plan a new identity starts on. Never in the way of the signup: a failure is only logged.
+    /// </summary>
+    /// <param name="code">The invitation code it is from, as shown (K7QX-M2PD-9FHW); null without one</param>
+    public async Task TryStartSignupAsync(string? identity, Plan plan, string? code, long now, ILogger logger)
+    {
+        try
+        {
+            await CreateAsync(identity, plan, code != null ? PlanGrantSource.Code : PlanGrantSource.Signup,
+                $"{SignupReference(code)}{Guid.NewGuid():N}", null, now,
+                note: code != null ? $"Signed up with code {code}" : "Signed up without a code");
+        }
+        catch (Exception e) when (e is InvalidInvitationCodeRequestException or SqliteException)
+        {
+            logger.LogWarning(e, "Could not start {identity}'s subscription (code {code})", identity, code ?? "none");
+        }
+    }
+
+    // InvitationCodeStore reads the code from it
+    private static string SignupReference(string? code) => code != null ? $"code:{code}:" : "signup:";
+
+    /// <summary>
     /// Takes back the plan the identity was to start on, for a signup that failed after it: another try, with another code
     /// or none, must not get it. Only its latest grant; the ones before are of an earlier identity of that name.
     /// </summary>
-    /// <param name="reference">What its reference starts with: "code:K7QX-M2PD-9FHW:", or "signup:" without a code</param>
-    public async Task UndoSignupAsync(string identity, string reference)
+    /// <param name="code">As for <see cref="TryStartSignupAsync"/></param>
+    public async Task UndoSignupAsync(string identity, string? code)
     {
         await using var connection = await OpenAsync();
         await using var command = connection.CreateCommand();
@@ -362,7 +383,7 @@ public class PlanGrantStore
                 AND source IN ('code', 'signup') AND reference LIKE @reference || '%';
             """;
         command.Parameters.AddWithValue("@identity", identity);
-        command.Parameters.AddWithValue("@reference", reference);
+        command.Parameters.AddWithValue("@reference", SignupReference(code));
         await command.ExecuteNonQueryAsync();
     }
 

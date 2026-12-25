@@ -249,16 +249,7 @@ signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Progra
 
     if (plan != null && identity != null)
     {
-        // Never in the way of the signup: the use is taken whatever happens here
-        try
-        {
-            await grantStore.CreateAsync(identity, plan, PlanGrantSource.Code, $"code:{code.Code}:{Guid.NewGuid():N}",
-                null, time.GetUtcNow().ToUnixTimeMilliseconds(), note: $"Signed up with code {code.Code}");
-        }
-        catch (Exception e) when (e is InvalidInvitationCodeRequestException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            logger.LogWarning(e, "Could not start {identity}'s subscription from code {code}", identity, code.Code);
-        }
+        await grantStore.TryStartSignupAsync(identity, plan, code.Code, time.GetUtcNow().ToUnixTimeMilliseconds(), logger);
     }
     // A host that stopped waiting has refused the sign-up
     if (identity != null && !aborted.IsCancellationRequested)
@@ -274,7 +265,7 @@ signup.MapPost("/undo-use", async (CodeRequest request, ChatNews news) =>
     var usedBy = await store.UndoUseAsync(request.Code, named);
     if ((named ?? usedBy) is { } identity && InvitationCodeFormat.Normalize(request.Code) is { } code)
     {
-        await grantStore.UndoSignupAsync(identity, $"code:{InvitationCodeFormat.Display(code)}:");
+        await grantStore.UndoSignupAsync(identity, InvitationCodeFormat.Display(code));
         await news.SignupFailedAsync(code, identity);
     }
     return Results.NoContent();

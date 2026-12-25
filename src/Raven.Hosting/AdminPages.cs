@@ -1272,7 +1272,7 @@ public static class AdminPages
         {
             return (false, null);
         }
-        if (UpgradePage.SamePlan(plan.Id, SitePages.FreePlanId))
+        if (plan.IsTheFreePlan)
         {
             return (true, $"Plan {plan.Id} is what people without an invitation code start on, and go back to when a paid " +
                           "plan runs out. Change what it offers instead");

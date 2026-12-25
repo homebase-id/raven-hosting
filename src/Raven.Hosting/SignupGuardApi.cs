@@ -65,30 +65,20 @@ internal static class SignupGuardApi
             PlanGrantStore grants, TimeProvider time, ILogger<SignupGuardService> logger, CancellationToken stopped) =>
         {
             var plan = request.WithoutCode ? await plans.GetAsync(SitePages.FreePlanId) : null;
+            if (request.WithoutCode && plan == null)
+            {
+                logger.LogError("There is no '{free}' plan for {identity} to start on", SitePages.FreePlanId, request.Domain);
+            }
             if (!await guard.UseAsync(request.PassId, request.Domain, request.Server, stopped,
-                    plan != null ? [("plan", $"{plan.Name}, {plan.Storage}")] : null))
+                    plan != null ? [("plan", plan.NameAndStorage)] : null))
             {
                 return new GuardUseResponse(false);
             }
             if (plan == null)
             {
-                if (request.WithoutCode)
-                {
-                    logger.LogError("There is no '{free}' plan for {identity} to start on", SitePages.FreePlanId, request.Domain);
-                }
                 return new GuardUseResponse(true);
             }
-
-            // Never in the way of the signup, as with a code's plan
-            try
-            {
-                await grants.CreateAsync(request.Domain, plan, PlanGrantSource.Signup, $"signup:{Guid.NewGuid():N}", null,
-                    time.GetUtcNow().ToUnixTimeMilliseconds(), note: "Signed up without a code");
-            }
-            catch (Exception e) when (e is InvalidInvitationCodeRequestException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                logger.LogWarning(e, "Could not start {identity}'s subscription", request.Domain);
-            }
+            await grants.TryStartSignupAsync(request.Domain, plan, null, time.GetUtcNow().ToUnixTimeMilliseconds(), logger);
             return new GuardUseResponse(true, new GuardStartPlan(plan.Id, plan.QuotaBytes, plan.PublicWebPresence));
         });
 
@@ -100,7 +90,7 @@ internal static class SignupGuardApi
             await guard.UndoUseAsync(request.PassId, request.Domain, request.Server);
             if (DomainNames.Normalize(request.Domain) is { } identity)
             {
-                await grants.UndoSignupAsync(identity, "signup:");
+                await grants.UndoSignupAsync(identity, null);
             }
             return Results.NoContent();
         });

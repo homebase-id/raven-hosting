@@ -37,7 +37,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
         [
             ("code", code.Code), ("uses_left", $"{code.UsesLeft}"),
             ("code_from", string.IsNullOrEmpty(code.Owner) ? code.Source : $"{code.Owner} ({code.Source})"),
-            ("plan", plan != null ? $"{plan.Name}, {plan.Storage}" : code.PlanId ?? "none"),
+            ("plan", plan != null ? plan.NameAndStorage : code.PlanId ?? "none"),
         ]));
 
     public Task SignupFailedAsync(string code, string identity) => TryAsync(() =>
@@ -47,7 +47,7 @@ public class ChatNews(SignupGuardService guard, ChatAlerts chat, UpgradeOptions 
     public Task BoughtAsync(string identity, Plan plan, PlanPrice price, string paidBy, string? was) => TryAsync(() =>
         guard.NoteNewsAsync(GuardAlert.Purchase, identity,
         [
-            ("plan", $"{plan.Name}, {plan.Storage}"), ("price", price.Text), ("paid_by", paidBy switch
+            ("plan", plan.NameAndStorage), ("price", price.Text), ("paid_by", paidBy switch
             {
                 PaymentService.PaidBy => mollie.TestMode ? "a test card, no real payment" : "card",
                 InvoicePaidBy.TestCheckout => "the test checkout, no real payment",
