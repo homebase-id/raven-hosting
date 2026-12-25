@@ -176,11 +176,13 @@ public class SignupGuardTests
         Assert.That(await GetPageAsync(), Does.Contain($"Invitation code required on {InvitationCodeServer.Hosts[0]}").And.Not.Contain(Eu));
         await RequestAsync("sam.example");
         Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.True);
+        Assert.That(await PostAsync<GuardCheckResponse>("/check", new { ip = "20.0.0.1", server = Eu }), Is.EqualTo(new GuardCheckResponse("pass", true)));
         var page = await GetPageAsync();
         Assert.That(page, Does.Contain($"Invitation code required on {Eu}").And.Contain("Code required"), "listed once someone signs up there");
 
         await PostFormAsync($"{Page}/code", page, ("server", Eu), ("required", "false"));
         Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.False);
+        Assert.That(await PostAsync<GuardCheckResponse>("/check", new { ip = "20.0.0.1", server = Eu }), Is.EqualTo(new GuardCheckResponse("pass", false)));
         page = await GetPageAsync();
         Assert.That(page, Does.Contain("Code optional").And.Contain("nothing holds back junk sign-ups"));
 

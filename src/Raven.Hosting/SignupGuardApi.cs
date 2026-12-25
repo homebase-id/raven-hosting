@@ -16,6 +16,10 @@ public record GuardUseRequest(string? PassId, string? Domain, string? Server);
 /// <param name="Answer">pass, busy or later</param>
 public record GuardAnswerResponse(string Answer, string? PassId = null, long? ExpiresAt = null);
 
+/// <param name="Answer">pass, busy or later</param>
+/// <param name="CodeRequired">Whether signing up on that server takes an invitation code, so its page asks once</param>
+public record GuardCheckResponse(string Answer, bool CodeRequired);
+
 public record GuardValidateResponse(bool Valid);
 
 public record GuardUseResponse(bool Used);
@@ -38,7 +42,9 @@ internal static class SignupGuardApi
             .WithMetadata(signupKey);
 
         guardApi.MapPost("/check", async (GuardCheckRequest request, SignupGuardService guard) =>
-            new GuardAnswerResponse(Text(await guard.CheckAsync(request.Ip, request.Server, request.PassId))));
+            new GuardCheckResponse(
+                Text(await guard.CheckAsync(request.Ip, request.Server, request.PassId)),
+                await guard.IsCodeRequiredAsync(request.Server)));
 
         guardApi.MapPost("/request", async (GuardPassRequest request, SignupGuardService guard, CancellationToken stopped) =>
         {
