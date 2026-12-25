@@ -21,7 +21,19 @@
         }
         @foreach (var price in Plan.Prices)
         {
-            <li><PriceLabel Plan="Plan" Price="price" /></li>
+            @if (ByTerm)
+            {
+                @* Marked with the choices it shows for, so the page's monthly or yearly choice hides the rest (site.css);
+                   a price standing in for a term the plan lacks says so, under that choice only *@
+                <li data-for="@ShownFor(price)"><PriceLabel Plan="Plan" Price="price" />@foreach (var months in StandsInFor(price))
+                    {
+                        <span class="only" data-note-for="@months">@OnlyText(price)</span>
+                    }</li>
+            }
+            else
+            {
+                <li><PriceLabel Plan="Plan" Price="price" /></li>
+            }
         }
     </ul>
     <div class="choice">
@@ -58,6 +70,33 @@
 
     /// <summary>The button, when it is not the owner's plan and they can choose it; none leaves the place empty</summary>
     [Parameter] public RenderFragment? Action { get; set; }
+
+    /// <summary>
+    /// Whether the page has a monthly or yearly choice above the cards (<see cref="PlanList"/>): each price is then
+    /// shown under one choice or both, or neither for a term that is not monthly or yearly when the plan has those
+    /// </summary>
+    [Parameter] public bool ByTerm { get; set; }
+
+    /// <summary>The terms the choice offers: monthly and yearly</summary>
+    private static readonly int[] Choices = [1, 12];
+
+    // The price shown under a choice: the plan's price for that term, or else the one nearest it, shorter first
+    private PlanPrice? ShownUnder(int months) => Plan.PriceFor(months) ??
+        Plan.Prices.OrderBy(p => Math.Abs(p.Months - months)).ThenBy(p => p.Months).FirstOrDefault();
+
+    // "1 12", "1", "12", or "" for a price shown under neither choice
+    private string ShownFor(PlanPrice price) => string.Join(" ", Choices.Where(m => ShownUnder(m) == price));
+
+    // The choices this price is shown under though it is not that term
+    private IEnumerable<int> StandsInFor(PlanPrice price) =>
+        Choices.Where(m => price.Months != m && ShownUnder(m) == price);
+
+    private static string OnlyText(PlanPrice price) => price.Months switch
+    {
+        1 => "Monthly only",
+        12 => "Yearly only",
+        _ => $"Every {price.Per} only",
+    };
 
     private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
 }

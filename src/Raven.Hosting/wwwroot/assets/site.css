@@ -1133,6 +1133,76 @@ main.frame {
   white-space: nowrap;
 }
 
+/*
+ * Monthly or yearly, above the plan cards: two radio buttons as one pill, the chosen half in Ember Tint. Each price on
+ * a card says which choices it shows under (data-for); the other term's prices are hidden. A browser without :has()
+ * shows every price, as before there was a choice.
+ */
+.term-toggle {
+  display: inline-flex;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0 0 1.5rem;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+}
+
+.term-toggle label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 1.1rem;
+  border-radius: 999px;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+/* The radio button itself unseen but still there to click, tab to and arrow between */
+.term-toggle input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.term-toggle label:has(input:checked) {
+  background: var(--ember-tint);
+  color: var(--ember-deep);
+}
+
+.term-toggle label:has(input:focus-visible) {
+  outline: 2px solid var(--ember);
+  outline-offset: 2px;
+}
+
+.term-toggle .save {
+  background: var(--paper);
+}
+
+#plans:has(#term-1:checked) .prices li[data-for]:not([data-for~="1"]),
+#plans:has(#term-12:checked) .prices li[data-for]:not([data-for~="12"]) {
+  display: none;
+}
+
+/* "Yearly only" under a price standing in for the term chosen, which its plan does not have */
+.only {
+  display: none;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+#plans:has(#term-1:checked) .only[data-note-for="1"],
+#plans:has(#term-12:checked) .only[data-note-for="12"] {
+  display: block;
+}
+
 /* How to pay: each term a white choice; the chosen one in Ember Tint with an Ember Deep border */
 
 /* min-width: a fieldset is otherwise never narrower than its content, and sticks out of the card on a phone */
