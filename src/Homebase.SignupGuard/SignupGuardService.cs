@@ -355,10 +355,30 @@ public sealed partial class SignupGuardService
         Raise(changes.Select(c => c.Setting == ModeName
             ? new GuardAlert("mode_changed", [("mode", c.NewValue), ("by", by)])
             : new GuardAlert("limit_changed",
-                [("limit", c.Setting), ("old", Shown(c, c.OldValue)), ("new", Shown(c, c.NewValue)), ("by", by)])).Concat(alerts));
+                [("limit", c.Setting), ("old", Shown(c, c.OldValue)), ("new", Shown(c, c.NewValue)), ("by", by), .. Servers(c)])).Concat(alerts));
         return changes;
 
-        // Of a list only how long it is: alerts never have anyone's address in them, and the admin page has the rest
+        // A list of servers also says which were added and taken off: they are the identity hosts, nobody's own
+        static IEnumerable<(string, string)> Servers(SettingChange change)
+        {
+            if (change.Setting is not (UncountedName or CodeOptionalName))
+            {
+                yield break;
+            }
+            var old = Listed(change.OldValue);
+            var now = Listed(change.NewValue);
+            if (now.Except(old).ToList() is { Count: > 0 } added)
+            {
+                yield return ("added", string.Join(",", added));
+            }
+            if (old.Except(now).ToList() is { Count: > 0 } removed)
+            {
+                yield return ("removed", string.Join(",", removed));
+            }
+        }
+        static string[] Listed(string value) => value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        // Of a list of addresses only how long it is: alerts never have anyone's address in them, and the admin page has the rest
         static string Shown(SettingChange change, string value) => value == "" ? "none"
             : new GuardLimits().All.Any(l => l.Name == change.Setting) ? value
             : $"{value.Split('\n').Length}_listed";

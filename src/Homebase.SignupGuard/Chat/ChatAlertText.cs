@@ -23,7 +23,11 @@ internal static class ChatAlertText
             "hourly_cap_full" => Cap("The hourly sign-up cap is full"),
             "mode_changed" => $"**The sign-up guard is now {(Field("mode") == "on" ? "on" : "in Watch only")}**\nChanged by {Plain(Field("by"))}.",
             "limit_changed" => $"**Sign-up guard: {Plain(GuardSettingNames.Name(Field("limit")))} changed**\n" +
-                $"{Plain(GuardSettingNames.Value(Field("limit"), Field("old")))} → **{Plain(GuardSettingNames.Value(Field("limit"), Field("new")))}**" +
+                (fields.ContainsKey("added") || fields.ContainsKey("removed")
+                    ? (Field("limit") == "code_optional_servers"
+                        ? Listed("added", "Code now optional on") + Listed("removed", "Code required again on")
+                        : Listed("added", "Added") + Listed("removed", "Taken off"))[1..]
+                    : $"{Plain(GuardSettingNames.Value(Field("limit"), Field("old")))} → **{Plain(GuardSettingNames.Value(Field("limit"), Field("new")))}**") +
                 About(Field("limit")) + $"\nChanged by {Plain(Field("by"))}",
             "limit_reset" => Field("limit") == "addresses"
                 ? $"**Sign-up guard: addresses cleared**{About("addresses")}\nCleared by {Plain(Field("by"))}"
@@ -65,6 +69,8 @@ internal static class ChatAlertText
             fields.TryGetValue(name, out var value) ? $"{icon} **{title}: {Plain(value)}**" : $"{icon} **{title}**";
         string Line(string label, string name, string after = "") =>
             fields.TryGetValue(name, out var value) ? $"\n{label}: {Plain(value)}{after}" : "";
+        string Listed(string name, string label) =>
+            fields.TryGetValue(name, out var list) ? $"\n{label}: **{Plain(list.Replace(",", ", "))}**" : "";
         static string About(string setting) =>
             GuardSettingNames.Description(setting) is { Length: > 0 } description ? $"\n{Plain(description)}" : "";
         string Link() => fields.TryGetValue("link", out var link) ? $"\n{link}" : "";
