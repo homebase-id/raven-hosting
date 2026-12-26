@@ -130,7 +130,7 @@ public class SettingsAndAlertTests : GuardTestBase
         await Given(10, Scattered, Na);
         Assert.That(Alerts("daily_cap_half"), Is.EqualTo(new[]
         {
-            $"SIGNUP_GUARD_ALERT event=daily_cap_half count=2 cap=4 region={Na}:2 top_network=AS64500:2",
+            $"SIGNUP_GUARD_ALERT event=daily_cap_half count=2 cap=4 region={Na}:2 top_network=AS64500:2 top_network_name=\"ISP (AS64500)\" top_network_count=2",
         }));
         Assert.That(Alerts("daily_cap_full"), Has.Count.EqualTo(1));
 

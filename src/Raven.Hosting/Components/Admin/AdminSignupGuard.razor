@@ -6,11 +6,11 @@
     <section class="panel">
         <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
-                <p class="font-heading text-xl font-bold @(On ? "text-green" : "text-amber-700")">@(On ? "On" : "Watch only")</p>
+                <p class="font-heading text-xl font-bold">Refusing sign-ups: <span class="@(On ? "text-green" : "text-amber-700")">@(On ? "on" : "off")</span></p>
                 <p class="mt-1 text-sm text-muted">
                     @(On
-                        ? "Sign-ups over a limit are refused."
-                        : "Sign-ups are counted and alerts sent, but nobody is refused.")
+                        ? "Anyone over a limit below is turned away."
+                        : "Nobody is turned away. Sign-ups are still counted against the limits, and the alerts still go out, so you can see what it would refuse.")
                 </p>
                 @if (!On && !Settings.Limits.AllSet)
                 {
@@ -33,7 +33,7 @@
         <p class="mb-4 text-sm text-muted">Where this is off, people can sign up without a code. They start on the <a class="link" href="@AdminPages.PlanUrl(SitePages.FreePlanId)">free plan</a>, with what it offers then. A code they do enter must still be valid.</p>
         @if (!On && Settings.CodeOptionalServers.Count > 0)
         {
-            <p class="mb-4 text-sm text-amber-700">The guard is in Watch only, so nothing holds back junk sign-ups where no code is required.</p>
+            <p class="mb-4 text-sm text-amber-700">Refusing sign-ups is off (at the top of this page), so where the code is optional nothing stops someone creating identities in bulk.</p>
         }
         @foreach (var server in Servers)
         {
@@ -184,7 +184,7 @@
         : null;
     private string ConfirmOptional => On
         ? "return confirm('Let people sign up there without an invitation code?')"
-        : "return confirm('Let people sign up there without an invitation code? The guard is in Watch only, so nothing will hold back junk sign-ups.')";
+        : "return confirm('Let people sign up there without an invitation code? Refusing sign-ups is off, so nothing will stop someone creating identities in bulk.')";
     private SignupGuardForm Shown => Typed ?? SignupGuardForm.Of(Settings);
     private SignupGuardForm Was => Typed?.Was ?? SignupGuardForm.Of(Settings);
 

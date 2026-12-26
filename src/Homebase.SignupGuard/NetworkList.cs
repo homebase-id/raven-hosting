@@ -13,9 +13,11 @@ public sealed class NetworkList
     private readonly UInt128[] _starts;
     private readonly UInt128[] _ends;
     private readonly long[] _networks;
+    private readonly Dictionary<long, string> _names;
 
-    private NetworkList(List<(UInt128 Start, UInt128 End, long Network)> ranges)
+    private NetworkList(List<(UInt128 Start, UInt128 End, long Network)> ranges, Dictionary<long, string> names)
     {
+        _names = names;
         ranges.Sort((a, b) => a.Start.CompareTo(b.Start));
         _starts = ranges.Select(r => r.Start).ToArray();
         _ends = ranges.Select(r => r.End).ToArray();
@@ -29,9 +31,10 @@ public sealed class NetworkList
     {
         // The whole list has some 580,000: growing to that would copy it over and over
         var ranges = new List<(UInt128, UInt128, long)>(600_000);
+        var names = new Dictionary<long, string>();
         while (reader.ReadLine() is { } line)
         {
-            var fields = line.Split('\t', 4);
+            var fields = line.Split('\t', 5);
             if (fields.Length < 3 || !IPAddress.TryParse(fields[0], out var start) ||
                 !IPAddress.TryParse(fields[1], out var end) ||
                 !long.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out var network))
@@ -41,9 +44,25 @@ public sealed class NetworkList
             if (network != 0)
             {
                 ranges.Add((Number(start), Number(end), network));
+                if (fields.Length == 5 && !names.ContainsKey(network) && Readable(fields[4]) is { } name)
+                {
+                    names[network] = name;
+                }
             }
         }
-        return new NetworkList(ranges);
+        return new NetworkList(ranges, names);
+    }
+
+    /// <summary>The provider's name, e.g. "AT&amp;T Enterprises, LLC" for 7018; null when the list has none</summary>
+    public string? NameOf(long network) => _names.GetValueOrDefault(network);
+
+    // "ATT-INTERNET4 - AT&T Enterprises, LLC": the part after the registry handle, when there is one
+    private static string? Readable(string description)
+    {
+        var name = description.Trim();
+        var dash = name.IndexOf(" - ", StringComparison.Ordinal);
+        name = dash > 0 && dash + 3 < name.Length ? name[(dash + 3)..].Trim() : name;
+        return name is "" or "Not routed" ? null : name;
     }
 
     /// <summary>The AS number; null when the address is nobody's</summary>

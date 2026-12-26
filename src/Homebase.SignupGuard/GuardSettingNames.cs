@@ -17,8 +17,13 @@ public static class GuardSettingNames
         ["uncounted_servers"] = ("Test servers", "Their sign-ups are never refused or counted"),
         ["code_optional_servers"] = ("Servers with codes optional", "People can sign up there without an invitation code"),
         ["addresses"] = ("Cleared addresses", "Their sign-ups so far stop counting towards the per-address, subnet and provider limits"),
-        ["mode"] = ("Mode", "On refuses sign-ups over a limit; Watch only counts and alerts"),
+        ["mode"] = ("Refusing sign-ups", "On turns away anyone over a limit; off only counts them"),
     };
+
+    /// <summary>The guard's mode as people read it, everywhere it is shown: "Refusing sign-ups is on: …"</summary>
+    public static string Refusing(bool on) => on
+        ? "Refusing sign-ups is on: anyone over a limit is turned away."
+        : "Refusing sign-ups is off: nobody is turned away, sign-ups are only counted.";
 
     /// <summary>e.g. "Hourly cap" for hourly_cap; the stored name itself for one not known here</summary>
     public static string Name(string setting) =>

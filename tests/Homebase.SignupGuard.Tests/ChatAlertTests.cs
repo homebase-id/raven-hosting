@@ -96,7 +96,7 @@ public class ChatAlertTests : GuardTestBase
         Assert.That(message.Group, Is.EqualTo(group));
         Assert.That(message.Recipients, Is.EqualTo(new[] { Frodo, Sam }));
         Assert.That(message.Text, Is.EqualTo("**The daily sign-up cap is full**\n200 of 200. " +
-                                             "By server: createme.eu.example 150, createme.na.example 50. Busiest network: AS64500 90."));
+                                             "By server: createme.eu.example 150, createme.na.example 50. Busiest provider: AS64500 90."));
         Assert.That((int)message.Metadata["fileMetadata"]!["appData"]!["fileType"]!, Is.EqualTo(7878));
         Assert.That((bool)message.Metadata["fileMetadata"]!["isEncrypted"]!, Is.True);
         Assert.That((bool)message.Metadata["fileMetadata"]!["allowDistribution"]!, Is.True);
