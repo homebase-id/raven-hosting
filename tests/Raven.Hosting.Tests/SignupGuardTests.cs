@@ -170,6 +170,57 @@ public class SignupGuardTests
     }
 
     [Test]
+    public async Task AnAdminMakesTheInvitationCodeOptionalOnOneServer()
+    {
+        await SignInAsync(admin: true);
+        Assert.That(await GetPageAsync(), Does.Contain($"Invitation code required on {InvitationCodeServer.Hosts[0]}").And.Not.Contain(Eu));
+        await RequestAsync("sam.example");
+        Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.True);
+        Assert.That(await PostAsync<GuardCheckResponse>("/check", new { ip = "20.0.0.1", server = Eu }), Is.EqualTo(new GuardCheckResponse("pass", true)));
+        var page = await GetPageAsync();
+        Assert.That(page, Does.Contain($"Invitation code required on {Eu}").And.Contain("Code required"), "listed once someone signs up there");
+
+        await PostFormAsync($"{Page}/code", page, ("server", Eu), ("required", "false"));
+        Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.False);
+        Assert.That(await PostAsync<GuardCheckResponse>("/check", new { ip = "20.0.0.1", server = Eu }), Is.EqualTo(new GuardCheckResponse("pass", false)));
+        page = await GetPageAsync();
+        Assert.That(page, Does.Contain("Code optional").And.Contain("nothing holds back junk sign-ups"));
+
+        // Saving the limits leaves it as it is
+        await PostFormAsync(Page, page, Limits);
+        Assert.That(await Guard.IsCodeRequiredAsync(Eu), Is.False);
+        await PostFormAsync($"{Page}/code", page, ("server", Eu), ("required", "true"));
+        Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.True);
+    }
+
+    [Test]
+    public async Task WithoutACodeTheyStartOnTheFreePlanAsItIsThen()
+    {
+        using var admin = _server.ClientWithKey(InvitationCodeServer.CreateKey);
+        async Task<List<PlanGrant>> PlansOfAsync(string identity) =>
+            (await admin.GetFromJsonAsync<List<PlanGrant>>($"/api/v1/plans/grants/?identity={identity}"))!;
+        (await admin.PatchAsJsonAsync("/api/v1/plans/free", new { quotaBytes = 5L << 30, publicWebPresence = false })).EnsureSuccessStatusCode();
+        var use = new { domain = "sam.example", server = Eu, withoutCode = true };
+
+        Assert.That(await PostAsync<GuardUseResponse>("/use", use),
+            Is.EqualTo(new GuardUseResponse(true, new GuardStartPlan("free", 5L << 30, false))));
+        var plan = (await PlansOfAsync("sam.example")).Single();
+        Assert.That((plan.PlanId, plan.QuotaBytes, plan.Source), Is.EqualTo(("free", (long?)5L << 30, PlanGrantSource.Signup)));
+
+        Assert.That((await PostAsync<GuardUseResponse>("/use", new { domain = "pippin.example", server = Eu })).Plan, Is.Null, "their code says");
+        Assert.That(await PlansOfAsync("pippin.example"), Is.Empty);
+
+        // Another sign-up for the name failed, one with a code
+        (await _host.PostAsJsonAsync(Root + "/undo-use", new { domain = "sam.example", server = Eu })).EnsureSuccessStatusCode();
+        Assert.That(await PlansOfAsync("sam.example"), Has.Count.EqualTo(1));
+
+        // Their sign-up failed
+        (await _host.PostAsJsonAsync(Root + "/undo-use", use)).EnsureSuccessStatusCode();
+        Assert.That(await PlansOfAsync("sam.example"), Is.Empty);
+        Assert.That((await admin.DeleteAsync("/api/v1/plans/free")).StatusCode, Is.EqualTo(HttpStatusCode.Conflict), "it is always there");
+    }
+
+    [Test]
     public async Task ARefusedFormComesBackAsItWasTyped()
     {
         await SignInAsync(admin: true);

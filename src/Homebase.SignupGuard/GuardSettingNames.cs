@@ -15,6 +15,7 @@ public static class GuardSettingNames
         ["network_per_day"] = ("Per provider, daily", "Most from one internet or hosting provider in any 24 hours"),
         ["trusted_ips"] = ("Trusted IP addresses", "Skip the per-address, subnet and provider limits, never the two caps"),
         ["uncounted_servers"] = ("Test servers", "Their sign-ups are never refused or counted"),
+        ["code_optional_servers"] = ("Servers with codes optional", "People can sign up there without an invitation code"),
         ["addresses"] = ("Cleared addresses", "Their sign-ups so far stop counting towards the per-address, subnet and provider limits"),
         ["mode"] = ("Mode", "On refuses sign-ups over a limit; Watch only counts and alerts"),
     };
@@ -39,7 +40,7 @@ public static class GuardSettingNames
         : value.EndsWith("_listed", StringComparison.Ordinal) && int.TryParse(value[..^"_listed".Length], out var count)
             ? Stored(setting) switch
             {
-                "uncounted_servers" => count == 1 ? "1 server" : $"{count} servers",
+                "uncounted_servers" or "code_optional_servers" => count == 1 ? "1 server" : $"{count} servers",
                 _ => count == 1 ? "1 address" : $"{count} addresses",
             }
             : value;

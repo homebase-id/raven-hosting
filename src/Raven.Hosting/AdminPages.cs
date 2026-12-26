@@ -62,6 +62,7 @@ public record SubscriptionRow(PlanGrant Grant, string PlanName, Entitlement Enti
         PlanGrantSource.Purchase => Paid != null ? $"Paid {Paid.Price.Text}" : "Paid",
         PlanGrantSource.Group => Paid != null ? $"On {Paid.Owner}'s plan" : "On a group plan",
         PlanGrantSource.Code => "Free, from a code",
+        PlanGrantSource.Signup => "Free, signed up without a code",
         PlanGrantSource.Expiry => "Free, after a paid plan ran out",
         _ => "Free, from an admin",
     };
@@ -1087,6 +1088,28 @@ public static class AdminPages
             }
         });
 
+        admin.MapPost("/signup-guard/code", async (HttpContext context, IFormCollection form, SignupGuardService guard,
+            PlanStore plans) =>
+        {
+            var required = form["required"] != "false";
+            if (!required && await plans.GetAsync(SitePages.FreePlanId) == null)
+            {
+                return Back($"{Root}/signup-guard",
+                    error: $"Make a plan with the Id '{SitePages.FreePlanId}' first: it is what people without a code start on.");
+            }
+            try
+            {
+                await guard.SetCodeRequiredAsync(form["server"], required, Who(context));
+                return Back($"{Root}/signup-guard", done: required
+                    ? "Signing up there takes an invitation code."
+                    : "People can sign up there without an invitation code.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
         admin.MapPost("/signup-guard/reset", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
         {
             try
@@ -1231,6 +1254,7 @@ public static class AdminPages
             Settings = await guard.GetSettingsAsync(),
             Use = await guard.UseOfLimitsAsync(),
             Changes = await guard.ChangesAsync(),
+            Servers = context.RequestServices.GetRequiredService<PlanHosts>().Hosts.Union(await guard.ServersAsync()).Order().ToList(),
             Chat = await context.RequestServices.GetRequiredService<ChatAlerts>().StatusAsync(),
             Typed = typed,
         }, error, error == null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest);
@@ -1247,6 +1271,11 @@ public static class AdminPages
         if (await plans.GetAsync(id) is not { } plan)
         {
             return (false, null);
+        }
+        if (plan.IsTheFreePlan)
+        {
+            return (true, $"Plan {plan.Id} is what people without an invitation code start on, and go back to when a paid " +
+                          "plan runs out. Change what it offers instead");
         }
 
         var codesUsing = await codes.CountWithPlanAsync(plan.Id);

@@ -43,6 +43,12 @@ public record Plan(
     /// <summary>The quota as people read it, e.g. "1 TB"</summary>
     public string Storage => StorageSize.Format(QuotaBytes);
 
+    /// <summary>The plan and its storage as the news tells it: "Free, 5 GB"</summary>
+    public string NameAndStorage => $"{Name}, {Storage}";
+
+    /// <summary>Whether it is the one people without a code start on, and go back to when a paid plan runs out</summary>
+    public bool IsTheFreePlan => UpgradePage.SamePlan(Id, SitePages.FreePlanId);
+
     public PlanPrice? PriceFor(int? months) => Prices.FirstOrDefault(p => p.Months == months);
 
     /// <summary>

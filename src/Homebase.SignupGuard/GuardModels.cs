@@ -52,11 +52,13 @@ public sealed record GuardLimits(
 /// <param name="TrustedIps">Addresses or ranges (203.0.113.0/24) that skip the address, subnet and network limits,
 /// never the two caps</param>
 /// <param name="UncountedServers">Identity hosts whose sign-ups are test ones: always let through, never counted</param>
+/// <param name="CodeOptionalServers">Identity hosts where people can sign up without an invitation code</param>
 public sealed record GuardSettings(
     GuardMode Mode,
     GuardLimits Limits,
     IReadOnlyList<string> TrustedIps,
-    IReadOnlyList<string> UncountedServers);
+    IReadOnlyList<string> UncountedServers,
+    IReadOnlyList<string> CodeOptionalServers);
 
 public sealed record SettingChange(long ChangedAt, string ChangedBy, string Setting, string OldValue, string NewValue);
 
