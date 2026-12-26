@@ -29,7 +29,7 @@ public class SettingsAndAlertTests : GuardTestBase
         Assert.That(await Guard.IsCodeRequiredAsync("createme.eu.example"), Is.False);
         Assert.That(await Guard.IsCodeRequiredAsync("createme.na.example"), Is.True, "each server has its own");
         Assert.That(await Guard.ServersAsync(), Does.Contain("createme.eu.example"));
-        Assert.That(Logged.Lines, Does.Contain("SIGNUP_GUARD_ALERT event=limit_changed limit=code_optional_servers old=none new=1_listed by=frodo.example"));
+        Assert.That(Logged.Lines, Does.Contain("SIGNUP_GUARD_ALERT event=limit_changed limit=code_optional_servers old=none new=1_listed by=frodo.example added=createme.eu.example"));
         Assert.That(await Guard.SetCodeRequiredAsync("createme.eu.example", required: false, "frodo.example"), Is.Empty, "it is already");
 
         await Guard.SetCodeRequiredAsync("createme.eu.example", required: true, "frodo.example");
