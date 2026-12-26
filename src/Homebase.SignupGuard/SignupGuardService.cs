@@ -61,6 +61,13 @@ public sealed partial class SignupGuardService
     /// <summary>The list network limits look addresses up in; until there is one, that limit is skipped</summary>
     public void UseNetworks(NetworkList networks) => _networks = networks;
 
+    /// <summary>"AT&amp;T Enterprises, LLC (AS7018)" for AS7018, as people read it; as it is without the list or a name</summary>
+    public string NetworkName(string network) =>
+        network.StartsWith("AS", StringComparison.Ordinal) && long.TryParse(network[2..], out var number) &&
+        _networks?.NameOf(number) is { } name
+            ? $"{name} ({network})"
+            : network;
+
     //
     // Sign-up
     //
@@ -526,7 +533,8 @@ public sealed partial class SignupGuardService
                 ? (null, (int)await CountAsync(connection, now, rule, withOver: withOver))
                 : (await TopAsync(connection, rule.Column, 1, now, rule, withTrusted: false, withOver))
                     .Select(t => ((string?)t.Who, t.Count)).FirstOrDefault();
-            uses.Add(new LimitUse(name, count, who, over.GetValueOrDefault(name)));
+            uses.Add(new LimitUse(name, count, rule.Column == "network" && who != null ? NetworkName(who) : who,
+                over.GetValueOrDefault(name)));
         }
         return uses;
     }
@@ -859,7 +867,7 @@ public sealed partial class SignupGuardService
     // Alerts
     //
 
-    private static async Task AddAlertsAsync(SqliteConnection connection,
+    private async Task AddAlertsAsync(SqliteConnection connection,
         GuardSettings settings, VisitorAddress visitor, long now, List<GuardAlert> alerts)
     {
         if (!settings.Limits.AllSet && await IsDueAsync(connection, "not_configured", Day, now))
@@ -877,7 +885,7 @@ public sealed partial class SignupGuardService
         await AddCapAlertsAsync(connection, settings, now, alerts);
     }
 
-    private static async Task AddCapAlertsAsync(SqliteConnection connection, GuardSettings settings, long now,
+    private async Task AddCapAlertsAsync(SqliteConnection connection, GuardSettings settings, long now,
         List<GuardAlert> alerts)
     {
         await CapAsync("daily_cap", settings.Limits.DailyCap);
@@ -907,6 +915,9 @@ public sealed partial class SignupGuardService
                 [
                     ("count", $"{count}"), ("cap", $"{max}"),
                     ("region", await TopTextAsync("server", 10, rule)), ("top_network", await TopTextAsync("network", 1, rule)),
+                    .. (await TopAsync(connection, "network", 1, now, rule, withTrusted: true)) is [var (network, _)]
+                        ? new[] { ("top_network_name", NetworkName(network)) }
+                        : [],
                 ]));
             }
         }

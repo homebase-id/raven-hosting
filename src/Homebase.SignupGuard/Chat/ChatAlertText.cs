@@ -21,7 +21,9 @@ internal static class ChatAlertText
             "daily_cap_full" => Cap("The daily sign-up cap is full"),
             "hourly_cap_half" => Cap("Sign-ups in the last hour reached half the hourly cap"),
             "hourly_cap_full" => Cap("The hourly sign-up cap is full"),
-            "mode_changed" => $"**The sign-up guard is now {(Field("mode") == "on" ? "on" : "in Watch only")}**\nChanged by {Plain(Field("by"))}.",
+            "mode_changed" => $"**Sign-up guard: refusing sign-ups is now {(Field("mode") == "on" ? "on" : "off")}**\n" +
+                (Field("mode") == "on" ? "Anyone over a limit is turned away." : "Nobody is turned away; sign-ups are only counted.") +
+                $"\nChanged by {Plain(Field("by"))}",
             "limit_changed" => $"**Sign-up guard: {Plain(GuardSettingNames.Name(Field("limit")))} changed**\n" +
                 (fields.ContainsKey("added") || fields.ContainsKey("removed")
                     ? (Field("limit") == "code_optional_servers"
@@ -55,7 +57,7 @@ internal static class ChatAlertText
             GuardAlert.DailySummary =>
                 (Field("status") == "ok" ? "✅ **All is well**" : $"⚠️ **Needs a look:** {string.Join(", ", Field("problems").Split(',').Select(Problem))}") +
                 $"\nYesterday: **{New()}**, the day before {Plain(Field("before"))}. {Servers()}{Over()}" +
-                (Field("mode") == "on" ? "" : "\nThe guard is in Watch only."),
+                (Field("mode") == "on" ? "" : "\nRefusing sign-ups is off."),
             GuardAlert.WeeklySummary =>
                 $"📊 **Last week: {New()}**\nThe week before: {Plain(Field("before"))}. {Servers()}{Over()}" +
                 (Field("busiest_day") == "none" ? "" : $"\nBusiest day: {Plain(Field("busiest_day"))}, with {Plain(Field("busiest_day_new"))}."),
@@ -94,7 +96,9 @@ internal static class ChatAlertText
         string Cap(string title) =>
             $"**{title}**\n{Plain(Field("count"))} of {Plain(Field("cap"))}. " +
             $"By server: {Plain(Field("region").Replace(",", ", ").Replace(":", " "))}. " +
-            $"Busiest network: {Plain(Field("top_network").Replace(":", " "))}.";
+            (fields.TryGetValue("top_network_name", out var provider)
+                ? $"Busiest provider: {Plain(provider)}, with {Plain(Field("top_network").Split(':').Last())}."
+                : $"Busiest provider: {Plain(Field("top_network").Replace(":", " "))}.");
     }
 
     // A name with markdown in it (mode_changed) is shown as it is

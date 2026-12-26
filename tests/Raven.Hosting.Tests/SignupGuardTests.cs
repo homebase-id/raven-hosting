@@ -149,7 +149,7 @@ public class SignupGuardTests
     {
         await SignInAsync(admin: true);
         var page = await GetPageAsync();
-        Assert.That(page, Does.Contain("Watch only").And.Contain("first set and save every limit").And.Contain(SwitchOff));
+        Assert.That(page, Does.Contain("Refusing sign-ups: <span class=\"text-amber-700\">off</span>").And.Contain("first set and save every limit").And.Contain(SwitchOff));
 
         var saved = await PostFormAsync(Page, page,
             [.. Limits, ("trusted_ips", "203.0.113.0/24\r\n20.0.0.9\r\n"), ("uncounted_servers", "Bleeding.example")]);
@@ -184,7 +184,7 @@ public class SignupGuardTests
         Assert.That((await PostAsync<GuardCodeResponse>("/invitation-code", new { server = Eu })).Required, Is.False);
         Assert.That(await PostAsync<GuardCheckResponse>("/check", new { ip = "20.0.0.1", server = Eu }), Is.EqualTo(new GuardCheckResponse("pass", false)));
         page = await GetPageAsync();
-        Assert.That(page, Does.Contain("Code optional").And.Contain("nothing holds back junk sign-ups"));
+        Assert.That(page, Does.Contain("Code optional").And.Contain("nothing stops someone creating identities in bulk"));
 
         // Saving the limits leaves it as it is
         await PostFormAsync(Page, page, Limits);
@@ -312,7 +312,7 @@ public class SignupGuardTests
         await PostFormAsync($"{ChatPage}/enabled", page, ("enabled", "true"));
         await TurnOnAsync();
         Assert.That(() => _server.ChatIdentity.Messages.Select(m => m.Text),
-            Has.Some.Contain("The sign-up guard is now on").After(5000, 50));
+            Has.Some.Contain("refusing sign-ups is now on").After(5000, 50));
         Assert.That(await GetPageAsync(), Does.Contain($"by {Alerts}."));
 
         await PostFormAsync($"{ChatPage}/disconnect", page);

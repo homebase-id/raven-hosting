@@ -1079,8 +1079,8 @@ public static class AdminPages
             {
                 await guard.ChangeSettingsAsync(s => s with { Mode = on ? GuardMode.On : GuardMode.WatchOnly }, Who(context));
                 return Back($"{Root}/signup-guard", done: on
-                    ? "The guard is on: sign-ups over a limit are refused."
-                    : "Watch only: nobody is refused.");
+                    ? "Refusing sign-ups is on: anyone over a limit is turned away."
+                    : "Refusing sign-ups is off: nobody is turned away.");
             }
             catch (InvalidGuardInputException e)
             {

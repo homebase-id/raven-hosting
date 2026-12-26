@@ -17,7 +17,7 @@ public static class GuardSettingNames
         ["uncounted_servers"] = ("Test servers", "Their sign-ups are never refused or counted"),
         ["code_optional_servers"] = ("Servers with codes optional", "People can sign up there without an invitation code"),
         ["addresses"] = ("Cleared addresses", "Their sign-ups so far stop counting towards the per-address, subnet and provider limits"),
-        ["mode"] = ("Mode", "On refuses sign-ups over a limit; Watch only counts and alerts"),
+        ["mode"] = ("Refusing sign-ups", "On turns away anyone over a limit; off only counts them"),
     };
 
     /// <summary>e.g. "Hourly cap" for hourly_cap; the stored name itself for one not known here</summary>

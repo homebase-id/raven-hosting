@@ -23,9 +23,10 @@ public sealed record GuardAlert(string Event, IReadOnlyList<(string Name, string
     /// <summary>How it is going, not something to act on: it has a log marker of its own</summary>
     public bool IsReport => Event is DailySummary or WeeklySummary or Milestone;
 
-    /// <summary>event=daily_cap_half count=250 cap=500 ...</summary>
+    /// <summary>event=daily_cap_half count=250 cap=500 ...; a value with a space in it is in quotes</summary>
     public override string ToString() =>
-        string.Join(' ', Fields.Prepend(("event", Event)).Select(f => $"{f.Item1}={f.Item2}"));
+        string.Join(' ', Fields.Prepend(("event", Event)).Select(f =>
+            f.Item2.Contains(' ') ? $"{f.Item1}=\"{f.Item2.Replace("\"", "'")}\"" : $"{f.Item1}={f.Item2}"));
 }
 
 /// <summary>
