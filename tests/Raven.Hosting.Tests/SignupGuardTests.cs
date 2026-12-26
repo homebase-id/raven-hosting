@@ -312,7 +312,7 @@ public class SignupGuardTests
         await PostFormAsync($"{ChatPage}/enabled", page, ("enabled", "true"));
         await TurnOnAsync();
         Assert.That(() => _server.ChatIdentity.Messages.Select(m => m.Text),
-            Has.Some.Contain("refusing sign-ups is now on").After(5000, 50));
+            Has.Some.Contain("Refusing sign-ups is on").After(5000, 50));
         Assert.That(await GetPageAsync(), Does.Contain($"by {Alerts}."));
 
         await PostFormAsync($"{ChatPage}/disconnect", page);

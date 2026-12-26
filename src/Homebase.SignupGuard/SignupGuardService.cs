@@ -911,22 +911,20 @@ public sealed partial class SignupGuardService
             }
             if (await IsDueAsync(connection, alert, window, now))
             {
+                var network = await TopAsync(connection, "network", 1, now, rule, withTrusted: true);
                 alerts.Add(new GuardAlert(alert,
                 [
                     ("count", $"{count}"), ("cap", $"{max}"),
-                    ("region", await TopTextAsync("server", 10, rule)), ("top_network", await TopTextAsync("network", 1, rule)),
-                    .. (await TopAsync(connection, "network", 1, now, rule, withTrusted: true)) is [var (network, _)]
-                        ? new[] { ("top_network_name", NetworkName(network)) }
-                        : [],
+                    ("region", await TopTextAsync("server", 10, rule)), ("top_network", Text(network)),
+                    .. network is [var (who, n)] ? new[] { ("top_network_name", NetworkName(who)), ("top_network_count", $"{n}") } : [],
                 ]));
             }
         }
 
-        async Task<string> TopTextAsync(string column, int most, Rule rule)
-        {
-            var top = await TopAsync(connection, column, most, now, rule, withTrusted: true);
-            return top.Count == 0 ? "unknown" : string.Join(',', top.Select(t => $"{t.Who}:{t.Count}"));
-        }
+        async Task<string> TopTextAsync(string column, int most, Rule rule) =>
+            Text(await TopAsync(connection, column, most, now, rule, withTrusted: true));
+        static string Text(List<(string Who, int Count)> top) =>
+            top.Count == 0 ? "unknown" : string.Join(',', top.Select(t => $"{t.Who}:{t.Count}"));
     }
 
     // Whether to give this alert now, which notes that it was: at most once in the given time, across restarts

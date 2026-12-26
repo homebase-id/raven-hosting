@@ -203,7 +203,7 @@ public class ReportTests : GuardTestBase
             Is.EqualTo("✅ **All is well**\nYesterday: **42 new identities**, the day before 35. By server: eu 30, na 12. Over a limit: 3."));
         Assert.That(ChatAlertText.For(new GuardAlert("daily_summary",
             [("status", "check"), ("problems", "limits_not_set,chat_connection_ending"), ("mode", "watch_only"), ("new", "1"), ("before", "0"), ("region", "none"), ("over_limit", "0")])),
-            Is.EqualTo("⚠️ **Needs a look:** limits are not set, the chat connection ends soon\nYesterday: **1 new identity**, the day before 0. Over a limit: 0.\nRefusing sign-ups is off."));
+            Is.EqualTo("⚠️ **Needs a look:** limits are not set, the chat connection ends soon\nYesterday: **1 new identity**, the day before 0. Over a limit: 0.\nRefusing sign-ups is off: nobody is turned away, sign-ups are only counted."));
         Assert.That(ChatAlertText.For(new GuardAlert("milestone", [("reached", "100"), ("total", "103")])), Does.Contain("**100 new identities**"));
     }
 }

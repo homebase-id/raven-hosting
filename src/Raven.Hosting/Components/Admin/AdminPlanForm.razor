@@ -6,11 +6,7 @@
     <ChildContent>
         @if (Plan?.IsTheFreePlan == true)
         {
-            <p class="mb-6 rounded border-l-4 border-amber-400 bg-amber-50 p-3 text-sm">
-                <strong>This is the plan every free identity gets.</strong> Everyone who signs up without an invitation code starts
-                on it, and every paid plan that runs out falls back to it. The site finds it by its Id, <code>@SitePages.FreePlanId</code>,
-                so it cannot be deleted or replaced. Changes apply to new sign-ups.
-            </p>
+            <FreePlanNote />
         }
         <form method="post" action="@(Plan == null ? $"{AdminPages.Root}/plans/new" : AdminPages.PlanUrl(Plan.Id))" class="panel">
             <Csrf Admin="Admin" />
