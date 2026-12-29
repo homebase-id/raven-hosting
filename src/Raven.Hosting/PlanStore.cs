@@ -40,6 +40,9 @@ public record Plan(
     /// <summary>Whether it is for more than one identity, with its storage shared out between them</summary>
     public bool IsGroup => Seats > 1;
 
+    /// <summary>For sale at $0, for one person: the plan given for checking a card</summary>
+    public bool IsFreeWithCard => !IsGroup && Prices.Count > 0 && Prices.All(p => p.AmountCents == 0);
+
     /// <summary>The quota as people read it, e.g. "1 TB"</summary>
     public string Storage => StorageSize.Format(QuotaBytes);
 
@@ -192,6 +195,27 @@ public static class StorageSize
             }
         }
         return bytes == 1 ? "1 byte" : $"{bytes} bytes";
+    }
+
+    /// <summary>What a photo is taken to be, to say how many fit</summary>
+    public const long PhotoBytes = 4L << 20;
+
+    /// <summary>
+    /// How many photos fit, as a round number people can picture: "50,000", "1.5 million"; never more than do fit. Null
+    /// for less than 100
+    /// </summary>
+    public static string? Photos(long bytes)
+    {
+        var fit = bytes / PhotoBytes;
+        if (fit < 100)
+        {
+            return null;
+        }
+        var power = (long)Math.Pow(10, Math.Floor(Math.Log10(fit)));
+        var round = new[] { 7.5m, 5m, 4m, 3m, 2.5m, 2m, 1.5m, 1m }.Select(step => (long)(step * power)).First(n => n <= fit);
+        return round >= 1_000_000
+            ? (round / 1_000_000m).ToString("0.#", CultureInfo.InvariantCulture) + " million"
+            : round.ToString("N0", CultureInfo.InvariantCulture);
     }
 }
 

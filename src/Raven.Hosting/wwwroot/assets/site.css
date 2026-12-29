@@ -1222,10 +1222,32 @@ main.frame {
   display: block;
 }
 
-/*
- * The plans in sections (PlanSections): free, free with a card, then the paid ones, personal and family apart. The free
- * two are a band each, the width of the page: the storage figure, what it gives, then the price and the button.
- */
+/* The plans in sections (PlanSections): the free ones, then the paid ones, personal or family. All of it centered */
+.plan-sections {
+  text-align: center;
+}
+
+.plan-sections .card {
+  text-align: left;
+}
+
+@supports selector(:has(*)) {
+  body:has(.plan-sections) .site-header .frame:not(.topbar) {
+    display: block;
+    text-align: center;
+  }
+
+  body:has(.plan-sections) .intro {
+    margin-inline: auto;
+  }
+}
+
+.offer-small {
+  margin: 0.75rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .plan-sections > section {
   margin-top: 2.5rem;
 }
@@ -1233,14 +1255,6 @@ main.frame {
 .section-note {
   margin-bottom: 1rem;
   color: var(--muted);
-}
-
-.paid {
-  text-align: center;
-}
-
-.paid .card {
-  text-align: left;
 }
 
 /* Whom the paid plans are for: two big buttons, the chosen one filled, over the smaller monthly or yearly choice */
@@ -1340,43 +1354,6 @@ main.frame {
   box-sizing: border-box;
   width: 100%;
   text-align: center;
-}
-
-@media (min-width: 64rem) {
-  .plans.band {
-    display: block;
-  }
-
-  .plans.band .card {
-    grid-template-columns: 11rem 1fr 15rem;
-    grid-template-rows: auto auto 1fr;
-    column-gap: 2rem;
-  }
-
-  .plans.band .card + .card {
-    margin-top: 1rem;
-  }
-
-  .plans.band .card > * {
-    grid-column: 2;
-  }
-
-  .plans.band .card > .storage {
-    grid-column: 1;
-    grid-row: 1 / -1;
-  }
-
-  .plans.band .card > .prices {
-    grid-column: 3;
-    grid-row: 1;
-    font-size: 1.25rem;
-  }
-
-  .plans.band .card > .choice {
-    grid-column: 3;
-    grid-row: 2 / -1;
-    align-self: start;
-  }
 }
 
 /* Side by side as soon as there is room, their five parts lined up; a few cards stay the size of a card */

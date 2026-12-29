@@ -1,13 +1,17 @@
-@* A paid plan's card on the page in sections (PlanSections): its name and who it is for, the price, what it gives, then
+@* A plan's card on the page in sections (PlanSections): its name and who it is for, the price, what it gives, then
    the button. Every card has the same five parts in the same order, so on a desktop they line up *@
 <li class="@Classes">
     <h4>@Plan.Name</h4>
     <p class="description">@Plan.Description</p>
     <div class="offer-prices">
+        @if (Plan.Prices.Count == 0)
+        {
+            <p class="offer-price"><span class="amount">$0</span></p>
+        }
         @foreach (var price in Plan.Prices)
         {
             <p class="offer-price" data-for="@(ByTerm ? ShownFor(price) : null)">
-                <span class="amount">@price.MonthlyAmount</span>
+                <span class="amount">@(price.AmountCents == 0 ? "$0" : price.MonthlyAmount)</span>
                 @if (price.AmountCents > 0)
                 {
                     <text> / month</text>
@@ -41,17 +45,25 @@
             {
                 <p class="@(Fit.IsMore ? "fit more" : "fit")">@Fit.Note</p>
             }
-            @if (Fit?.CanChoose != false)
+            @if (Note != null)
+            {
+                <p class="offer-small">@Note</p>
+            }
+            @if (Action != null)
+            {
+                @Action
+            }
+            else if (Fit?.CanChoose != false && !IsStart)
             {
                 @* One button for each term, so the one chosen on the page is still chosen on the confirm page *@
                 @if (ByTerm && Plan.PriceFor(1) != null && Plan.PriceFor(12) != null)
                 {
-                    <a class="button" data-for="1" href="@ChooseUrl(1)">@ChooseText</a>
-                    <a class="button" data-for="12" href="@ChooseUrl(12)">@ChooseText</a>
+                    <a class="button" data-for="1" href="@ChooseUrl(1)">Choose @Plan.Name</a>
+                    <a class="button" data-for="12" href="@ChooseUrl(12)">Choose @Plan.Name</a>
                 }
                 else
                 {
-                    <a class="button" href="@ChooseUrl(null)">@ChooseText</a>
+                    <a class="button" href="@ChooseUrl(null)">Choose @Plan.Name</a>
                 }
             }
         }
@@ -67,6 +79,15 @@
 
     /// <summary>How it compares with what the owner has now; null for a visitor</summary>
     [Parameter] public PlanFit? Fit { get; set; }
+
+    /// <summary>The button, in place of choosing the plan</summary>
+    [Parameter] public RenderFragment? Action { get; set; }
+
+    /// <summary>Whether it is what everyone starts on, which nobody chooses</summary>
+    [Parameter] public bool IsStart { get; set; }
+
+    /// <summary>A line above the button</summary>
+    [Parameter] public string? Note { get; set; }
 
     /// <summary>Whether someone is signed in, and can go straight on to confirming it</summary>
     [Parameter] public bool SignedIn { get; set; }
@@ -96,8 +117,6 @@
 
     private string ChooseUrl(int? months) =>
         SignedIn ? UpgradePage.ConfirmUrl(Plan.Id, months) : SitePages.SignInFor(Plan.Id, months);
-
-    private string ChooseText => SignedIn ? $"Choose {Plan.Name}" : "Sign in to choose";
 
     private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
 }

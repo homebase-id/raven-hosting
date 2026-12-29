@@ -167,7 +167,8 @@ public static class VerifyPages
 
             return outcome switch
             {
-                CardCheckOutcome.Verified => Results.Redirect(Root),
+                // On to the plan they were choosing, if that is what they verified for; or that they are verified
+                CardCheckOutcome.Verified => Results.Redirect(UpgradePage.Verified),
                 CardCheckOutcome.Waiting => UpgradePage.Message(StatusCodes.Status202Accepted, "Checking your card",
                     "Your bank has yet to answer, which usually takes a minute. Nothing is charged.", "Check again",
                     $"{Root}/done?check={found.Id}"),

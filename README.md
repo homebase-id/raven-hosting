@@ -300,9 +300,9 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
 - **`/pricing`**: the same plans, prices and comparison on a page of their own, linked as **Pricing** in every header.
   No sign-in needed; `/upgrade` sends a visitor here.
 - **`/pricing-preview`**: a proposal for `/pricing`, on the real plans. Nothing links to it, and it is kept out of search
-  engines, but anyone with the address can open it. Free, then the plans for sale at $0 (free with a card), then the paid ones,
+  engines, but anyone with the address can open it. Free beside the plans for sale at $0 (free with a card), then the paid ones,
   either personal or family (`?for=family` opens on those), with a monthly or yearly choice that goes along to the confirm
-  page (`months`).
+  page (`months`). Each group has its own recommended plan: the first marked so, or for an owner the next size up in their own group.
 - **`/sign-in?plan=<id>`**: a box for the identity, sent to `/upgrade?id=<identity>&plan=<id>`, which signs them in
   (below) and then goes straight to confirming that plan. The plan rides along in a short cookie on `/upgrade`.
 - **`/account`** ("Your plan" in the header, for someone signed in; `/sign-in?next=account` and back otherwise): their
@@ -453,6 +453,8 @@ An owner whose plan gives no public home page can have one by verifying with a c
   sent as it changes (`POST /account/verify/keep`), as Mollie's own button sends nothing of the page's. A check is given up
   on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
   card fingerprint.
+- **A plan for sale at $0** (free with a card) is only given once they are verified, or have a public page already:
+  confirming it sends them to verify first, then back to the plan.
 - **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an
   admin gives, and the other people on a group plan do not count.
 - **Verified**, the identity gets the public home page [add-on](#admin-pages) (`added_by` `verification`), which outlives

@@ -123,6 +123,16 @@ public class VerificationService(
         await StateAsync(identity, now) == VerifyState.Offered;
 
     /// <summary>
+    /// Whether they must verify before a plan that is free with a card (<see cref="Plan.IsFreeWithCard"/>), which would
+    /// otherwise give a public page with no card checked. Not someone who has a page already; and one blocked, or whose
+    /// host does not say, does not get the plan either: the verify page tells them why
+    /// </summary>
+    /// <param name="now">What their host says they have; null when it was not asked or could not say</param>
+    public async Task<bool> MustVerifyForAsync(Plan plan, string identity, IdentityOnHost? now) =>
+        plan.IsFreeWithCard &&
+        await StateAsync(identity, now) is (VerifyState.Offered or VerifyState.Blocked or VerifyState.Unknown);
+
+    /// <summary>
     /// How someone verified stands; null when they are not. Buying being closed to them does not hide it: they were
     /// verified all the same.
     /// </summary>

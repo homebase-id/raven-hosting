@@ -101,7 +101,10 @@ public static class UpgradePage
 {
     public const string Root = "/upgrade";
 
-    // The plan chosen before signing in, kept across the trip to the identity and back
+    /// <summary>Where someone goes on from once a card check verified them</summary>
+    public const string Verified = Root + "/verified";
+
+    // The plan chosen before signing in, or before verifying with a card, kept across the trip there and back
     private const string NextPlanCookie = "raven_next_plan";
 
     /// <summary>
@@ -314,7 +317,7 @@ public static class UpgradePage
         // Step 2, confirm
         page.MapGet("/confirm", async (HttpContext context, string? plan, int? months, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess,
-            SubscriptionService subscriptions) =>
+            SubscriptionService subscriptions, VerificationService verifications) =>
         {
             if (!options.Enabled)
             {
@@ -346,6 +349,10 @@ public static class UpgradePage
             {
                 return TooSmall(chosen, fit);
             }
+            if (await verifications.MustVerifyForAsync(chosen, signedIn.Identity, located.Now))
+            {
+                return VerifyFirst(context, chosen, months);
+            }
 
             return Show<ConfirmPage>(new
             {
@@ -356,6 +363,18 @@ public static class UpgradePage
                 CanBuy = await purchaseAccess.CanBuyAsync(signedIn.Identity),
                 Owned = await subscriptions.OwnedByAsync(signedIn.Identity),
             });
+        });
+
+        // Verified with a card: on to the plan they were choosing, if there is one
+        page.MapGet("/verified", (HttpContext context, UpgradeOptions options) =>
+        {
+            if (!options.Enabled)
+            {
+                return Results.NotFound();
+            }
+            var next = context.Request.Cookies[NextPlanCookie];
+            context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
+            return Results.Redirect((NextPath(next) == null ? NextPlanUrl(next) : null) ?? VerifyPages.Root);
         });
 
         // Step 3, the checkout of the term chosen: Mollie's card form, or a test checkout while Mollie is off.
@@ -437,8 +456,8 @@ public static class UpgradePage
         page.MapPost("/checkout", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
             [FromForm] bool? useSaved, [FromForm] string? email, UpgradeOptions options, UpgradeSession session,
             PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions,
-            PaymentService payments, SavedCards savedCards, BillingStore billing, TimeProvider time,
-            ILogger<PaymentService> logger) =>
+            PaymentService payments, SavedCards savedCards, BillingStore billing, VerificationService verifications,
+            TimeProvider time, ILogger<PaymentService> logger) =>
         {
             if (!options.Enabled)
             {
@@ -476,6 +495,10 @@ public static class UpgradePage
                 return TooSmall(plan, fit);
             }
             signedIn = located.SignedIn ?? signedIn;
+            if (await verifications.MustVerifyForAsync(plan, signedIn.Identity, located.Now))
+            {
+                return VerifyFirst(context, plan, months);
+            }
 
             // A paid plan needs an email to reach its owner at; the checkout asks for it first
             if (price.AmountCents > 0 &&
@@ -802,6 +825,13 @@ public static class UpgradePage
     internal static RazorComponentResult Show<TPage>(IReadOnlyDictionary<string, object?> parameters,
         int status = StatusCodes.Status200OK)
         where TPage : IComponent => new RazorComponentResult<TPage>(parameters) { StatusCode = status };
+
+    // A plan that is free with a card: the card check first, then back to confirming the plan
+    private static IResult VerifyFirst(HttpContext context, Plan plan, int? months)
+    {
+        context.Response.Cookies.Append(NextPlanCookie, NextPlan(plan.Id, months), NextPlanCookieOptions());
+        return Results.Redirect(VerifyPages.Root);
+    }
 
     private static CookieOptions NextPlanCookieOptions() => new()
     {
