@@ -119,15 +119,17 @@ public sealed class FakeIdentityHosts : HttpMessageHandler
             identities[identity] = has;
         }
 
-        object answer = Old.Contains(host)
-            ? new { domain = identity, planId = has.PlanId }
-            : BeforeEmail.Contains(host)
-                ? new { domain = identity, planId = has.PlanId, quotaBytes = has.QuotaBytes, publicWebPresence = has.PublicWebPresence }
-                : new
-                {
-                    domain = identity, planId = has.PlanId, quotaBytes = has.QuotaBytes, publicWebPresence = has.PublicWebPresence,
-                    emailEnabled = has.EmailEnabled, emailAliasLimit = has.EmailAliasLimit,
-                };
+        var answer = new Dictionary<string, object?> { ["domain"] = identity, ["planId"] = has.PlanId };
+        if (!Old.Contains(host))
+        {
+            answer["quotaBytes"] = has.QuotaBytes;
+            answer["publicWebPresence"] = has.PublicWebPresence;
+            if (!BeforeEmail.Contains(host))
+            {
+                answer["emailEnabled"] = has.EmailEnabled;
+                answer["emailAliasLimit"] = has.EmailAliasLimit;
+            }
+        }
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer) };
     }
 }

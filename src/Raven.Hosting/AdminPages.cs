@@ -682,14 +682,10 @@ public static class AdminPages
                 var addOn = await addOns.AddAsync(found, kind, amount, Text(form["note"]), Day(form["endsOn"]), Who(context),
                     time.GetUtcNow().ToUnixTimeMilliseconds());
                 Log(context, "gave {Identity} add-on {AddOnId}: {AddOn}", found, addOn.Id, addOn.Description);
-                if (AddOnKind.IsSentToHosts(kind))
-                {
-                    var current = await service.ReapplyAsync(found);
-                    return current is { Status: PlanGrantStatus.Applied }
-                        ? Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description}, set on {current.Host}.")
-                        : Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} added; its host gets it with the plan.");
-                }
-                return Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} recorded.");
+                var current = await service.ReapplyAsync(found);
+                return current is { Status: PlanGrantStatus.Applied }
+                    ? Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description}, set on {current.Host}.")
+                    : Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} added; its host gets it with the plan.");
             }
             catch (InvalidInvitationCodeRequestException e)
             {
@@ -707,10 +703,7 @@ public static class AdminPages
                 return Back(SubscriptionUrl(found, "addons"), error: "That add-on is not active.");
             }
             Log(context, "took away {Identity}'s add-on {AddOnId}: {AddOn}", found, id, removed.Description);
-            if (AddOnKind.IsSentToHosts(removed.Kind))
-            {
-                await service.ReapplyAsync(found);
-            }
+            await service.ReapplyAsync(found);
             return Back(SubscriptionUrl(found, "addons"), done: $"{removed.Description} taken away.");
         });
 

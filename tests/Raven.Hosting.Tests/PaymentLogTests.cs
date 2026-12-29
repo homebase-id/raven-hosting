@@ -260,13 +260,8 @@ public class PaymentLogTests
 
     private async Task SignInAsAdminAsync(HttpClient browser)
     {
-        const string Admin = "frodo.dotyou.cloud";
-        _inner.IdentityHosts.Serve(InvitationCodeServer.Hosts[0], Admin, "free");
         _inner.IdentityHosts.Serve(InvitationCodeServer.Hosts[0], Sam, "free");
-        await Get<AdminStore>().AddAsync(Admin, 0);
-        var redirect = await browser.GetAsync($"/upgrade?id={Admin}&host={InvitationCodeServer.Hosts[0]}");
-        var callback = _inner.YouAuthIdentity.Authorize(redirect.Headers.Location!.ToString());
-        Assert.That((await browser.GetAsync(new Uri(callback).PathAndQuery)).StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
+        await _inner.SignInAsAdminAsync(browser, Get<AdminStore>());
     }
 
     [Test]

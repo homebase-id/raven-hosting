@@ -9,14 +9,13 @@ namespace Raven.Hosting.Tests;
 /// <summary>What an identity gets of email, its plan and add-ons together, and how the service gives it out</summary>
 public class AddOnTests
 {
-    private const string Frodo = "frodo.dotyou.cloud";
     private const string Sam = "sam.example";
 
     private static PlanGrant Grant(bool? publicEmail, int? emailAliases) => new(1, Sam, "free", 1, true, "admin", "r",
         "applied", null, null, 0, null, null, 0, 0, null, PublicEmail: publicEmail, EmailAliases: emailAliases);
 
-    private static AddOn Of(long id, string kind, long amount, bool active = true) =>
-        new(id, Sam, kind, amount, null, null, null, 0, active ? null : 1, null);
+    private static AddOn Of(long id, string kind, long amount) =>
+        new(id, Sam, kind, amount, null, null, null, 0, null, null);
 
     [Test]
     public void EmailIsThePlansOrTheLatestActiveAddOns()
@@ -50,10 +49,6 @@ public class AddOnTests
     }
 
     [Test]
-    public void EveryKindIsSentToTheHosts() =>
-        Assert.That(AddOnKind.All.Where(kind => !AddOnKind.IsSentToHosts(kind)), Is.Empty);
-
-    [Test]
     public async Task AnEmailAddOnGivenOrTakenAwayByAnAdminIsSetOnTheHostStraightAway()
     {
         await using var server = new InvitationCodeServer();
@@ -61,7 +56,7 @@ public class AddOnTests
         server.IdentityHosts.Serve(host, Sam);
         using var browser = server.Browser();
         await server.Services.GetRequiredService<PlanService>().GrantAsync(Sam, "free", null, null, null);
-        await SignInAsAdminAsync(server, browser);
+        await server.SignInAsAdminAsync(browser, server.Services.GetRequiredService<AdminStore>());
         const string Path = $"/admin/subscriptions/{Sam}/add-ons";
         async Task<string> PageAsync() => await browser.GetStringAsync($"/admin/subscriptions/{Sam}?tab=addons");
 
@@ -70,7 +65,7 @@ public class AddOnTests
 
         Assert.That((server.IdentityHosts.On(host, Sam)!.EmailEnabled, server.IdentityHosts.On(host, Sam)!.EmailAliasLimit),
             Is.EqualTo((true, 3)));
-        Assert.That(await PageAsync(), Does.Contain("3 email aliases").And.Not.Contain("ecorded only"));
+        Assert.That(await PageAsync(), Does.Contain("3 email aliases"));
 
         foreach (var addOn in await server.Services.GetRequiredService<AddOnStore>().ListAsync(Sam))
         {
@@ -125,14 +120,5 @@ public class AddOnTests
             Assert.That(answer.GetProperty("emailEnabled").GetBoolean(), Is.True);
             Assert.That(answer.GetProperty("emailAliasLimit").GetInt32(), Is.EqualTo(2));
         }
-    }
-
-    private static async Task SignInAsAdminAsync(InvitationCodeServer server, HttpClient browser)
-    {
-        server.IdentityHosts.Serve(InvitationCodeServer.Hosts[0], Frodo);
-        await server.Services.GetRequiredService<AdminStore>().AddAsync(Frodo, 0);
-        var redirect = await browser.GetAsync($"/upgrade?id={Frodo}&host={InvitationCodeServer.Hosts[0]}");
-        var callback = server.YouAuthIdentity.Authorize(redirect.Headers.Location!.ToString());
-        Assert.That((await browser.GetAsync(new Uri(callback).PathAndQuery)).StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
     }
 }

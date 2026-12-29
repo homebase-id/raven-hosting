@@ -20,9 +20,6 @@ public static class AddOnKind
     public const string EmailAliases = "email-aliases";
 
     public static readonly string[] All = [Storage, PublicWebPresence, PublicEmail, EmailAliases];
-
-    /// <summary>Whether the identity hosts are given it</summary>
-    public static bool IsSentToHosts(string kind) => kind is Storage or PublicWebPresence or PublicEmail or EmailAliases;
 }
 
 /// <summary>

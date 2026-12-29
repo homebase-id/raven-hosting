@@ -860,10 +860,6 @@
         <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm @(addOn.IsActive ? "" : "opacity-60")">
             <span>
                 <span class="font-semibold">@addOn.Description</span>
-                @if (!AddOnKind.IsSentToHosts(addOn.Kind))
-                {
-                    <StatusTag Text="recorded only" Tone="plain" />
-                }
                 <span class="block text-xs text-muted">
                     Added @AdminForm.Day(addOn.AddedAt)@(addOn.AddedBy != null ? $" by {addOn.AddedBy}" : "")@(addOn.Note != null ? $": {addOn.Note}" : "")
                     @if (addOn.IsActive && addOn.EndsAt != null)

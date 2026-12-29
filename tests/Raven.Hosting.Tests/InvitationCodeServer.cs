@@ -131,6 +131,19 @@ public sealed class InvitationCodeServer(int requestsPerMinutePerIp = 100_000, b
         AllowAutoRedirect = false,
     });
 
+    /// <summary>Signs Frodo in as an admin</summary>
+    /// <param name="admins">The store of the service the browser is on, which may be one derived from this</param>
+    public async Task SignInAsAdminAsync(HttpClient browser, AdminStore admins)
+    {
+        const string Admin = "frodo.dotyou.cloud";
+        IdentityHosts.Serve(Hosts[0], Admin, "free");
+        await admins.AddAsync(Admin, 0);
+        var redirect = await browser.GetAsync($"/upgrade?id={Admin}&host={Hosts[0]}");
+        var callback = YouAuthIdentity.Authorize(redirect.Headers.Location!.ToString());
+        Assert.That((await browser.GetAsync(new Uri(callback).PathAndQuery)).StatusCode,
+            Is.EqualTo(System.Net.HttpStatusCode.Redirect));
+    }
+
     /// <summary>
     /// A client that sends <paramref name="key"/> as the API key; none when it is null
     /// </summary>

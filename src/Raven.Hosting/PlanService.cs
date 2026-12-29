@@ -388,26 +388,26 @@ public class PlanService(
         {
             drift.Add($"plan {identity.PlanId ?? "none"}");
         }
-        if (entitlement.QuotaBytes != null && identity.QuotaBytes != null && entitlement.QuotaBytes != identity.QuotaBytes)
+        if (Differs(entitlement.QuotaBytes, identity.QuotaBytes))
         {
-            drift.Add($"quota {StorageSize.Format(identity.QuotaBytes.Value)}");
+            drift.Add($"quota {StorageSize.Format(identity.QuotaBytes!.Value)}");
         }
-        if (entitlement.PublicWebPresence != null && identity.PublicWebPresence != null &&
-            entitlement.PublicWebPresence != identity.PublicWebPresence)
+        if (Differs(entitlement.PublicWebPresence, identity.PublicWebPresence))
         {
             drift.Add($"public page {(identity.PublicWebPresence == true ? "on" : "off")}");
         }
-        if (entitlement.EmailEnabled != null && identity.EmailEnabled != null &&
-            entitlement.EmailEnabled != identity.EmailEnabled)
+        if (Differs(entitlement.EmailEnabled, identity.EmailEnabled))
         {
             drift.Add($"email {(identity.EmailEnabled == true ? "on" : "off")}");
         }
-        if (entitlement.EmailAliasLimit != null && identity.EmailAliasLimit != null &&
-            entitlement.EmailAliasLimit != identity.EmailAliasLimit)
+        if (Differs(entitlement.EmailAliasLimit, identity.EmailAliasLimit))
         {
             drift.Add($"email alias limit {identity.EmailAliasLimit}");
         }
         return drift.Count == 0 ? null : string.Join(", ", drift);
+
+        static bool Differs<T>(T? ours, T? hosts) where T : struct =>
+            ours is { } a && hosts is { } b && !a.Equals(b);
     }
 
     private async Task<(HttpStatusCode? Status, IdentityOnHost? Identity, string? Error)> GetPlanAsync(string host,
