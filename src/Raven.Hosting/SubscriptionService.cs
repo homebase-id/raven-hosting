@@ -50,6 +50,8 @@ public class SubscriptionService(
     PlanService plans,
     PlanStore planStore,
     PaymentStore payments,
+    VerificationStore verifications,
+    MollieOptions mollie,
     ChatNews news,
     TimeProvider time,
     ILogger<SubscriptionService> logger)
@@ -555,6 +557,17 @@ public class SubscriptionService(
             var invoice = await store.AddInvoiceAsync(due.Id, due.PlanId, due.Price, due.PeriodEnd, due.PeriodEnd, Now);
             logger.LogInformation("Invoice {invoice} made for subscription {id}: {price}, due {due}", invoice.Id, due.Id,
                 invoice.Price.Text, Dates.Iso(invoice.DueAt));
+        }
+
+        // A $0 term has nothing to charge, with a saved card or without one, so it renews here. Not for someone whose
+        // verification was revoked, as they could not take it now: theirs runs out
+        foreach (var free in (await store.OpenInvoicesAsync()).Values.Where(i => i.AmountCents == 0 && i.DueAt <= Now))
+        {
+            if (await store.GetAsync(free.SubscriptionId) is { IsActive: true, AutoRenew: true } subscription &&
+                await verifications.ForAsync(subscription.Owner, mollie.TestMode) is not { RevokedAt: not null })
+            {
+                await PayAsync(free.Id, InvoicePaidBy.Free);
+            }
         }
 
         var moved = new List<string>();

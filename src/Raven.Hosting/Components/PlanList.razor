@@ -1,7 +1,7 @@
-@* The plans and their prices, as cards and side by side. Anyone can see them; choosing one needs signing in, and
+@* The plans and their prices on the home page, as cards and side by side. Anyone can see them; choosing one needs signing in, and
    someone signed in sees their own plan marked *@
 <section id="plans" aria-labelledby="plans-heading">
-    <h2 id="plans-heading" class="@(ShowHeading ? "section-heading" : "visually-hidden")">Plans and prices</h2>
+    <h2 id="plans-heading" class="section-heading">Plans and prices</h2>
     @if (Identity == null)
     {
         <p class="who">Prices are in US dollars. <a href="@SitePages.SignIn">Sign in</a> with your Homebase identity to choose a plan.</p>
@@ -12,19 +12,12 @@
     }
 
     <div data-plan-now="@(View.PlanNowPending ? "pending" : "ready")">
-    @if (View.OfferVerify && Identity != null)
-    {
-        <VerifyOffer Identity="@Identity" />
-    }
-    @if (Now != null)
-    {
-        <YourPlanNow Now="Now" PlanName="@(View.CurrentPlanName ?? "")" Verified="View.Verified" />
-    }
+        <OwnerNow Identity="@Identity" Now="Now" PlanName="@View.CurrentPlanName" OfferVerify="View.OfferVerify" Verified="View.Verified" />
 
-    <ul class="plans">
+    <ul class="plans plan-rows">
         @if (Free != null)
         {
-            <PlanCard Plan="Free" IsFree="true" IsCurrent="UpgradePage.SamePlan(Free.Id, Now?.PlanId)" Action="@(Identity == null ? FreeAction : null)" />
+            <PlanCard Plan="Free" IsFree="true" IsCurrent="UpgradePage.SamePlan(Free.Id, Now?.PlanId)" Action="@(Identity == null ? Signup : null)" />
         }
         @foreach (var plan in Plans)
         {
@@ -111,9 +104,6 @@
 @code {
     [Parameter, EditorRequired] public PlansView View { get; set; } = null!;
 
-    /// <summary>Whether to show "Plans and prices"; not on a page with that title</summary>
-    [Parameter] public bool ShowHeading { get; set; } = true;
-
     private string? Identity => View.Identity;
     private IdentityOnHost? Now => View.Now;
     private Plan? Free => View.Free;
@@ -124,5 +114,5 @@
     // Every plan shown, the free one first, side by side in the table
     private List<Plan> Compared => (Free == null ? Plans : Plans.Prepend(Free)).ToList();
 
-    private readonly RenderFragment FreeAction = @<a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>;
+    private readonly RenderFragment Signup = @<SignupButton />;
 }

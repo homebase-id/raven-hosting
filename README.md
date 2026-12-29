@@ -297,10 +297,13 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   identity**, then the plans for sale with their prices. A visitor gets **Sign in to choose** on each; someone
   signed in gets **Choose** and sees their own plan marked, as on `/upgrade`. If their host cannot be asked just
   then, the page shows without it.
-- **`/pricing`**: the same plans, prices and comparison on a page of their own, linked as **Pricing** in every header.
-  No sign-in needed; `/upgrade` sends a visitor here.
+- **`/pricing`**: the plans and prices on a page of their own, linked as **Pricing** in every header.
+  No sign-in needed; `/upgrade` sends a visitor here. Free is beside the plans for sale at $0 (free with a card), then the paid ones,
+  either personal or family (`?for=family` opens on those), with a monthly or yearly choice that goes along to the confirm
+  page (`months`). Each group has its own recommended plan: the first marked so, or for an owner the next size up in their own group.
 - **`/sign-in?plan=<id>`**: a box for the identity, sent to `/upgrade?id=<identity>&plan=<id>`, which signs them in
-  (below) and then goes straight to confirming that plan. The plan rides along in a short cookie on `/upgrade`.
+  (below) and then goes straight to confirming that plan. The plan, and the term chosen with it
+  (`months`), ride along in a short cookie on `/upgrade`, as they do when verifying with a card comes first.
 - **`/account`** ("Your plan" in the header, for someone signed in; `/sign-in?next=account` and back otherwise): their
   plan as their host says; invitations waiting for them; the subscription they pay for, with its price, when it
   renews or ends, **auto-renew** on or off, **Change plan**, and the people on it with their shares, join links,
@@ -449,6 +452,10 @@ An owner whose plan gives no public home page can have one by verifying with a c
   sent as it changes (`POST /account/verify/keep`), as Mollie's own button sends nothing of the page's. A check is given up
   on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
   card fingerprint.
+- **A plan at $0** (free with a card), or the $0 term of one, is only given once they are verified, or have a public page
+  already: they are sent to verify first, then back to the plan. A cookie on `/account` keeps the plan for the two hours a check may
+  take; **Not now**, or coming to verify for a public page, forgets it.
+  Such a plan renews by itself, with no saved card, unless their verification was revoked. The last page tells them to pick a theme.
 - **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an
   admin gives, and the other people on a group plan do not count.
 - **Verified**, the identity gets the public home page [add-on](#admin-pages) (`added_by` `verification`), which outlives

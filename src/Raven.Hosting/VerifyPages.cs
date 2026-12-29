@@ -11,6 +11,10 @@ namespace Raven.Hosting;
 public static class VerifyPages
 {
     public const string Root = AccountPages.Root + "/verify";
+
+    /// <summary>The same for someone come for a public page, not on the way to a plan: from the banner, the prompt
+    /// after signing in, or their Homebase</summary>
+    public const string Offer = Root + "?offer=true";
     public const string Card = Root + "/card";
     public const string Session = Root + "/session";
     public const string Later = Root + "/later";
@@ -29,11 +33,16 @@ public static class VerifyPages
 
     public static void Map(WebApplication app)
     {
-        // The offer; or, verified, that it is on
-        app.MapGet(Root, async (HttpContext context, IAntiforgery antiforgery) =>
+        // The offer; or, verified, on to the $0 plan they verified for, or else that it is on. offer: come for
+        // the page, not on the way to a plan
+        app.MapGet(Root, async (HttpContext context, bool? offer, IAntiforgery antiforgery) =>
         {
-            var (who, refusal) = await GateAsync(context);
-            return refusal ?? UpgradePage.Show<VerifyPage>(new
+            if (offer == true)
+            {
+                UpgradePage.ForgetVerifyingFor(context);
+            }
+            var (who, refusal, state) = await GateAsync(context);
+            return (offer == true ? null : OnToPlan(context, state)) ?? refusal ?? UpgradePage.Show<VerifyPage>(new
             {
                 who!.Identity,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
@@ -48,6 +57,7 @@ public static class VerifyPages
             {
                 return Results.NotFound();
             }
+            UpgradePage.ForgetVerifyingFor(context);
             if (session.Read(context) is { } signedIn)
             {
                 await verifications.DismissAsync(signedIn.Identity);
@@ -80,8 +90,8 @@ public static class VerifyPages
         app.MapGet(Card, async (HttpContext context, string? problem, MollieOptions mollie,
             IAntiforgery antiforgery) =>
         {
-            var (_, refusal) = await GateAsync(context);
-            return refusal ?? UpgradePage.Show<VerifyCardPage>(new
+            var (_, refusal, state) = await GateAsync(context);
+            return OnToPlan(context, state) ?? refusal ?? UpgradePage.Show<VerifyCardPage>(new
             {
                 Mollie = mollie,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
@@ -100,7 +110,7 @@ public static class VerifyPages
         // choose: the check is always for $0
         app.MapPost(Session, async (HttpContext context, IFormCollection form, VerificationService verifications) =>
         {
-            var (who, _) = await GateAsync(context);
+            var (who, _, _) = await GateAsync(context);
             if (who is not { } signedIn)
             {
                 return UpgradePage.Refused(StatusCodes.Status403Forbidden, "Load this page again to see where you stand.");
@@ -127,7 +137,7 @@ public static class VerifyPages
         // "Save this card for later" ticked or not, while Mollie's new card form is open (checkout-embedded.js)
         app.MapPost(Keep, async (HttpContext context, IFormCollection form, VerificationService verifications) =>
         {
-            var (who, _) = await GateAsync(context);
+            var (who, _, _) = await GateAsync(context);
             if (who is not { } signedIn)
             {
                 return UpgradePage.Refused(StatusCodes.Status403Forbidden, "Load this page again to see where you stand.");
@@ -179,18 +189,27 @@ public static class VerifyPages
 
     //
 
+    // On to the $0 plan they came to verify for, once they are verified, or turn out to have a page and need not be; null
+    // when they came for no plan
+    private static IResult? OnToPlan(HttpContext context, VerifyState? state) =>
+        state is (VerifyState.Verified or VerifyState.HasPage) &&
+        context.RequestServices.GetRequiredService<UpgradeSession>().Read(context) is { } signedIn &&
+        UpgradePage.TakeVerifiedFor(context, signedIn.Identity) is { } plan
+            ? Results.Redirect(plan)
+            : null;
+
     // Who is signed in, if they can verify; or else the page that says why not
-    private static async Task<(UpgradeSession.Data? Who, IResult? Refusal)> GateAsync(HttpContext context)
+    private static async Task<(UpgradeSession.Data? Who, IResult? Refusal, VerifyState? State)> GateAsync(HttpContext context)
     {
         var services = context.RequestServices;
         if (!services.GetRequiredService<UpgradeOptions>().Enabled)
         {
-            return (null, Results.NotFound());
+            return (null, Results.NotFound(), null);
         }
         var session = services.GetRequiredService<UpgradeSession>();
         if (session.Read(context) is not { } signedIn)
         {
-            return (null, SignIn());
+            return (null, SignIn(), null);
         }
 
         var verifications = services.GetRequiredService<VerificationService>();
@@ -200,13 +219,13 @@ public static class VerifyPages
             var located = await UpgradePage.LocateAsync(context, signedIn, session, services.GetRequiredService<PlanService>());
             if (located.Error != null)
             {
-                return (null, located.Error);
+                return (null, located.Error, null);
             }
             state = await verifications.StateAsync(signedIn.Identity, located.Now);
         }
-        return state switch
+        var (who, refusal) = state switch
         {
-            VerifyState.Offered => (signedIn, null),
+            VerifyState.Offered => (signedIn, (IResult?)null),
             VerifyState.Verified => (null, UpgradePage.Show<VerifiedPage>(new { signedIn.Identity })),
             VerifyState.HasPage => (null, UpgradePage.Message(StatusCodes.Status200OK, "You have a public profile and blog",
                 "Your plan already comes with a public profile and blog, so there is nothing to do.", "Your plan", AccountPages.Root)),
@@ -218,6 +237,7 @@ public static class VerifyPages
             _ => (null, UpgradePage.Message(StatusCodes.Status503ServiceUnavailable, "Not just now",
                 "We could not check your plan just now. Please try again in a few minutes.", "Your plan", AccountPages.Root)),
         };
+        return (who, refusal, state);
     }
 
     private static string DoneUrl(HttpContext context, long check) =>

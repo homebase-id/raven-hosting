@@ -27,7 +27,7 @@
 <script src="/assets/plan-now.js" defer></script>
 </head>
 <body>
-<header class="@(Lead != null ? "site-header lead" : "site-header")">
+<header class="@HeaderClass">
     @* The bar is as wide as the widest page on every page, so the account is always at the right edge *@
     <div class="frame wide topbar">
         <a class="wordmark" href="/"><img src="/assets/brand/mark-ember.svg" alt="" width="48" height="48">@SiteName</a>
@@ -113,7 +113,7 @@
 
     [Parameter] public string? Description { get; set; }
 
-    /// <summary>Under the title, in the header: the landing page's introduction</summary>
+    /// <summary>Under the title, in the header: the page's introduction</summary>
     [Parameter] public RenderFragment? Lead { get; set; }
 
     /// <summary>Which of the four upgrade steps this page is, from 0; null for a page outside them</summary>
@@ -124,12 +124,17 @@
     /// <summary>Room for plans side by side on a desktop</summary>
     [Parameter] public bool Wide { get; set; }
 
+    /// <summary>The title and introduction in the middle, over a page that is centered too</summary>
+    [Parameter] public bool Centered { get; set; }
+
     /// <summary>Whether the header offers "Sign in" to someone who is not; not on the sign-in page itself</summary>
     [Parameter] public bool ShowSignIn { get; set; } = true;
 
     private UpgradeSession.Data? _signedIn;
     private bool _isAdmin;
     private Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet? _antiforgery;
+
+    private string HeaderClass => "site-header" + (Lead != null ? " lead" : "") + (Centered ? " centered" : "");
 
     private string FrameClass => Wide ? "frame wide" : "frame";
 

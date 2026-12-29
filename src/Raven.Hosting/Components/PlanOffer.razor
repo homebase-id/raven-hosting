@@ -1,0 +1,101 @@
+@* A plan's card on the page in sections (PlanSections): its name and who it is for, the price, what it gives
+   (what it lacks is left out), then the button. Every card has the same five parts in the same order, so on a desktop they line up *@
+<li class="@PlanChoice.CardClasses(IsCurrent, IsRecommended)">
+    <h4>@Plan.Name</h4>
+    <p class="description">@Plan.Description</p>
+    <div>
+        @if (Plan.Prices.Count == 0)
+        {
+            <p class="offer-price"><span class="amount">$0</span></p>
+        }
+        @foreach (var price in Plan.Prices)
+        {
+            <p class="offer-price" data-for="@(ByTerm ? ShownFor(price) : null)">
+                <span class="amount">@(price.AmountCents == 0 ? "$0" : price.MonthlyAmount)</span>
+                @if (price.AmountCents > 0)
+                {
+                    <text> / month</text>
+                }
+                <span class="terms-line">
+                    @if (price.AmountCents > 0)
+                    {
+                        <span class="billed">@(price.Months == 1 ? "billed monthly" : $"billed {price.Text}")</span>
+                    }
+                    @if (Plan.Saving(price) is { } saving)
+                    {
+                        <span class="save">save @(saving)%</span>
+                    }
+                    @if (ByTerm && OnlyTerm(price) is { } only)
+                    {
+                        <span class="billed only" data-for="@only.Other">@only.Text</span>
+                    }
+                </span>
+            </p>
+        }
+    </div>
+    <ul class="gives">
+        @if (Plan.IsGroup)
+        {
+            <li class="has">For up to @Plan.Seats people</li>
+        }
+        <li class="has">@Plan.Storage of storage@(Plan.IsGroup ? ", shared" : "")
+            @if (StorageSize.Photos(Plan.QuotaBytes) is { } photos)
+            {
+                <span class="explain">Room for about @photos photos</span>
+            }
+        </li>
+        @if (Plan.PublicWebPresence)
+        {
+            <li class="has">A public profile and blog</li>
+        }
+        @if (Plan.PublicEmail)
+        {
+            <li class="has">A public email address</li>
+        }
+        @if (Plan.EmailAliases > 0)
+        {
+            <li class="has">@Plan.AliasesText</li>
+        }
+    </ul>
+    <PlanChoice IsCurrent="IsCurrent" Fit="Fit" Note="@Note" Action="Action" />
+</li>
+
+@code {
+    [Parameter, EditorRequired] public Plan Plan { get; set; } = null!;
+    [Parameter] public bool IsCurrent { get; set; }
+
+    /// <summary>The plan to suggest: its card is outlined and labelled "Recommended"</summary>
+    [Parameter] public bool IsRecommended { get; set; }
+
+    /// <summary>How it compares with what the owner has now; null for a visitor</summary>
+    [Parameter] public PlanFit? Fit { get; set; }
+
+    /// <summary>The button, when it is not the owner's plan and they can choose it; none leaves the place empty</summary>
+    [Parameter] public RenderFragment? Action { get; set; }
+
+    /// <summary>A line above the button</summary>
+    [Parameter] public string? Note { get; set; }
+
+    /// <summary>
+    /// Whether the page has a monthly or yearly choice: the monthly price is then hidden under yearly, and the other way
+    /// round, when the plan has both (site.css). Every other term always shows
+    /// </summary>
+    [Parameter] public bool ByTerm { get; set; }
+
+    /// <summary>The terms the choice offers: monthly and yearly</summary>
+    private static readonly int[] Choices = [1, 12];
+
+    // The choices a price shows under: "1", "12" or "1 12"
+    private string ShownFor(PlanPrice price) => string.Join(" ",
+        Choices.Where(m => price.Months == m || !Choices.Contains(price.Months) || Plan.PriceFor(m) == null));
+
+    // For a plan sold only monthly or only yearly: what to say under the other choice
+    private (int Other, string Text)? OnlyTerm(PlanPrice price) => Plan.Prices.Count > 1
+        ? null
+        : price.Months switch
+        {
+            1 => (12, "Monthly only"),
+            12 => (1, "Yearly only"),
+            _ => null,
+        };
+}

@@ -125,7 +125,9 @@
 
     private bool IsPaid => View.Invoice.Status == InvoiceStatus.Paid && View.Invoice.PaidAt != null;
 
-    private string PaidBy => !IsPaid
+    private string PaidBy => !IsPaid && View.Invoice.AmountCents == 0
+        ? "Nothing to pay."
+        : !IsPaid
         ? $"To be paid by {Day(View.Invoice.DueAt)}."
         : View.Invoice.PaidBy switch
         {

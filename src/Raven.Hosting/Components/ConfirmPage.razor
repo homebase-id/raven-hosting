@@ -28,10 +28,9 @@
         }
         <fieldset>
             <legend>How would you like to pay?</legend>
-            @for (var i = 0; i < Plan.Prices.Count; i++)
+            @foreach (var price in Plan.Prices)
             {
-                var price = Plan.Prices[i];
-                <label><input type="radio" name="months" value="@price.Months" checked="@(i == 0)"> <PriceLabel Plan="Plan" Price="price" /></label>
+                <label><input type="radio" name="months" value="@price.Months" checked="@(price == Chosen)"> <PriceLabel Plan="Plan" Price="price" /></label>
             }
         </fieldset>
         <div class="actions">
@@ -54,6 +53,9 @@
 
 @code {
     [Parameter] public Plan Plan { get; set; } = null!;
+
+    /// <summary>The term chosen on the way here; null when none was</summary>
+    [Parameter] public int? Months { get; set; }
     [Parameter] public string CurrentPlanName { get; set; } = "";
 
     /// <summary>What the owner has now, as their host says</summary>
@@ -64,4 +66,6 @@
 
     /// <summary>The subscription they pay for now, which buying changes; null when they have none</summary>
     [Parameter] public SubscriptionView? Owned { get; set; }
+
+    private PlanPrice Chosen => Plan.PriceFor(Months) ?? Plan.Prices[0];
 }

@@ -27,7 +27,9 @@ public static class SitePages
     // Reports hold a few kilobytes of text; everything else here stays under the service's 4 KB
     private const long ReportBodyLimit = 32 * 1024;
 
-    public static string SignInFor(string planId) => $"{SignIn}?plan={Uri.EscapeDataString(planId)}";
+    /// <param name="months">The term chosen with it, chosen on the confirm page too</param>
+    public static string SignInFor(string planId, int? months = null) =>
+        $"{SignIn}?plan={Uri.EscapeDataString(planId)}{UpgradePage.MonthsQuery(months)}";
 
     /// <summary>Signing in to the admin pages: back to them afterwards</summary>
     public const string SignInForAdmin = SignIn + "?next=admin";
@@ -43,7 +45,7 @@ public static class SitePages
         app.MapGet(Pricing, ShowPlansAsync<PricingPage>);
 
         // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on
-        app.MapGet(SignIn, async (HttpContext context, string? plan, string? next, UpgradeOptions options,
+        app.MapGet(SignIn, async (HttpContext context, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, PlanStore planStore) =>
         {
             if (!options.Enabled)
@@ -56,10 +58,10 @@ public static class SitePages
             if (session.Read(context) != null)
             {
                 return Results.Redirect(nextPath
-                    ?? (chosen == null ? UpgradePage.Root : UpgradePage.ConfirmUrl(chosen.Id)));
+                    ?? (chosen == null ? UpgradePage.Root : UpgradePage.ConfirmUrl(chosen.Id, months)));
             }
 
-            return UpgradePage.Show<SignInPage>(new { Plan = nextPath != null ? null : chosen, Next = nextPath != null ? next : null });
+            return UpgradePage.Show<SignInPage>(new { Plan = nextPath != null ? null : chosen, Months = months, Next = nextPath != null ? next : null });
         });
 
         app.MapGet("/terms-and-conditions", (UpgradeOptions options) =>
@@ -141,11 +143,12 @@ public static class SitePages
             if (!view.PlanNowPending &&
                 await UpgradePage.LocateAsync(context, signedIn, session, plans) is { Error: null } located)
             {
+                var current = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId));
                 view = view with
                 {
                     Now = located.Now,
-                    CurrentPlanName = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId))?.Name
-                                      ?? located.PlanId ?? "none",
+                    CurrentPlan = current,
+                    CurrentPlanName = current?.Name ?? located.PlanId ?? "none",
                     OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
                     Verified = await verifications.VerifiedAsync(signedIn.Identity, located.Now),
                 };
@@ -161,9 +164,10 @@ public static class SitePages
 /// <param name="Identity">Who is signed in; null for a visitor</param>
 /// <param name="PlanNowPending">Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</param>
 /// <param name="Now">What the owner has now, as their host says; null for a visitor, or when the host cannot say</param>
+/// <param name="CurrentPlan">The owner's plan, for sale or not; null when it is not one of ours, or not known</param>
 /// <param name="CurrentPlanName">The name of the owner's plan; null when it is not known</param>
 /// <param name="OfferVerify">Whether they can get a public page by verifying with a card</param>
 /// <param name="Verified">How they stand when they are verified; null when they are not</param>
 public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
-    IdentityOnHost? Now = null, string? CurrentPlanName = null, bool OfferVerify = false,
+    IdentityOnHost? Now = null, Plan? CurrentPlan = null, string? CurrentPlanName = null, bool OfferVerify = false,
     VerifiedStatus? Verified = null);

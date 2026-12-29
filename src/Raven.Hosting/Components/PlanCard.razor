@@ -1,6 +1,6 @@
 @* One plan, as a card in a list of plans. Every card has the same parts in the same order (storage, name,
    description, what it gives, prices, then the choice), so on a desktop they line up across plans *@
-<li class="@Classes">
+<li class="@PlanChoice.CardClasses(IsCurrent, IsRecommended)">
     <p class="storage">@Plan.Storage</p>
     @* The name, unless it only repeats the storage figure above it: then for screen readers only.
        The h2 itself stays in the layout, or the card's parts no longer line up with the other cards' *@
@@ -24,23 +24,7 @@
             <li><PriceLabel Plan="Plan" Price="price" /></li>
         }
     </ul>
-    <div class="choice">
-        @if (IsCurrent)
-        {
-            <p class="badge">Your plan</p>
-        }
-        else
-        {
-            @if (Fit?.Note != null)
-            {
-                <p class="@(Fit.IsMore ? "fit more" : "fit")">@Fit.Note</p>
-            }
-            @if (Fit?.CanChoose != false)
-            {
-                @Action
-            }
-        }
-    </div>
+    <PlanChoice IsCurrent="IsCurrent" Fit="Fit" Action="Action" />
 </li>
 
 @code {
@@ -58,6 +42,4 @@
 
     /// <summary>The button, when it is not the owner's plan and they can choose it; none leaves the place empty</summary>
     [Parameter] public RenderFragment? Action { get; set; }
-
-    private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
 }

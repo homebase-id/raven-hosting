@@ -17,7 +17,7 @@
             }
         </p>
         <div class="actions">
-            <a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>
+            <SignupButton />
             <a class="button secondary" href="https://homebase.id">What is Homebase?</a>
         </div>
     </Lead>
@@ -31,10 +31,7 @@
                 <dd>An identity of your own on the internet: your own domain, with your photos, chat and feed in it, encrypted so only you can read them. <a href="https://homebase.id">More at homebase.id</a>.</dd>
                 <dt>Where are my things kept?</dt>
                 <dd>In the region you choose when you create your identity: Europe or North America.</dd>
-                <dt>What if I run out of room?</dt>
-                <dd>Nothing is deleted. New uploads wait until there is room again; move to a bigger plan whenever you like.</dd>
-                <dt>What happens when a paid plan ends?</dt>
-                <dd>You keep it for 14 days, then go back to Free. Your files stay; if you keep more than Free allows, new uploads wait for room.</dd>
+                <RoomAnswers />
                 <dt>Can I buy a plan today?</dt>
                 <dd>Not yet for everyone: buying opens soon. Until then, everyone can start on Free.</dd>
                 <dt>Something here breaks the rules?</dt>
@@ -48,7 +45,7 @@
             <p>@(View.Identity == null ? "Create your Homebase identity in a minute, and move to a bigger plan when you need the room." : "Choose a bigger plan above whenever you need it.")</p>
             @if (View.Identity == null)
             {
-                <a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>
+                <SignupButton />
             }
         </section>
     </ChildContent>

@@ -402,7 +402,7 @@ strong {
   font-size: 0.875rem;
 }
 
-/* The home page's introduction, beside the app-icon tile: the one gradient on the screen */
+/* A page's introduction, under its title; on the home page, beside the app-icon tile */
 .intro {
   max-width: 38rem;
   color: var(--ink);
@@ -883,7 +883,7 @@ main.frame {
 }
 
 /*
- * Plans. On a phone or tablet, rows: the storage figure on the left, the rest beside it. On a desktop, columns side
+ * Plans, as rows to compare (plan-rows). On a phone or tablet, rows: the storage figure on the left, the rest beside it. On a desktop, columns side
  * by side, their parts lined up across plans (subgrid), so they compare at a glance. Every card has the same six
  * parts in the same order: storage, name, description, what it gives, prices, and the button (or "Your plan").
  */
@@ -894,27 +894,27 @@ main.frame {
   list-style: none;
 }
 
-.plans .card {
+.plan-rows .card {
   display: grid;
   grid-template-columns: 9rem 1fr;
   column-gap: 1.5rem;
   align-items: start;
 }
 
-.plans .card > * {
+.plan-rows .card > * {
   grid-column: 2;
 }
 
-.plans .card > .storage {
+.plan-rows .card > .storage {
   grid-column: 1;
   grid-row: 1 / span 6;
 }
 
-.plans .card > .description:empty {
+.plan-rows .card > .description:empty {
   display: none;
 }
 
-.plans .card h2 {
+.plan-rows .card h2 {
   color: var(--night);
   font-size: 1.25rem;
 }
@@ -961,13 +961,13 @@ main.frame {
 }
 
 @media (min-width: 64rem) {
-  .plans {
+  .plan-rows {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
     gap: 1.25rem;
   }
 
-  .plans .card {
+  .plan-rows .card {
     grid-template-columns: none;
     grid-template-rows: subgrid;
     grid-row: span 6;
@@ -975,18 +975,18 @@ main.frame {
     margin: 0;
   }
 
-  .plans .card > *,
-  .plans .card > .storage {
+  .plan-rows .card > *,
+  .plan-rows .card > .storage {
     grid-column: 1;
     grid-row: auto;
     margin: 0;
   }
 
-  .plans .card > .description:empty {
+  .plan-rows .card > .description:empty {
     display: block;
   }
 
-  .plans .card > .choice {
+  .plan-rows .card > .choice {
     align-self: end;
     margin-top: 0.75rem;
   }
@@ -1024,12 +1024,12 @@ main.frame {
 }
 
 @media (max-width: 36rem) {
-  .plans .card {
+  .plan-rows .card {
     grid-template-columns: 1fr;
   }
 
-  .plans .card > *,
-  .plans .card > .storage {
+  .plan-rows .card > *,
+  .plan-rows .card > .storage {
     grid-column: 1;
     grid-row: auto;
   }
@@ -1131,6 +1131,267 @@ main.frame {
   font-size: 0.8125rem;
   font-weight: 700;
   white-space: nowrap;
+}
+
+/*
+ * Monthly or yearly, above the paid plans: two radio buttons as one pill, the chosen half in Ember Tint. Each price on
+ * a card, and each button, says which choices it shows under (data-for); the other term's are hidden. A browser without
+ * :has() shows every price.
+ */
+.term-toggle {
+  display: flex;
+  width: fit-content;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0 auto 3rem;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+}
+
+.term-toggle label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 1.1rem;
+  border-radius: 999px;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+/* The radio button itself unseen but still there to click, tab to and arrow between */
+.term-toggle input,
+.who-toggle input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.term-toggle label:has(input:focus-visible),
+.who-toggle label:has(input:focus-visible) {
+  outline: 2px solid var(--ember);
+  outline-offset: 2px;
+}
+
+.term-toggle label:has(input:checked) {
+  background: var(--ember-tint);
+  color: var(--ember-deep);
+}
+
+/* Beside the choice, or under it on a phone, not in it: the choice stays where it is when the other group saves something
+   else */
+.term-toggle .save {
+  position: absolute;
+  top: calc(100% + 0.6rem);
+  right: 0;
+}
+
+#plans:has(#term-1:checked) [data-for]:not([data-for~="1"]),
+#plans:has(#term-12:checked) [data-for]:not([data-for~="12"]) {
+  display: none;
+}
+
+/* Personal or family: the plans, and the saving on the yearly choice, of the one not chosen are hidden. On a phone the
+   plans take no room; wider, see plan-groups */
+#plans:has(#who-personal:checked) .save[data-group="family"],
+#plans:has(#who-family:checked) .save[data-group="personal"] {
+  display: none;
+}
+
+@media not all and (min-width: 48rem) {
+  #plans:has(#who-personal:checked) .plan-group[data-group="family"],
+  #plans:has(#who-family:checked) .plan-group[data-group="personal"] {
+    display: none;
+  }
+}
+
+/* Every plan and price shows, so one button on each is enough: the confirm page has every term */
+@supports not selector(:has(*)) {
+  .choice .button[data-for="12"],
+  .only,
+  .term-toggle .save {
+    display: none;
+  }
+}
+
+/* The plans in sections (PlanSections): the free ones, then the paid ones, personal or family. All of it centered */
+.plan-sections {
+  text-align: center;
+}
+
+.plan-sections .card {
+  text-align: left;
+}
+
+.site-header.centered .frame:not(.topbar) {
+  display: block;
+  text-align: center;
+}
+
+.site-header.centered .intro {
+  margin-inline: auto;
+}
+
+.offer-small {
+  margin: 0.75rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.plan-sections > section {
+  margin-top: 2.5rem;
+}
+
+.section-note {
+  margin-bottom: 1rem;
+  color: var(--muted);
+}
+
+/* Whom the paid plans are for: two big buttons, the chosen one filled, over the smaller monthly or yearly choice */
+.who-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.who-toggle label {
+  position: relative;
+  padding: 1.05rem 2.4rem;
+  border: 1px solid var(--ember-deep);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ember-deep);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.who-toggle label:has(input:checked) {
+  background: var(--ember-deep);
+  color: var(--paper);
+}
+
+/* The cards in the sections: name, description, price, what it gives, and a button the width of the card */
+.plans.offers .card {
+  display: flex;
+  flex-direction: column;
+}
+
+.plans.offers h4 {
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+.plans.offers .description {
+  margin: 0;
+  color: var(--muted);
+}
+
+.offer-price {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.offer-price .amount {
+  color: var(--night);
+  font: 700 2.75rem / 1.1 var(--heading);
+  letter-spacing: -0.02em;
+}
+
+.terms-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-height: 1.6rem;
+}
+
+.plans.offers .gives {
+  margin: 1rem 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.plans.offers .choice {
+  margin-top: auto;
+}
+
+.plans.offers .choice .button,
+.plans.offers .choice .badge {
+  width: 100%;
+  text-align: center;
+}
+
+/* Side by side as soon as there is room, their five parts lined up; a few cards stay the size of a card */
+@media (min-width: 48rem) {
+  .plans.offers {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 22rem));
+    justify-content: center;
+    grid-auto-rows: auto auto auto 1fr auto;
+    gap: 1.25rem;
+  }
+
+  .plans.offers .card {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 5;
+    row-gap: 0.25rem;
+    margin: 0;
+  }
+
+  /* Two lines whether it needs them or not, so the prices stay where they are from one group to the other */
+  .plans.offers .description {
+    min-height: 2lh;
+  }
+
+  /* Personal and family in the same place, as tall as the taller, so changing between them does not move the page. The
+     one not chosen is hidden from everyone, but keeps its room */
+  @supports selector(:has(*)) {
+    .plan-groups {
+      display: grid;
+    }
+
+    .plan-groups > .plan-group {
+      display: flex;
+      flex-direction: column;
+      grid-area: 1 / 1;
+      min-width: 0;
+    }
+
+    #plans:has(#who-personal:checked) .plan-group[data-group="family"],
+    #plans:has(#who-family:checked) .plan-group[data-group="personal"] {
+      visibility: hidden;
+    }
+
+    .level .plans.offers {
+      flex: 1;
+    }
+  }
+
+  .term-toggle .save {
+    top: auto;
+    right: auto;
+    left: calc(100% + 0.75rem);
+  }
+
+  .term-toggle {
+    margin-bottom: 1.5rem;
+  }
 }
 
 /* How to pay: each term a white choice; the chosen one in Ember Tint with an Ember Deep border */
@@ -1404,7 +1665,7 @@ button.button.secondary {
   background: var(--error);
 }
 
-/* The home page below the plans: what each plan includes, the questions, and the close */
+/* Below the plans: what each plan includes, the questions, and the close */
 
 .compare,
 .faq {

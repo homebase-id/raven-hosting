@@ -17,7 +17,7 @@
              Explain="At your own domain, for anyone to read without signing in" />
     <Feature ShowExplain="ShowExplain" Has="Plan.PublicEmail" Name="A public email address"
              Explain="An address at your own domain that anyone can write to" />
-    <Feature ShowExplain="ShowExplain" Has="Plan.EmailAliases > 0" Name="@Aliases"
+    <Feature ShowExplain="ShowExplain" Has="Plan.EmailAliases > 0" Name="@Plan.AliasesText"
              Explain="More addresses at your domain, all arriving in the same inbox" />
 </ul>
 @if (ShowPrices && Plan.Prices.Count > 0)
@@ -38,11 +38,4 @@
     [Parameter] public bool ShowExplain { get; set; } = true;
     [Parameter] public bool ShowStorage { get; set; } = true;
     [Parameter] public bool ShowPrices { get; set; } = true;
-
-    private string Aliases => Plan.EmailAliases switch
-    {
-        0 => "Email aliases",
-        1 => "1 email alias",
-        var n => $"{n} email aliases",
-    };
 }

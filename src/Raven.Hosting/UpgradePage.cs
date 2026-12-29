@@ -104,6 +104,9 @@ public static class UpgradePage
     // The plan chosen before signing in, kept across the trip to the identity and back
     private const string NextPlanCookie = "raven_next_plan";
 
+    // The $0 plan someone verifies with a card for. Apart from the one above, as they may have to sign in again meanwhile
+    private const string VerifyForCookie = "raven_verify_for";
+
     /// <summary>
     /// The value of next (on /sign-in and here) that goes on to the admin pages after signing in, kept across the
     /// trip like a plan, in place of one
@@ -154,7 +157,22 @@ public static class UpgradePage
     /// <summary>Whether owners can buy it: marked for sale, with a price</summary>
     public static bool IsForSale(Plan plan) => plan.ForSale && plan.Prices.Count > 0;
 
-    public static string ConfirmUrl(string planId) => $"{Root}/confirm?plan={Uri.EscapeDataString(planId)}";
+    /// <param name="months">The term to have chosen there; the plan's shortest when none is given</param>
+    public static string ConfirmUrl(string planId, int? months = null) =>
+        $"{Root}/confirm?plan={Uri.EscapeDataString(planId)}{MonthsQuery(months)}";
+
+    internal static string MonthsQuery(int? months) => months == null ? "" : $"&months={months}";
+
+    // The plan chosen before signing in, and its term if one was, as NextPlanCookie keeps them: "1tb" or "1tb:12"
+    private static string NextPlan(string planId, int? months) => months == null ? planId : $"{planId}:{months}";
+
+    private static string? NextPlanUrl(string? next)
+    {
+        var parts = next?.Split(':') ?? [];
+        return parts.Length is 1 or 2 && PlanIds.IsValid(parts[0])
+            ? ConfirmUrl(parts[0], parts.Length == 2 && int.TryParse(parts[1], out var months) ? months : null)
+            : null;
+    }
 
     public static void Map(WebApplication app)
     {
@@ -169,7 +187,7 @@ public static class UpgradePage
 
         // Step 1, choose. id and host are hints anyone can write into a link: id only says whom to sign in, host is
         // used only if it is a host this service knows. plan, from the landing page, goes straight to confirming it
-        page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, string? next, UpgradeOptions options,
+        page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, YouAuthLogin login, PlanService plans, PlanStore planStore, PlanHosts hosts,
             VerificationService verifications, IdentityPing ping) =>
         {
@@ -185,6 +203,7 @@ public static class UpgradePage
                 return Show<SignInPage>(new
                 {
                     Plan = chosen,
+                    Months = months,
                     Identity = id,
                     Problem = $"'{id}' is not a Homebase identity. Type its domain, like frodo.homebase.id.",
                 }, StatusCodes.Status400BadRequest);
@@ -202,11 +221,12 @@ public static class UpgradePage
             {
                 if (nextPath != null)
                 {
-                    return Results.Redirect(nextPath);
+                    // With a host, from the public page button on their Homebase
+                    return Results.Redirect(nextPath == VerifyPages.Root && hint != null ? VerifyPages.Offer : nextPath);
                 }
                 if (chosen != null)
                 {
-                    return Results.Redirect(ConfirmUrl(chosen.Id));
+                    return Results.Redirect(ConfirmUrl(chosen.Id, months));
                 }
 
                 // The plans show at once; what the host says comes after (plan-now.js)
@@ -235,7 +255,7 @@ public static class UpgradePage
             if (requested == null)
             {
                 // The plans and prices are for anyone; choosing one is not
-                return Results.Redirect(chosen != null ? SitePages.SignInFor(chosen.Id)
+                return Results.Redirect(chosen != null ? SitePages.SignInFor(chosen.Id, months)
                     : nextPath != null ? SitePages.SignInThen(next!)
                     : SitePages.Pricing);
             }
@@ -243,17 +263,17 @@ public static class UpgradePage
             // Sent there only if it answers as a Homebase identity, rather than to an error page of someone else's
             if (await ping.ProblemAsync(requested, context.RequestAborted) is { } problem)
             {
-                return Show<SignInPage>(new { Plan = chosen, Identity = requested, Problem = problem },
+                return Show<SignInPage>(new { Plan = chosen, Months = months, Identity = requested, Problem = problem },
                     StatusCodes.Status400BadRequest);
             }
 
             if (nextPath != null)
             {
-                context.Response.Cookies.Append(NextPlanCookie, next!, NextPlanCookieOptions());
+                KeepNext(context, next!);
             }
             else if (chosen != null)
             {
-                context.Response.Cookies.Append(NextPlanCookie, chosen.Id, NextPlanCookieOptions());
+                KeepNext(context, NextPlan(chosen.Id, months));
             }
             else
             {
@@ -283,22 +303,27 @@ public static class UpgradePage
                 await profiles.NameAsync(result.Identity)));
             var next = context.Request.Cookies[NextPlanCookie];
             context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
-            var target = NextPath(next) ?? (PlanIds.IsValid(next) ? ConfirmUrl(next!) : Root);
+            var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;
 
             // Someone not verified, who could have a public page, is told so first; not on the way to something else: a
             // plan, a join link, or the upgrade link on their Homebase (the only one with a host)
             if (target is Root or AccountPages.Root && result.HostHint == null &&
                 await verifications.ShouldPromptAsync(result.Identity))
             {
-                target = VerifyPages.Root;
+                target = VerifyPages.Offer;
+            }
+            // From the public page button on their Homebase (the only one with a host), not signing in again mid-check
+            else if (target == VerifyPages.Root && result.HostHint != null)
+            {
+                target = VerifyPages.Offer;
             }
             return Results.Redirect(target);
         });
 
         // Step 2, confirm
-        page.MapGet("/confirm", async (HttpContext context, string? plan, UpgradeOptions options,
+        page.MapGet("/confirm", async (HttpContext context, string? plan, int? months, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess,
-            SubscriptionService subscriptions) =>
+            SubscriptionService subscriptions, VerificationService verifications) =>
         {
             if (!options.Enabled)
             {
@@ -330,10 +355,17 @@ public static class UpgradePage
             {
                 return TooSmall(chosen, fit);
             }
+            // With a paid term too, the checkout asks once they choose the $0 one
+            if (chosen.Prices.All(p => p.AmountCents == 0) &&
+                await verifications.MustVerifyForAsync(chosen.Prices[0], signedIn.Identity, located.Now))
+            {
+                return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
+            }
 
             return Show<ConfirmPage>(new
             {
                 Plan = chosen,
+                Months = months,
                 Now = located.Now,
                 CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                 CanBuy = await purchaseAccess.CanBuyAsync(signedIn.Identity),
@@ -420,8 +452,8 @@ public static class UpgradePage
         page.MapPost("/checkout", async (HttpContext context, [FromForm] string? planId, [FromForm] int? months,
             [FromForm] bool? useSaved, [FromForm] string? email, UpgradeOptions options, UpgradeSession session,
             PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess, SubscriptionService subscriptions,
-            PaymentService payments, SavedCards savedCards, BillingStore billing, TimeProvider time,
-            ILogger<PaymentService> logger) =>
+            PaymentService payments, SavedCards savedCards, BillingStore billing, VerificationService verifications,
+            TimeProvider time, ILogger<PaymentService> logger) =>
         {
             if (!options.Enabled)
             {
@@ -459,6 +491,10 @@ public static class UpgradePage
                 return TooSmall(plan, fit);
             }
             signedIn = located.SignedIn ?? signedIn;
+            if (await verifications.MustVerifyForAsync(price, signedIn.Identity, located.Now))
+            {
+                return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, plan, price.Months);
+            }
 
             // A paid plan needs an email to reach its owner at; the checkout asks for it first
             if (price.AmountCents > 0 &&
@@ -494,7 +530,7 @@ public static class UpgradePage
             try
             {
                 var bought = await subscriptions.BuyAsync(signedIn.Identity, plan, price, signedIn.Host,
-                    price.AmountCents == 0 ? "free" : InvoicePaidBy.TestCheckout, $"test-{Guid.NewGuid():N}");
+                    price.AmountCents == 0 ? InvoicePaidBy.Free : InvoicePaidBy.TestCheckout, $"test-{Guid.NewGuid():N}");
                 return Results.Redirect($"{Root}/done?subscription={bought.Id}");
             }
             catch (SubscriptionRefusedException e)
@@ -670,7 +706,8 @@ public static class UpgradePage
 
         // Step 4, done: only the signed-in identity's own subscription. The plan is named even if it is no longer for sale
         page.MapGet("/done", async (HttpContext context, long? subscription, UpgradeOptions options,
-            UpgradeSession session, PlanGrantStore grants, PlanStore planStore, SubscriptionService subscriptions) =>
+            UpgradeSession session, PlanGrantStore grants, PlanStore planStore, SubscriptionService subscriptions,
+            VerificationService verifications) =>
         {
             if (!options.Enabled)
             {
@@ -697,6 +734,7 @@ public static class UpgradePage
                 Plan = await planStore.GetAsync(view.Subscription.PlanId),
                 Grant = current?.SubscriptionId == view.Subscription.Id ? current : null,
                 Identity = signedIn.Identity,
+                Verified = await verifications.ForAsync(signedIn.Identity) is { RevokedAt: null },
             });
         });
 
@@ -786,13 +824,49 @@ public static class UpgradePage
         int status = StatusCodes.Status200OK)
         where TPage : IComponent => new RazorComponentResult<TPage>(parameters) { StatusCode = status };
 
-    private static CookieOptions NextPlanCookieOptions() => new()
+    // A plan, or a term of one, at $0: the card check first, then back to confirming it (VerifyPages). Someone blocked from
+    // verifying is told it is the plan they cannot have
+    private static async Task<IResult> VerifyFirstAsync(HttpContext context, VerificationService verifications,
+        string identity, IdentityOnHost? now, Plan plan, int? months)
+    {
+        if (await verifications.StateAsync(identity, now) == VerifyState.Blocked)
+        {
+            return Message(StatusCodes.Status403Forbidden, "Not available",
+                $"{plan.Name} needs a card check, which is not open to you. Contact us if you think that is wrong.",
+                "Your plan", AccountPages.Root);
+        }
+        context.Response.Cookies.Append(VerifyForCookie, $"{identity}/{NextPlan(plan.Id, months)}",
+            CookieFor(AccountPages.Root, VerificationService.CheckLifetime));
+        return Results.Redirect(VerifyPages.Root);
+    }
+
+    /// <summary>
+    /// Where someone who has verified goes on to: confirming the $0 plan they verified for, once; null when it was not
+    /// for a plan, or someone else's on this browser
+    /// </summary>
+    internal static string? TakeVerifiedFor(HttpContext context, string identity)
+    {
+        var kept = context.Request.Cookies[VerifyForCookie]?.Split('/') ?? [];
+        ForgetVerifyingFor(context);
+        return kept.Length == 2 && kept[0] == identity ? NextPlanUrl(kept[1]) : null;
+    }
+
+    /// <summary>They no longer verify for a plan: they said "Not now", or came to verify for a page</summary>
+    internal static void ForgetVerifyingFor(HttpContext context) =>
+        context.Response.Cookies.Delete(VerifyForCookie, CookieFor(AccountPages.Root, VerificationService.CheckLifetime));
+
+    private static void KeepNext(HttpContext context, string next) =>
+        context.Response.Cookies.Append(NextPlanCookie, next, NextPlanCookieOptions());
+
+    private static CookieOptions NextPlanCookieOptions() => CookieFor(Root, YouAuthLogin.StateLifetime);
+
+    private static CookieOptions CookieFor(string path, TimeSpan lifetime) => new()
     {
         HttpOnly = true,
         Secure = true,
         SameSite = SameSiteMode.Lax,
-        Path = Root,
-        MaxAge = YouAuthLogin.StateLifetime,
+        Path = path,
+        MaxAge = lifetime,
     };
 
     internal static RazorComponentResult Message(int status, string title, string message, string? linkText = null,
@@ -879,5 +953,27 @@ public static class PlanRecommendation
                 .FirstOrDefault();
         }
         return plans.FirstOrDefault(p => p.Recommended && !UpgradePage.SamePlan(p.Id, now?.PlanId));
+    }
+
+    /// <summary>
+    /// One of the plans for one person and one of the group plans, for a page that shows them apart: the next size up only
+    /// among those like the owner's own; of the others, the first marked so that they can choose
+    /// </summary>
+    /// <param name="current">The owner's plan, for sale or not; null when it is not known</param>
+    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now, Plan? current)
+    {
+        var onGroup = current?.IsGroup == true;
+        if (onGroup && now != null)
+        {
+            // Their host says only their own share of it: the next size up is from all of it
+            now = now with { QuotaBytes = current!.QuotaBytes + now.ExtraBytes };
+        }
+        return new[] { false, true }
+            .Select(isGroup => (Plans: plans.Where(p => p.IsGroup == isGroup), IsTheirs: now != null && onGroup == isGroup))
+            .Select(group => group.IsTheirs
+                ? For(group.Plans, now)
+                : For(group.Plans.Where(p => PlanFit.Of(p, now).CanChoose), null))
+            .OfType<Plan>()
+            .ToList();
     }
 }

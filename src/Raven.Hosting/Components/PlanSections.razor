@@ -1,0 +1,163 @@
+@* The plans in the order someone moves up through them: free; free after checking a card; then the paid ones, personal
+   and family apart. Which section a plan is in comes from the plan itself: its seats and its prices *@
+<div id="plans" class="plan-sections">
+    <div data-plan-now="@State">
+        <OwnerNow Identity="@Identity" Now="Now" PlanName="@View.CurrentPlanName" OfferVerify="View.OfferVerify" Verified="View.Verified" />
+    </div>
+
+    @if (View.Free != null || Registered.Count > 0)
+    {
+        <section aria-labelledby="free-heading">
+            <h2 id="free-heading" class="section-heading">Start free</h2>
+            <p class="section-note">@(View.Free != null && Registered.Count > 0 ? "Free as it is, or with more when you verify with a card. Neither costs anything." : "It costs nothing.")</p>
+            <div data-plan-now="@State">
+                <ul class="plans offers" style="--columns: @Math.Min(Registered.Count + (View.Free == null ? 0 : 1), MostColumns)">
+                    @if (View.Free is { } free)
+                    {
+                        <PlanOffer Plan="free" IsCurrent="IsCurrent(free)" Action="@(Identity == null ? Signup : null)" Note="No card needed." />
+                    }
+                    @foreach (var plan in Registered)
+                    {
+                        <PlanOffer Plan="plan" IsCurrent="IsCurrent(plan)" Fit="PlanFit.Of(plan, Now)" IsRecommended="IsRecommended(plan)"
+                                   Action="Choose(plan)" Note="We check your card but don't charge it. Mollie handles it, and we never see the number." />
+                    }
+                </ul>
+            </div>
+        </section>
+    }
+
+    @if (Paid.Count > 0)
+    {
+        <section aria-labelledby="paid-heading">
+            <h2 id="paid-heading" class="section-heading">Need more room?</h2>
+            <p class="section-note">Paid plans, for one person or for the whole family. Prices are in US dollars.</p>
+
+            @* Who it is for, then monthly or yearly: radio buttons, and site.css hides the other plans, prices and buttons,
+               so it works without JavaScript. ?for=family opens on the family plans; yearly is first chosen *@
+            @if (ByGroup)
+            {
+                <fieldset class="who-toggle">
+                    <legend class="visually-hidden">Show plans</legend>
+                    <label><input type="radio" name="who" id="who-personal" value="personal" checked="@(!ForFamily)"> For me</label>
+                    <label><input type="radio" name="who" id="who-family" value="family" checked="@ForFamily"> For my family</label>
+                </fieldset>
+            }
+            @if (ByTerm)
+            {
+                <fieldset class="term-toggle">
+                    <legend class="visually-hidden">Show prices paid</legend>
+                    <label><input type="radio" name="term" id="term-1" value="1"> Monthly</label>
+                    <label>
+                        <input type="radio" name="term" id="term-12" value="12" checked> Yearly
+                        @if (YearlySaving(Personal) is { } personalSaving)
+                        {
+                            <span class="save" data-group="personal">@personalSaving</span>
+                        }
+                        @if (YearlySaving(Family) is { } familySaving)
+                        {
+                            <span class="save" data-group="family">@familySaving</span>
+                        }
+                    </label>
+                </fieldset>
+            }
+
+            <div class="@(RowsOf(Personal) == RowsOf(Family) ? "plan-groups level" : "plan-groups")">
+                @if (Personal.Count > 0)
+                {
+                    <section class="plan-group" data-group="personal" aria-labelledby="personal-heading">
+                        <h3 id="personal-heading" class="visually-hidden">Personal plans</h3>
+                        <p class="section-note">For one person: all the storage is yours.</p>
+                        @Offers(Personal)
+                    </section>
+                }
+                @if (Family.Count > 0)
+                {
+                    <section class="plan-group" data-group="family" aria-labelledby="family-heading">
+                        <h3 id="family-heading" class="visually-hidden">Family plans</h3>
+                        <p class="section-note">One plan for several people. Each has their own identity, and you choose how the storage is shared.</p>
+                        @Offers(Family)
+                    </section>
+                }
+            </div>
+            <p class="offer-small">Photos counted at @StorageSize.Format(StorageSize.PhotoBytes) each. Videos take more room.</p>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PlansView View { get; set; } = null!;
+
+    [CascadingParameter] public HttpContext? HttpContext { get; set; }
+
+    private string? Identity => View.Identity;
+    private IdentityOnHost? Now => View.Now;
+
+    // plan-now.js swaps each of these for the same one with what the host says
+    private string State => View.PlanNowPending ? "pending" : "ready";
+
+    private List<Plan> Registered { get; set; } = [];
+    private List<Plan> Personal { get; set; } = [];
+    private List<Plan> Family { get; set; } = [];
+    private List<Plan> Paid { get; set; } = [];
+    private List<Plan> Recommended { get; set; } = [];
+
+    protected override void OnParametersSet()
+    {
+        // Smallest first in each section, whatever their sort order
+        var plans = View.Plans.OrderBy(p => p.QuotaBytes).ToList();
+        Family = plans.Where(p => p.IsGroup).ToList();
+        Registered = plans.Where(p => p.IsFreeWithCard).ToList();
+        Personal = plans.Where(p => !p.IsGroup && !p.IsFreeWithCard).ToList();
+        Paid = [.. Personal, .. Family];
+        Recommended = PlanRecommendation.PerGroup(View.Plans, Now, View.CurrentPlan);
+    }
+
+    private bool IsCurrent(Plan plan) => UpgradePage.SamePlan(plan.Id, Now?.PlanId);
+
+    private bool ByTerm => Paid.Any(p => p.HasMonthlyAndYearly);
+
+    // A choice between personal and family plans, when there are both
+    private bool ByGroup => Personal.Count > 0 && Family.Count > 0;
+
+    private const int MostColumns = 3;
+
+    // On a wide screen; with as many in both groups, their cards can be the same height
+    private static int RowsOf(List<Plan> plans) => (plans.Count + MostColumns - 1) / MostColumns;
+
+    private bool ForFamily => HttpContext?.Request.Query["for"].ToString() == "family";
+
+    private bool IsRecommended(Plan plan) => Recommended.Contains(plan);
+
+    // What paying yearly saves on the plans sold both ways: "save 14%", or "save up to 25%" when it differs
+    private static string? YearlySaving(List<Plan> plans)
+    {
+        var savings = plans.Where(p => p.HasMonthlyAndYearly).Select(p => p.Saving(p.PriceFor(12)!) ?? 0).ToList();
+        return savings.Count == 0 || savings.Max() == 0 ? null
+            : savings.Distinct().Count() == 1 ? $"save {savings[0]}%"
+            : $"save up to {savings.Max()}%";
+    }
+
+    private RenderFragment Offers(List<Plan> plans) =>
+        @<div data-plan-now="@State">
+            <ul class="plans offers" style="--columns: @Math.Min(plans.Count, MostColumns)">
+                @foreach (var plan in plans)
+                {
+                    <PlanOffer Plan="plan" ByTerm="ByTerm" IsCurrent="IsCurrent(plan)" Fit="PlanFit.Of(plan, Now)"
+                               IsRecommended="IsRecommended(plan)" Action="Choose(plan)" />
+                }
+            </ul>
+        </div>;
+
+    private readonly RenderFragment Signup = @<SignupButton />;
+
+    // One button for each term there is a choice of, so the one chosen here is still chosen on the confirm page
+    private RenderFragment Choose(Plan plan) => plan.HasMonthlyAndYearly && Paid.Contains(plan)
+        ? @<text>
+            <a class="button" data-for="1" href="@ChooseUrl(plan, 1)">Choose @plan.Name</a>
+            <a class="button" data-for="12" href="@ChooseUrl(plan, 12)">Choose @plan.Name</a>
+        </text>
+        : @<a class="button" href="@ChooseUrl(plan, null)">Choose @plan.Name</a>;
+
+    private string ChooseUrl(Plan plan, int? months) =>
+        Identity != null ? UpgradePage.ConfirmUrl(plan.Id, months) : SitePages.SignInFor(plan.Id, months);
+}
