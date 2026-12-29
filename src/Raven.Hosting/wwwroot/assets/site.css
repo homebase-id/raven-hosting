@@ -1001,19 +1001,6 @@ main.frame {
   line-height: 1.45;
 }
 
-.prices {
-  margin: 0.5rem 0 1rem;
-  padding: 0;
-  list-style: none;
-  color: var(--night);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.prices li {
-  padding: 0.1rem 0;
-}
-
 .price {
   color: var(--night);
   font-weight: 700;

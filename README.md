@@ -93,7 +93,7 @@ grant.
 | `forSale` | whether owners can buy it on the upgrade page; `false` by default. A plan for sale has at least one price |
 | `prices` | what it costs, one price per billing term, shortest first: `{months, amountCents}` in US cents, `months` from 1 to 120 (1 monthly, 12 yearly, 24 two-yearly...), `amountCents` 0 or more (0 is free). Answers add `amount` (`$50`), `per` (`year`) and `text` (`$50 / year`). Nothing charges them yet: the upgrade page's checkout is a test |
 | `recommended` | whether its card is marked "Recommended" for visitors; `false` by default. When more than one is, the first listed is. Someone signed in whose host says their quota is recommended the next size up instead: the smallest plan for sale with more room than they have, or none when no plan has more |
-| `sortOrder` | plans are listed, and the upgrade page's cards shown, by this, then by `id`; `0` by default |
+| `sortOrder` | plans are listed by this, then by `id`; `0` by default. The home page and `/upgrade` show them smallest first |
 | `createdAt`, `updatedAt` | unix ms |
 
 Each plan is kept as one row: its `id`, and a JSON document with everything else, prices included. A new field is

@@ -20,7 +20,7 @@
 
     <div class="card">
         <h2>@Plan.Name</h2>
-        <PlanDetails Plan="Plan" ShowPrices="false" />
+        <PlanDetails Plan="Plan" />
         <p class="price">@Price.Text</p>
         <p class="muted">For @Identity@(Plan.IsGroup ? $" and up to {Plan.Seats - 1} more" : "")</p>
         @if (Carried != null)

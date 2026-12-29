@@ -941,10 +941,10 @@ public static class PlanRecommendation
 {
     private static Plan? For(IEnumerable<Plan> plans, IdentityOnHost? now)
     {
-        if (now?.PlanQuotaBytes is { } quota)
+        if (now?.PlanQuotaBytes != null)
         {
             return plans
-                .Where(p => p.QuotaBytes > quota && !UpgradePage.SamePlan(p.Id, now.PlanId) && PlanFit.Of(p, now).CanChoose)
+                .Where(p => PlanFit.Of(p, now) is { CanChoose: true, IsMore: true })
                 .OrderBy(p => p.QuotaBytes)
                 .FirstOrDefault();
         }
@@ -956,8 +956,14 @@ public static class PlanRecommendation
     /// among those like the owner's own; of the others, the first marked so that they can choose
     /// </summary>
     /// <param name="current">The owner's plan, for sale or not; null when it is not known</param>
-    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now, Plan? current)
+    /// <param name="group">Their place on a group plan, if any: on someone else's, more room is a bigger share of it, so none
+    /// is recommended</param>
+    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now, Plan? current, GroupPlace? group)
     {
+        if (group is { IsManager: false })
+        {
+            return [];
+        }
         var onGroup = current?.IsGroup == true;
         if (onGroup && now != null)
         {

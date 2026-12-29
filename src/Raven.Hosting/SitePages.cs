@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Mvc;
 using Raven.Hosting.Components;
 
@@ -41,7 +40,7 @@ public static class SitePages
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/", ShowPlansAsync<LandingPage>);
+        app.MapGet("/", ShowPlansAsync);
 
         // Once a page of its own, and still linked to
         app.MapGet("/pricing", (HttpContext context) => Results.Redirect($"/{context.Request.QueryString}#plans"));
@@ -124,12 +123,11 @@ public static class SitePages
             .WithMetadata(new RequestSizeLimitAttribute(ReportBodyLimit));
     }
 
-    // A page with the plans, for anyone. Someone signed in sees their own plan, after the page (plan-now.js); if their
+    // The landing page, for anyone. Someone signed in sees their own plan, after the page (plan-now.js); if their
     // host cannot say just now, the page shows without it
-    private static async Task<IResult> ShowPlansAsync<TPage>(HttpContext context, UpgradeOptions options,
+    private static async Task<IResult> ShowPlansAsync(HttpContext context, UpgradeOptions options,
         UpgradeSession session, PlanService plans, PlanStore planStore, VerificationService verifications,
         SubscriptionService subscriptions)
-        where TPage : IComponent
     {
         if (!options.Enabled)
         {
@@ -148,7 +146,7 @@ public static class SitePages
                 view = await view.WithNowAsync(all, located, verifications, subscriptions);
             }
         }
-        return UpgradePage.Show<TPage>(new { View = view });
+        return UpgradePage.Show<LandingPage>(new { View = view });
     }
 }
 
@@ -159,14 +157,16 @@ public static class SitePages
 /// <param name="PlanNowPending">Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</param>
 /// <param name="Now">What the owner has now, as their host says; null for a visitor, or when the host cannot say</param>
 /// <param name="CurrentPlan">The owner's plan, for sale or not; null when it is not one of ours, or not known</param>
-/// <param name="CurrentPlanName">The name of the owner's plan; null when it is not known</param>
 /// <param name="OfferVerify">Whether they can get a public page by verifying with a card</param>
 /// <param name="Verified">How they stand when they are verified; null when they are not</param>
 /// <param name="Group">Their place on a group plan, their own or someone else's; null when they are on none</param>
 public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
-    IdentityOnHost? Now = null, Plan? CurrentPlan = null, string? CurrentPlanName = null, bool OfferVerify = false,
+    IdentityOnHost? Now = null, Plan? CurrentPlan = null, bool OfferVerify = false,
     VerifiedStatus? Verified = null, GroupPlace? Group = null)
 {
+    /// <summary>The name of the owner's plan; its Id when it is not one of ours</summary>
+    public string CurrentPlanName => CurrentPlan?.Name ?? Now?.PlanId ?? "none";
+
     /// <summary>For a visitor</summary>
     /// <param name="all">Every plan, for sale or not</param>
     public static PlansView Of(IReadOnlyCollection<Plan> all) =>
@@ -181,7 +181,6 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
         {
             Now = located.Now,
             CurrentPlan = current,
-            CurrentPlanName = current?.Name ?? located.PlanId ?? "none",
             OfferVerify = await verifications.IsOfferedAsync(Identity!, located.Now),
             Verified = await verifications.VerifiedAsync(Identity!, located.Now),
             Group = await GroupPlace.OfAsync(subscriptions, Identity!),

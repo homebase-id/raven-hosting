@@ -1,36 +1,20 @@
 @* Above the plans, for someone signed in: why to register, or else the offer to verify; and what they have now *@
-@if (Register != null && Now != null && Identity != null)
+@if (Register != null && View is { Now: { } has, Identity: { } identity })
 {
-    <RegisterOffer Identity="@Identity" Plan="Register" Now="Now" Current="Current" />
+    <RegisterOffer Identity="@identity" Plan="Register" Now="has" Current="View.CurrentPlan" />
 }
-else if (OfferVerify && Identity != null)
+else if (View is { OfferVerify: true, Identity: { } owner })
 {
-    <VerifyOffer Identity="@Identity" />
+    <VerifyOffer Identity="@owner" />
 }
-@if (Now != null)
+@if (View.Now is { } now)
 {
-    <YourPlanNow Now="Now" PlanName="@(PlanName ?? "")" Verified="Verified" Group="Group" />
+    <YourPlanNow Now="now" PlanName="@View.CurrentPlanName" Verified="View.Verified" Group="View.Group" />
 }
 
 @code {
-    [Parameter] public string? Identity { get; set; }
-
-    /// <summary>What the owner has now, as their host says; null when it is not known</summary>
-    [Parameter] public IdentityOnHost? Now { get; set; }
+    [Parameter, EditorRequired] public PlansView View { get; set; } = null!;
 
     /// <summary>The plan that is free with a card, when they should be asked to register for it</summary>
     [Parameter] public Plan? Register { get; set; }
-
-    /// <summary>The plan they are on; null when it is not one of ours, or not known</summary>
-    [Parameter] public Plan? Current { get; set; }
-    [Parameter] public string? PlanName { get; set; }
-
-    /// <summary>Their place on a group plan; null when they are on none</summary>
-    [Parameter] public GroupPlace? Group { get; set; }
-
-    /// <summary>Whether they can get a public profile and blog by verifying with a card</summary>
-    [Parameter] public bool OfferVerify { get; set; }
-
-    /// <summary>How they stand when they are verified; null when they are not</summary>
-    [Parameter] public VerifiedStatus? Verified { get; set; }
 }

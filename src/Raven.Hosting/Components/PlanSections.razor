@@ -3,7 +3,7 @@
    to register when they have not, and then the paid plans. Which section a plan is in comes from the plan itself: its seats and its prices *@
 <div id="plans" class="plan-sections">
     <div data-plan-now="@State">
-        <OwnerNow Identity="@Identity" Now="Now" PlanName="@View.CurrentPlanName" Register="ToRegister" Current="View.CurrentPlan" OfferVerify="View.OfferVerify" Verified="View.Verified" Group="View.Group" />
+        <OwnerNow View="View" Register="ToRegister" />
     </div>
 
     @if (Identity == null && (View.Free != null || Registered.Count > 0))
@@ -112,8 +112,7 @@
         Registered = plans.Where(p => p.IsFreeWithCard).ToList();
         Personal = plans.Where(p => !p.IsGroup && !p.IsFreeWithCard).ToList();
         Paid = [.. Personal, .. Family];
-        // On someone else's group plan, more room is a bigger share of it, not another plan
-        Recommended = OnTheirs ? [] : PlanRecommendation.PerGroup(Identity == null ? View.Plans : Paid, Now, View.CurrentPlan);
+        Recommended = PlanRecommendation.PerGroup(Identity == null ? View.Plans : Paid, Now, View.CurrentPlan, View.Group);
     }
 
     // Someone who has less than the plan that is free with a card, and can take it (not on a group plan): they have a public page already, or can

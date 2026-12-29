@@ -19,7 +19,7 @@
     <div class="card">
         <p class="muted">Change your plan from <strong>@CurrentPlanName</strong>@(Now?.QuotaBytes is { } quota ? $" ({StorageSize.Format(quota)})" : "") to</p>
         <h2>@Plan.Name</h2>
-        <PlanDetails Plan="Plan" ShowPrices="false" />
+        <PlanDetails Plan="Plan" />
         @if (PlanFit.Of(Plan, Now, Group) is { Note: { } note } fit)
         {
             <p class="@(fit.IsMore ? "fit more" : "fit")">@note</p>

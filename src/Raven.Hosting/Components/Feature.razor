@@ -2,10 +2,7 @@
    not, saying so to a screen reader *@
 @if (Has)
 {
-    <li class="has">@Name@if (Explain != "")
-        {
-            <span class="explain">@Explain</span>
-        }</li>
+    <li class="has">@Name<span class="explain">@Explain</span></li>
 }
 else
 {
@@ -15,5 +12,5 @@ else
 @code {
     [Parameter] public bool Has { get; set; }
     [Parameter, EditorRequired] public string Name { get; set; } = "";
-    [Parameter] public string Explain { get; set; } = "";
+    [Parameter, EditorRequired] public string Explain { get; set; } = "";
 }

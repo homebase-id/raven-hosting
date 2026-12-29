@@ -1,4 +1,4 @@
-@* The description, what the plan gives, and what each term costs. Every feature is listed, ticked when the plan has
+@* The description, and what the plan gives. Every feature is listed, ticked when the plan has
    it and dashed when it does not, so what a bigger plan adds stands out; what a feature is, under it *@
 @if (ShowDescription && Plan.Description != "")
 {
@@ -20,19 +20,9 @@
     <Feature Has="Plan.EmailAliases > 0" Name="@Plan.AliasesText"
              Explain="More addresses at your domain, all arriving in the same inbox" />
 </ul>
-@if (ShowPrices && Plan.Prices.Count > 0)
-{
-    <ul class="prices">
-        @foreach (var price in Plan.Prices)
-        {
-            <li><PriceLabel Plan="Plan" Price="price" /></li>
-        }
-    </ul>
-}
 
 @code {
     [Parameter, EditorRequired] public Plan Plan { get; set; } = null!;
     [Parameter] public bool ShowDescription { get; set; } = true;
     [Parameter] public bool ShowStorage { get; set; } = true;
-    [Parameter] public bool ShowPrices { get; set; } = true;
 }
