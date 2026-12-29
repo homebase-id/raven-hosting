@@ -1,19 +1,20 @@
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Mvc;
 using Raven.Hosting.Components;
 
 namespace Raven.Hosting;
 
 /// <summary>
-/// The site around the upgrade page, at ravenhosting.cloud: the landing page and /pricing with the plans and their
+/// The site around the upgrade page, at ravenhosting.cloud: the landing page with the plans and their
 /// prices, sign-in, the terms, the privacy policy and the report form. Anyone can see the plans; choosing one needs signing in
 /// (<see cref="UpgradePage"/>). Off, like the upgrade page, while <c>RavenHosting:PublicDomain</c> is empty.
 /// </summary>
 public static class SitePages
 {
     public const string SignIn = "/sign-in";
-    public const string Pricing = "/pricing";
+
+    /// <summary>The plans and their prices, on the landing page</summary>
+    public const string Pricing = "/#plans";
 
     /// <summary>The plan a new identity starts on, shown first on the landing page as the free one</summary>
     public const string FreePlanId = "free";
@@ -39,10 +40,10 @@ public static class SitePages
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/", ShowPlansAsync<LandingPage>);
+        app.MapGet("/", ShowPlansAsync);
 
-        // The plans and prices alone: an address to link to
-        app.MapGet(Pricing, ShowPlansAsync<PricingPage>);
+        // Once a page of its own, and still linked to
+        app.MapGet("/pricing", (HttpContext context) => Results.Redirect($"/{context.Request.QueryString}#plans"));
 
         // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on
         app.MapGet(SignIn, async (HttpContext context, string? plan, int? months, string? next, UpgradeOptions options,
@@ -122,11 +123,11 @@ public static class SitePages
             .WithMetadata(new RequestSizeLimitAttribute(ReportBodyLimit));
     }
 
-    // A page with the plans, for anyone. Someone signed in sees their own plan, after the page (plan-now.js); if their
+    // The landing page, for anyone. Someone signed in sees their own plan, after the page (plan-now.js); if their
     // host cannot say just now, the page shows without it
-    private static async Task<IResult> ShowPlansAsync<TPage>(HttpContext context, UpgradeOptions options,
-        UpgradeSession session, PlanService plans, PlanStore planStore, VerificationService verifications)
-        where TPage : IComponent
+    private static async Task<IResult> ShowPlansAsync(HttpContext context, UpgradeOptions options,
+        UpgradeSession session, PlanService plans, PlanStore planStore, VerificationService verifications,
+        SubscriptionService subscriptions)
     {
         if (!options.Enabled)
         {
@@ -134,8 +135,7 @@ public static class SitePages
         }
 
         var all = await planStore.ListAsync();
-        var view = new PlansView(all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, FreePlanId)),
-            all.Where(UpgradePage.IsForSale).ToList());
+        var view = PlansView.Of(all);
 
         if (session.Read(context) is { } signedIn)
         {
@@ -143,31 +143,113 @@ public static class SitePages
             if (!view.PlanNowPending &&
                 await UpgradePage.LocateAsync(context, signedIn, session, plans) is { Error: null } located)
             {
-                var current = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId));
-                view = view with
-                {
-                    Now = located.Now,
-                    CurrentPlan = current,
-                    CurrentPlanName = current?.Name ?? located.PlanId ?? "none",
-                    OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
-                    Verified = await verifications.VerifiedAsync(signedIn.Identity, located.Now),
-                };
+                view = await view.WithNowAsync(all, located, verifications, subscriptions);
             }
         }
-        return UpgradePage.Show<TPage>(new { View = view });
+        return UpgradePage.Show<LandingPage>(new { View = view });
     }
 }
 
-/// <summary>The plans on the landing page and /pricing</summary>
+/// <summary>The plans on the landing page and /upgrade</summary>
 /// <param name="Free">The plan a new identity starts on, shown first as "free"; null when there is none here</param>
 /// <param name="Plans">The plans for sale</param>
 /// <param name="Identity">Who is signed in; null for a visitor</param>
 /// <param name="PlanNowPending">Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</param>
 /// <param name="Now">What the owner has now, as their host says; null for a visitor, or when the host cannot say</param>
 /// <param name="CurrentPlan">The owner's plan, for sale or not; null when it is not one of ours, or not known</param>
-/// <param name="CurrentPlanName">The name of the owner's plan; null when it is not known</param>
 /// <param name="OfferVerify">Whether they can get a public page by verifying with a card</param>
 /// <param name="Verified">How they stand when they are verified; null when they are not</param>
+/// <param name="Register">Why to register, when they should be asked to; null when not</param>
+/// <param name="Group">Their place on a group plan, their own or someone else's; null when they are on none</param>
 public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
-    IdentityOnHost? Now = null, Plan? CurrentPlan = null, string? CurrentPlanName = null, bool OfferVerify = false,
-    VerifiedStatus? Verified = null);
+    IdentityOnHost? Now = null, Plan? CurrentPlan = null, bool OfferVerify = false,
+    VerifiedStatus? Verified = null, RegisterReason? Register = null, GroupPlace? Group = null)
+{
+    /// <summary>The name of the owner's plan; its Id when it is not one of ours</summary>
+    public string CurrentPlanName => CurrentPlan?.Name ?? Now?.PlanId ?? "none";
+
+    /// <summary>For a visitor</summary>
+    /// <param name="all">Every plan, for sale or not</param>
+    public static PlansView Of(IReadOnlyCollection<Plan> all) =>
+        new(all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, SitePages.FreePlanId)), all.Where(UpgradePage.IsForSale).ToList());
+
+    /// <summary>With what the host of the one signed in says they have</summary>
+    internal async Task<PlansView> WithNowAsync(IReadOnlyCollection<Plan> all, UpgradePage.Located located,
+        VerificationService verifications, SubscriptionService subscriptions)
+    {
+        var current = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId));
+        var verify = await verifications.StateAsync(Identity!, located.Now);
+        var owned = await subscriptions.OwnedByAsync(Identity!);
+        var group = await GroupPlace.OfAsync(subscriptions, Identity!, owned);
+        var pays = owned is { Subscription.PriceCents: > 0 };
+        var needsCard = verify is VerifyState.Offered or VerifyState.SharedPage;
+        return this with
+        {
+            Now = located.Now,
+            CurrentPlan = current,
+            OfferVerify = verify == VerifyState.Offered,
+            Verified = await verifications.VerifiedAsync(Identity!, located.Now),
+            // Someone who can take it: not while buying is closed to them, or once their verification was revoked. Nor someone
+            // who pays for a plan, which it would replace, or has a share of someone else's
+            Register = (needsCard || verify is VerifyState.HasPage or VerifyState.Verified) && !pays &&
+                       group is not { IsLeaving: false }
+                ? WhyRegister(located.Now, current, group, needsCard)
+                : null,
+            Group = group,
+        };
+    }
+
+    // The smallest plan that is free with a card and has more room than they have. Someone leaving a group plan is on their
+    // way to Free, so for them it is compared with that
+    private RegisterReason? WhyRegister(IdentityOnHost? now, Plan? current, GroupPlace? group, bool needsCard)
+    {
+        var leaving = group != null;
+        if (now == null || leaving && Free == null)
+        {
+            return null;
+        }
+        var bytes = leaving ? Free!.QuotaBytes : now.PlanQuotaBytes;
+        var plan = Plans.Where(p => p.IsFreeWithCard && p.QuotaBytes > bytes && !UpgradePage.SamePlan(p.Id, now.PlanId) &&
+                                    PlanFit.Of(p, now).CanChoose)
+            .MinBy(p => p.QuotaBytes);
+        return plan == null ? null : new RegisterReason(plan, bytes!.Value,
+            // Leaving, a page of their own stays (needsCard is then false); one shared with the group does not
+            AddsPage: plan.PublicWebPresence && (leaving ? needsCard && !Free!.PublicWebPresence : now.PublicWebPresence != true),
+            AddsEmail: plan.PublicEmail && (leaving ? Free : current)?.PublicEmail != true,
+            needsCard, leaving);
+    }
+}
+
+/// <summary>What registering, the plan that is free with a card, gives someone on top of what they have</summary>
+/// <param name="FromBytes">The room they have, or will have on Free when they are leaving a group plan</param>
+/// <param name="NeedsCard">Whether their card is checked first: not when they are verified, or have a page already</param>
+/// <param name="IsLeaving">Whether they are leaving a group plan, and go to Free</param>
+public record RegisterReason(Plan Plan, long FromBytes, bool AddsPage, bool AddsEmail, bool NeedsCard, bool IsLeaving);
+
+/// <summary>
+/// Someone's place on a group plan. The one who bought it manages it: they alone change it, pay for it, and name the people
+/// on it. Anyone else on it has a share, and buys only a plan of their own, which takes them off this one at once
+/// </summary>
+/// <param name="Member">Their seat; null for a manager an admin moved to another plan, who manages it all the same</param>
+public record GroupPlace(SubscriptionView View, SubscriptionMember? Member)
+{
+    public string Manager => View.Subscription.Owner;
+    public bool IsManager => Member == null || Member.Identity == Manager;
+
+    /// <summary>Whether they are off it, and keep their share only for its grace</summary>
+    public bool IsLeaving => !IsManager && Member!.IsLeaving;
+
+    /// <summary>When they lose their share; null when they are not leaving</summary>
+    public long? KeepsUntil => IsLeaving ? View.KeepsUntil(Member!) : null;
+
+    /// <summary>Whether they have a share of someone else's plan, and are staying on it</summary>
+    public bool IsGuest => !IsManager && !IsLeaving;
+
+    /// <param name="owned">The subscription they pay for, if any</param>
+    public static async Task<GroupPlace?> OfAsync(SubscriptionService subscriptions, string identity, SubscriptionView? owned) =>
+        owned is { Subscription.IsGroup: true }
+            ? new GroupPlace(owned, owned.Holding.FirstOrDefault(m => m.Identity == identity))
+            : await subscriptions.CoveringAsync(identity) is { View.Subscription.IsGroup: true } place
+            ? new GroupPlace(place.View, place.Member)
+            : null;
+}

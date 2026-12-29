@@ -225,7 +225,7 @@ public static class VerifyPages
         }
         var (who, refusal) = state switch
         {
-            VerifyState.Offered => (signedIn, (IResult?)null),
+            VerifyState.Offered or VerifyState.SharedPage => (signedIn, (IResult?)null),
             VerifyState.Verified => (null, UpgradePage.Show<VerifiedPage>(new { signedIn.Identity })),
             VerifyState.HasPage => (null, UpgradePage.Message(StatusCodes.Status200OK, "You have a public profile and blog",
                 "Your plan already comes with a public profile and blog, so there is nothing to do.", "Your plan", AccountPages.Root)),

@@ -32,7 +32,7 @@
     <div class="frame wide topbar">
         <a class="wordmark" href="/"><img src="/assets/brand/mark-ember.svg" alt="" width="48" height="48">@SiteName</a>
         <nav class="site-nav" aria-label="Main">
-            <a href="@SitePages.Pricing" aria-current="@(IsHere(SitePages.Pricing) ? "page" : null)">Pricing</a>
+            <a href="@SitePages.Pricing">Pricing</a>
             @if (_signedIn != null)
             {
                 <a href="@AccountPages.Root" aria-current="@(IsHere(AccountPages.Root) && !OnBilling ? "page" : null)">Your plan</a>
@@ -124,9 +124,6 @@
     /// <summary>Room for plans side by side on a desktop</summary>
     [Parameter] public bool Wide { get; set; }
 
-    /// <summary>The title and introduction in the middle, over a page that is centered too</summary>
-    [Parameter] public bool Centered { get; set; }
-
     /// <summary>Whether the header offers "Sign in" to someone who is not; not on the sign-in page itself</summary>
     [Parameter] public bool ShowSignIn { get; set; } = true;
 
@@ -134,7 +131,7 @@
     private bool _isAdmin;
     private Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet? _antiforgery;
 
-    private string HeaderClass => "site-header" + (Lead != null ? " lead" : "") + (Centered ? " centered" : "");
+    private string HeaderClass => "site-header" + (Lead != null ? " lead" : "");
 
     private string FrameClass => Wide ? "frame wide" : "frame";
 

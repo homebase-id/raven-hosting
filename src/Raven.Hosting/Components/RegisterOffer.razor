@@ -1,0 +1,31 @@
+@* Why to take the plan that is free with a card, naming only what it adds: to register, for someone whose card is still to
+   be checked; to move to it, for someone who has a page already or was verified *@
+<section class="card offer" aria-labelledby="register-heading">
+    <div class="offer-words">
+        <p class="offer-kicker">@(Reason.IsLeaving ? "Before you go to the free plan" : Reason.NeedsCard ? "You're not registered yet" : "Free for you")</p>
+        <h2 id="register-heading">@(Reason.NeedsCard ? "Register, and get more for free." : $"Move to {Reason.Plan.Name}, and get more for free.")</h2>
+        <ul>
+            <li><strong>@Reason.Plan.Storage of storage</strong>, instead of @StorageSize.Format(Reason.FromBytes)@(Reason.IsLeaving ? " on the free plan" : "")</li>
+            @if (Reason.AddsPage)
+            {
+                <li><strong>A public profile and blog</strong> at @Identity</li>
+            }
+            @if (Reason.AddsEmail)
+            {
+                <li><strong>A public email address</strong> at your own name</li>
+            }
+        </ul>
+        <div class="actions">
+            <a class="button" href="@UpgradePage.ConfirmUrl(Reason.Plan.Id)">@(Reason.NeedsCard ? "Register for free" : $"Get {Reason.Plan.Name}")</a>
+        </div>
+        <p class="offer-note">@(Reason.NeedsCard ? "We check a card to keep spammers out. You won't be charged." : "It costs nothing, and needs no card.")</p>
+    </div>
+    <OfferWindow Identity="@Identity" Mail="Reason.Plan.PublicEmail" />
+</section>
+
+@code {
+    /// <summary>Who is signed in</summary>
+    [Parameter, EditorRequired] public string Identity { get; set; } = "";
+
+    [Parameter, EditorRequired] public RegisterReason Reason { get; set; } = null!;
+}

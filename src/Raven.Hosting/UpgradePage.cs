@@ -189,7 +189,7 @@ public static class UpgradePage
         // used only if it is a host this service knows. plan, from the landing page, goes straight to confirming it
         page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, YouAuthLogin login, PlanService plans, PlanStore planStore, PlanHosts hosts,
-            VerificationService verifications, IdentityPing ping) =>
+            VerificationService verifications, SubscriptionService subscriptions, IdentityPing ping) =>
         {
             if (!options.Enabled)
             {
@@ -230,10 +230,11 @@ public static class UpgradePage
                 }
 
                 // The plans show at once; what the host says comes after (plan-now.js)
-                var forSale = (await planStore.ListAsync()).Where(IsForSale).ToList();
-                if (!WantsPlanNow(context))
+                var all = await planStore.ListAsync();
+                var view = PlansView.Of(all) with { Identity = signedIn.Identity, PlanNowPending = !WantsPlanNow(context) };
+                if (view.PlanNowPending)
                 {
-                    return Show<ChoosePage>(new { PlanNowPending = true, Plans = forSale });
+                    return Show<ChoosePage>(new { View = view });
                 }
 
                 var located = await LocateAsync(context, signedIn with { Host = signedIn.Host ?? hint }, session, plans);
@@ -241,15 +242,7 @@ public static class UpgradePage
                 {
                     return located.Error;
                 }
-                return Show<ChoosePage>(new
-                {
-                    signedIn.Identity,
-                    Now = located.Now,
-                    CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
-                    Plans = forSale,
-                    OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
-                    Verified = await verifications.VerifiedAsync(signedIn.Identity, located.Now),
-                });
+                return Show<ChoosePage>(new { View = await view.WithNowAsync(all, located, verifications, subscriptions) });
             }
 
             if (requested == null)
@@ -362,6 +355,7 @@ public static class UpgradePage
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
             }
 
+            var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
             return Show<ConfirmPage>(new
             {
                 Plan = chosen,
@@ -369,7 +363,8 @@ public static class UpgradePage
                 Now = located.Now,
                 CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                 CanBuy = await purchaseAccess.CanBuyAsync(signedIn.Identity),
-                Owned = await subscriptions.OwnedByAsync(signedIn.Identity),
+                Owned = owned,
+                Group = await GroupPlace.OfAsync(subscriptions, signedIn.Identity, owned),
             });
         });
 
@@ -915,7 +910,9 @@ public static class UpgradePage
 /// <param name="IsMore">It has more room than they have now</param>
 public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
 {
-    public static PlanFit Of(Plan plan, IdentityOnHost? now)
+    /// <param name="group">Their place on a group plan, if any: for the one who manages it, another group plan is compared with
+    /// the whole of it, not with their own share</param>
+    public static PlanFit Of(Plan plan, IdentityOnHost? now, GroupPlace? group = null)
     {
         if (now == null || UpgradePage.SamePlan(plan.Id, now.PlanId))
         {
@@ -925,7 +922,7 @@ public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
         {
             return new PlanFit($"You store {StorageSize.Format(used)}", false);
         }
-        return now.PlanQuotaBytes switch
+        return (plan.IsGroup && group is { IsManager: true } ? group.View.Subscription.PoolBytes : now.PlanQuotaBytes) switch
         {
             null => new PlanFit(null, true),
             var quota when plan.QuotaBytes > quota =>
@@ -943,12 +940,12 @@ public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
 /// </summary>
 public static class PlanRecommendation
 {
-    public static Plan? For(IEnumerable<Plan> plans, IdentityOnHost? now)
+    private static Plan? For(IEnumerable<Plan> plans, IdentityOnHost? now)
     {
-        if (now?.PlanQuotaBytes is { } quota)
+        if (now?.PlanQuotaBytes != null)
         {
             return plans
-                .Where(p => p.QuotaBytes > quota && !UpgradePage.SamePlan(p.Id, now.PlanId) && PlanFit.Of(p, now).CanChoose)
+                .Where(p => PlanFit.Of(p, now) is { CanChoose: true, IsMore: true })
                 .OrderBy(p => p.QuotaBytes)
                 .FirstOrDefault();
         }
@@ -960,19 +957,26 @@ public static class PlanRecommendation
     /// among those like the owner's own; of the others, the first marked so that they can choose
     /// </summary>
     /// <param name="current">The owner's plan, for sale or not; null when it is not known</param>
-    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now, Plan? current)
+    /// <param name="group">Their place on a group plan, if any: on someone else's, more room is a bigger share of it, so none
+    /// is recommended</param>
+    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now, Plan? current, GroupPlace? group)
     {
-        var onGroup = current?.IsGroup == true;
+        if (group is { IsGuest: true })
+        {
+            return [];
+        }
+        // Someone leaving a group plan has only their own share to replace
+        var onGroup = group is { IsManager: true } || current?.IsGroup == true && group is not { IsLeaving: true };
         if (onGroup && now != null)
         {
             // Their host says only their own share of it: the next size up is from all of it
-            now = now with { QuotaBytes = current!.QuotaBytes + now.ExtraBytes };
+            now = now with { QuotaBytes = (group?.View.Subscription.PoolBytes ?? current!.QuotaBytes) + now.ExtraBytes };
         }
         return new[] { false, true }
             .Select(isGroup => (Plans: plans.Where(p => p.IsGroup == isGroup), IsTheirs: now != null && onGroup == isGroup))
             .Select(group => group.IsTheirs
                 ? For(group.Plans, now)
-                : For(group.Plans.Where(p => PlanFit.Of(p, now).CanChoose), null))
+                : For(group.Plans.Where(p => PlanFit.Of(p, now).CanChoose && !UpgradePage.SamePlan(p.Id, now?.PlanId)), null))
             .OfType<Plan>()
             .ToList();
     }

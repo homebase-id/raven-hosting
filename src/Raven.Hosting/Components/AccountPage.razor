@@ -115,7 +115,7 @@
                                     else if (m.IsLeaving)
                                     {
                                         <span class="tag">Leaving</span>
-                                        <span class="hint">Keeps it until @Day(m.KeepsUntil!.Value)</span>
+                                        <span class="hint">Keeps it until @Day(Owned.KeepsUntil(m))</span>
                                     }
                                     else
                                     {
@@ -206,11 +206,11 @@
                 <dt>Your share</dt>
                 <dd>@StorageSize.Format(Membership.QuotaBytes)</dd>
                 <dt>Until</dt>
-                <dd>@(Membership.IsLeaving ? Day(Membership.KeepsUntil!.Value) : $"{Day(Covering.Subscription.PeriodEnd)}{(Covering.Subscription.AutoRenew ? ", then it renews" : "")}")</dd>
+                <dd>@(Membership.IsLeaving ? Day(Covering.KeepsUntil(Membership)) : $"{Day(Covering.Subscription.PeriodEnd)}{(Covering.Subscription.AutoRenew ? ", then it renews" : "")}")</dd>
             </dl>
             @if (Membership.IsLeaving)
             {
-                <p class="muted">You are off this plan; after @Day(Membership.KeepsUntil!.Value) you go to the free plan.</p>
+                <p class="muted">You are off this plan; after @Day(Covering.KeepsUntil(Membership)) you go to the free plan.</p>
             }
             else
             {

@@ -64,7 +64,7 @@ public class UpgradePageTests
         var response = await _browser.GetAsync("/upgrade");
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
-        Assert.That(response.Headers.Location!.ToString(), Is.EqualTo("/pricing"));
+        Assert.That(response.Headers.Location!.ToString(), Is.EqualTo("/#plans"));
     }
 
     [Test]
@@ -85,8 +85,8 @@ public class UpgradePageTests
             "free is not for sale, so it is named above the cards, by its name");
         Assert.That(page, Does.Contain("Choose Veterans"));
         Assert.That(page, Does.Contain("Choose Registered"));
-        Assert.That(page.IndexOf("Choose Registered"), Is.LessThan(page.IndexOf("Choose Veterans")), "in sort order");
-        Assert.That(page, Does.Not.Contain("<h2>Pro</h2>").And.Not.Contain("<h2>Tiny test</h2>"),
+        Assert.That(page.IndexOf("Choose Registered"), Is.LessThan(page.IndexOf("Choose Veterans")), "smallest first");
+        Assert.That(page, Does.Not.Contain("<h4>Pro</h4>").And.Not.Contain("<h4>Tiny test</h4>"),
             "only the plans for sale are cards");
     }
 
@@ -97,14 +97,14 @@ public class UpgradePageTests
 
         var cards = page.Split("<li class=\"card")[1..];
         Assert.That(cards, Has.Length.EqualTo(2));
-        Assert.That(cards[0], Does.Contain("<h2>Registered</h2>").And.Contain("<p class=\"storage\">10 GB</p>")
-            .And.Contain("A public profile and blog").And.Contain("<li><span class=\"term\">$0.83 / month<span class=\"billed\"> billed $10 / year</span></span></li>")
-            .And.Not.Contain("save"), "no monthly price to save on");
-        Assert.That(cards[1], Does.Contain("<h2>Veterans</h2>").And.Contain("For those who served")
-            .And.Contain("<p class=\"storage\">1 TB</p>")
-            .And.Contain("<li><span class=\"term\">$5 / month</span></li>")
-            .And.Contain("<li><span class=\"term\">$4.17 / month<span class=\"billed\"> billed $50 / year</span><span class=\"save\">save 17%</span></span></li>")
-            .And.Contain("<li><span class=\"term\">$3.75 / month<span class=\"billed\"> billed $90 / 2 years</span><span class=\"save\">save 25%</span></span></li>"));
+        Assert.That(cards[0], Does.Contain("<h4>Registered</h4>").And.Contain("10 GB of storage")
+            .And.Contain("A public profile and blog").And.Contain("<span class=\"amount\">$0.83</span>")
+            .And.Contain("billed $10 / year").And.Not.Contain("class=\"save\""), "no monthly price to save on");
+        Assert.That(cards[1], Does.Contain("<h4>Veterans</h4>").And.Contain("For those who served")
+            .And.Contain("1 TB of storage")
+            .And.Contain("<span class=\"amount\">$5</span>").And.Contain("billed monthly")
+            .And.Contain("<span class=\"amount\">$4.17</span>").And.Contain("billed $50 / year").And.Contain("save 17%")
+            .And.Contain("<span class=\"amount\">$3.75</span>").And.Contain("billed $90 / 2 years").And.Contain("save 25%"));
     }
 
     [Test]

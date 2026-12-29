@@ -10,7 +10,7 @@
         <p class="price">@StorageSize.Format(Member.QuotaBytes) of storage for you</p>
         @if (Plan != null)
         {
-            <PlanDetails Plan="Plan" ShowDescription="false" ShowStorage="false" ShowPrices="false" />
+            <PlanDetails Plan="Plan" ShowDescription="false" ShowStorage="false" />
         }
         <p class="muted">@View.Subscription.Owner pays for it. You keep your identity and everything on it; only your plan changes.</p>
         @if (Covering != null)

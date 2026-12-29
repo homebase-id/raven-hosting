@@ -137,7 +137,7 @@ public static class AccountPages
                 var owned = await OwnedAsync(subscriptions, identity);
                 var removed = await subscriptions.RemoveAsync(owned.Subscription.Id, identity, id);
                 return removed.IsLeaving
-                    ? $"{removed.Identity} is off your plan. They keep it until {Day(removed.KeepsUntil!.Value)}, then go to the free plan."
+                    ? $"{removed.Identity} is off your plan. They keep it until {Day(owned.KeepsUntil(removed))}, then go to the free plan."
                     : $"{removed.Identity}'s invitation is cancelled.";
             }));
 
@@ -208,7 +208,8 @@ public static class AccountPages
             ActAsync(context, async (identity, subscriptions) =>
             {
                 var left = await subscriptions.LeaveAsync(identity);
-                return $"You left the plan. You keep it until {Day(left.KeepsUntil!.Value)}, then go to the free plan.";
+                var until = await subscriptions.CoveringAsync(identity) is { } place ? place.View.KeepsUntil(place.Member) : left.KeepsUntil!.Value;
+                return $"You left the plan. You keep it until {Day(until)}, then go to the free plan.";
             }));
 
         // A new card: saved with a $0 check ("Add a new card"), or paying an open invoice with it. Mollie's card form,
