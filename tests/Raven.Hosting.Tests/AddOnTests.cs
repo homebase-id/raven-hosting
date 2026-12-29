@@ -123,6 +123,11 @@ public class AddOnTests
 
         await subscriptions.BuyAsync(Sam, edited, edited.Prices[0], null, "test");
         Assert.That(Email(), Is.EqualTo((false, 2)), "bought again");
+
+        await subscriptions.DetachAsync(Sam, "test");
+        edited = (await plans.UpdateAsync("family", new PlanChange(PublicEmail: true, EmailAliases: 7)))!;
+        await subscriptions.BuyAsync(Sam, edited, edited.Prices[0], null, "test");
+        Assert.That(Email(), Is.EqualTo((true, 7)), "bought again by an owner who had left their seat");
     }
 
     // The names odin-core reads them by

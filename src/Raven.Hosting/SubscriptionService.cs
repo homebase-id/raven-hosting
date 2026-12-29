@@ -161,7 +161,7 @@ public class SubscriptionService(
                 logger.LogInformation("{owner} bought {planId} for {term} (subscription {id}, {paidBy})", owner, plan.Id,
                     BillingTerm.Name(price.Months), created.Id, paidBy);
                 await AddSeatAsync(created, owner, ShareForNewSeat(await ViewOfAsync(created)), host,
-                    $"Bought {plan.Name}, {price.Text}");
+                    $"Bought {plan.Name}, {price.Text}", justBought: true);
                 return (created, null);
             }
 
@@ -214,7 +214,7 @@ public class SubscriptionService(
             if (addsOwner)
             {
                 await AddSeatAsync(changed, owner, ShareForNewSeat(await ViewOfAsync(changed)), host,
-                    $"Bought {plan.Name}, {price.Text}");
+                    $"Bought {plan.Name}, {price.Text}", justBought: true);
             }
             return (changed, oldName);
         }
@@ -793,11 +793,11 @@ public class SubscriptionService(
 
     // A seat taken at once by someone signed in (the owner): they leave whatever plan they were on
     private async Task<SubscriptionMember> AddSeatAsync(Subscription subscription, string identity, long share,
-        string? host, string note)
+        string? host, string note, bool justBought = false)
     {
         await LeaveOthersAsync(identity, subscription.Id);
         var member = await store.AddMemberAsync(subscription.Id, identity, share, active: true, Now);
-        await GrantAsync(subscription, member, note, host);
+        await GrantAsync(subscription, member, note, host, justBought);
         return member;
     }
 
