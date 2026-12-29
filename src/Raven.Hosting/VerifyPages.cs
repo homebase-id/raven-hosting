@@ -35,20 +35,14 @@ public static class VerifyPages
     {
         // The offer; or, verified, on to the $0 plan they verified for, or else that it is on. offer: come for
         // the page, not on the way to a plan
-        app.MapGet(Root, async (HttpContext context, bool? offer, UpgradeSession session,
-            IAntiforgery antiforgery) =>
+        app.MapGet(Root, async (HttpContext context, bool? offer, IAntiforgery antiforgery) =>
         {
             if (offer == true)
             {
                 UpgradePage.ForgetVerifyingFor(context);
             }
             var (who, refusal, state) = await GateAsync(context);
-            if (state == VerifyState.Verified && offer != true && session.Read(context) is { } signedIn &&
-                UpgradePage.TakeVerifiedFor(context, signedIn.Identity) is { } plan)
-            {
-                return Results.Redirect(plan);
-            }
-            return refusal ?? UpgradePage.Show<VerifyPage>(new
+            return (offer == true ? null : OnToPlan(context, state)) ?? refusal ?? UpgradePage.Show<VerifyPage>(new
             {
                 who!.Identity,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
@@ -96,8 +90,8 @@ public static class VerifyPages
         app.MapGet(Card, async (HttpContext context, string? problem, MollieOptions mollie,
             IAntiforgery antiforgery) =>
         {
-            var (_, refusal, _) = await GateAsync(context);
-            return refusal ?? UpgradePage.Show<VerifyCardPage>(new
+            var (_, refusal, state) = await GateAsync(context);
+            return OnToPlan(context, state) ?? refusal ?? UpgradePage.Show<VerifyCardPage>(new
             {
                 Mollie = mollie,
                 Antiforgery = antiforgery.GetAndStoreTokens(context),
@@ -194,6 +188,15 @@ public static class VerifyPages
     }
 
     //
+
+    // On to the $0 plan they came to verify for, once they are verified, or turn out to have a page and need not be; null
+    // when they came for no plan
+    private static IResult? OnToPlan(HttpContext context, VerifyState? state) =>
+        state is (VerifyState.Verified or VerifyState.HasPage) &&
+        context.RequestServices.GetRequiredService<UpgradeSession>().Read(context) is { } signedIn &&
+        UpgradePage.TakeVerifiedFor(context, signedIn.Identity) is { } plan
+            ? Results.Redirect(plan)
+            : null;
 
     // Who is signed in, if they can verify; or else the page that says why not
     private static async Task<(UpgradeSession.Data? Who, IResult? Refusal, VerifyState? State)> GateAsync(HttpContext context)

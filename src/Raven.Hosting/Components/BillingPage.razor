@@ -62,6 +62,10 @@
                                 {
                                     <span>Paid @Day(invoice.PaidAt!.Value)</span>
                                 }
+                                else if (invoice.AmountCents == 0)
+                                {
+                                    <span>Nothing to pay</span>
+                                }
                                 else if (CardPayments && invoice.SubscriptionId == Owned?.Subscription.Id)
                                 {
                                     @* The saved card, charged at once; or a new card, which is saved for the renewals after *@

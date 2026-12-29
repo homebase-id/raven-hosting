@@ -221,7 +221,8 @@ public static class UpgradePage
             {
                 if (nextPath != null)
                 {
-                    return Results.Redirect(nextPath);
+                    // With a host, from the public page button on their Homebase
+                    return Results.Redirect(nextPath == VerifyPages.Root && hint != null ? VerifyPages.Offer : nextPath);
                 }
                 if (chosen != null)
                 {

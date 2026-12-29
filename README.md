@@ -455,7 +455,7 @@ An owner whose plan gives no public home page can have one by verifying with a c
 - **A plan at $0** (free with a card), or the $0 term of one, is only given once they are verified, or have a public page
   already: they are sent to verify first, then back to the plan. A cookie on `/account` keeps the plan for the two hours a check may
   take; **Not now**, or coming to verify for a public page, forgets it.
-  Such a plan renews by itself, with no saved card. The last page tells them to pick a theme.
+  Such a plan renews by itself, with no saved card, unless their verification was revoked. The last page tells them to pick a theme.
 - **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an
   admin gives, and the other people on a group plan do not count.
 - **Verified**, the identity gets the public home page [add-on](#admin-pages) (`added_by` `verification`), which outlives

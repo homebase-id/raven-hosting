@@ -35,13 +35,13 @@
             <h2 id="owned-heading">@Owned.PlanName</h2>
             @if (grace)
             {
-                <p class="problem">It ran out on @Day(s.PeriodEnd). @(Owned.OpenInvoice != null ? "Pay" : "Turn auto-renew on and pay") by @Day(s.GraceEndsAt) to keep it; after that@(Owned.Holding.Count > 0 ? ", everyone on it goes to the free plan" : ", it ends").</p>
+                <p class="problem">It ran out on @Day(s.PeriodEnd). @(s.Price.AmountCents == 0 ? "Turn auto-renew on" : Owned.OpenInvoice != null ? "Pay" : "Turn auto-renew on and pay") by @Day(s.GraceEndsAt) to keep it; after that@(Owned.Holding.Count > 0 ? ", everyone on it goes to the free plan" : ", it ends").</p>
             }
             @if (CardTrouble(s) is { } trouble)
             {
                 <p class="problem">@trouble.Text <a href="@trouble.Url">@trouble.Action</a></p>
             }
-            else if (s.IsActive && Owned.OpenInvoice is { } due)
+            else if (s.IsActive && Owned.OpenInvoice is { AmountCents: > 0 } due)
             {
                 <p class="banner">Invoice @InvoiceView.NumberOf(due.Id), @due.Price.Text, is due on @Day(due.DueAt). <a href="@($"{AccountPages.BillingPath}#invoices")">Pay it on Billing</a></p>
             }
