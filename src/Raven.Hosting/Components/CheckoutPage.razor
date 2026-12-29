@@ -1,7 +1,11 @@
 @* Step 3: checkout. With Mollie on, the card goes into Mollie's form (CardForm) and never reaches this service.
    Without Mollie, a test checkout whose card fields have no names, so the browser never sends them anywhere *@
 <SitePage Title="Checkout" Step="2">
-    @if (MollieProfileId == null)
+    @if (IsFree)
+    {
+        @* Nothing to pay, so nothing about paying *@
+    }
+    else if (MollieProfileId == null)
     {
         <p class="banner" role="note"><strong>This is a test checkout.</strong> No payment is taken.</p>
     }
@@ -54,7 +58,20 @@
         {
             <p class="muted receipts-to">Receipts go to @Email. <a href="@($"{AccountPages.BillingPath}#details")">Change it on Billing</a></p>
         }
-        @if (MollieProfileId == null)
+        @if (IsFree)
+        {
+            <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card">
+                <AntiforgeryField Token="Antiforgery" />
+                <input type="hidden" name="planId" value="@Plan.Id">
+                <input type="hidden" name="months" value="@Price.Months">
+                <p>There is nothing to pay.</p>
+                <div class="actions">
+                    <button type="submit">Get @Plan.Name</button>
+                    <a class="button secondary" href="@UpgradePage.ConfirmUrl(Plan.Id)">Back</a>
+                </div>
+            </form>
+        }
+        else if (MollieProfileId == null)
         {
             <form method="post" action="@($"{UpgradePage.Root}/checkout")" class="card checkout">
                 <AntiforgeryField Token="Antiforgery" />
@@ -115,7 +132,8 @@
     [Parameter] public long Until { get; set; }
     [Parameter] public Microsoft.AspNetCore.Antiforgery.AntiforgeryTokenSet Antiforgery { get; set; } = null!;
 
-    /// <summary>Mollie's website profile Id, when cards are taken by Mollie; null for the test checkout</summary>
+    /// <summary>Mollie's website profile Id, when cards are taken by Mollie; null for the test checkout, or when there is
+    /// nothing to pay</summary>
     [Parameter] public string? MollieProfileId { get; set; }
     [Parameter] public bool MollieTestMode { get; set; }
 
@@ -132,5 +150,7 @@
     [Parameter] public string? Email { get; set; }
 
     // A paid plan with no email saved: it is asked for before any way to pay is shown
-    private bool NeedsEmail => Price.AmountCents > 0 && Email == null;
+    private bool NeedsEmail => !IsFree && Email == null;
+
+    private bool IsFree => Price.AmountCents == 0;
 }

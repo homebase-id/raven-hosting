@@ -101,11 +101,11 @@ public static class UpgradePage
 {
     public const string Root = "/upgrade";
 
-    /// <summary>Where someone goes on from once a card check verified them</summary>
-    public const string Verified = Root + "/verified";
-
-    // The plan chosen before signing in, or before verifying with a card, kept across the trip there and back
+    // The plan chosen before signing in, kept across the trip to the identity and back
     private const string NextPlanCookie = "raven_next_plan";
+
+    // The $0 plan someone verifies with a card for. Apart from the one above, as they may have to sign in again meanwhile
+    private const string VerifyForCookie = "raven_verify_for";
 
     /// <summary>
     /// The value of next (on /sign-in and here) that goes on to the admin pages after signing in, kept across the
@@ -300,7 +300,8 @@ public static class UpgradePage
 
             session.Write(context, new UpgradeSession.Data(result.Identity, result.HostHint,
                 await profiles.NameAsync(result.Identity)));
-            var next = TakeNext(context);
+            var next = context.Request.Cookies[NextPlanCookie];
+            context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
             var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;
 
             // Someone not verified, who could have a public page, is told so first; not on the way to something else: a
@@ -352,7 +353,7 @@ public static class UpgradePage
             if (chosen.Prices.All(p => p.AmountCents == 0) &&
                 await verifications.MustVerifyForAsync(chosen.Prices[0], signedIn.Identity, located.Now))
             {
-                return VerifyFirst(context, chosen, months);
+                return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
             }
 
             return Show<ConfirmPage>(new
@@ -364,17 +365,6 @@ public static class UpgradePage
                 CanBuy = await purchaseAccess.CanBuyAsync(signedIn.Identity),
                 Owned = await subscriptions.OwnedByAsync(signedIn.Identity),
             });
-        });
-
-        // Verified with a card: on to the plan they were choosing, if there is one
-        page.MapGet("/verified", (HttpContext context, UpgradeOptions options) =>
-        {
-            if (!options.Enabled)
-            {
-                return Results.NotFound();
-            }
-            var next = TakeNext(context);
-            return Results.Redirect((NextPath(next) == null ? NextPlanUrl(next) : null) ?? VerifyPages.Root);
         });
 
         // Step 3, the checkout of the term chosen: Mollie's card form, or a test checkout while Mollie is off.
@@ -497,7 +487,7 @@ public static class UpgradePage
             signedIn = located.SignedIn ?? signedIn;
             if (await verifications.MustVerifyForAsync(price, signedIn.Identity, located.Now))
             {
-                return VerifyFirst(context, plan, price.Months);
+                return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, plan, price.Months);
             }
 
             // A paid plan needs an email to reach its owner at; the checkout asks for it first
@@ -826,36 +816,49 @@ public static class UpgradePage
         int status = StatusCodes.Status200OK)
         where TPage : IComponent => new RazorComponentResult<TPage>(parameters) { StatusCode = status };
 
-    // A plan that is free with a card: the card check first, then back to confirming the plan
-    private static IResult VerifyFirst(HttpContext context, Plan plan, int? months)
+    // A plan, or a term of one, at $0: the card check first, then back to confirming it (VerifyPages). Someone blocked from
+    // verifying is told it is the plan they cannot have
+    private static async Task<IResult> VerifyFirstAsync(HttpContext context, VerificationService verifications,
+        string identity, IdentityOnHost? now, Plan plan, int? months)
     {
-        KeepNext(context, NextPlan(plan.Id, months), VerificationService.CheckLifetime);
+        if (await verifications.StateAsync(identity, now) == VerifyState.Blocked)
+        {
+            return Message(StatusCodes.Status403Forbidden, "Not available",
+                $"{plan.Name} needs a card check, which is not open to you. Contact us if you think that is wrong.",
+                "Your plan", AccountPages.Root);
+        }
+        context.Response.Cookies.Append(VerifyForCookie, NextPlan(plan.Id, months),
+            CookieFor(AccountPages.Root, VerificationService.CheckLifetime));
         return Results.Redirect(VerifyPages.Root);
     }
 
-    /// <param name="lifetime">How long the trip may take; as long as signing in may when not given</param>
-    private static void KeepNext(HttpContext context, string next, TimeSpan? lifetime = null)
+    /// <summary>
+    /// Where someone who has verified goes on to: confirming the $0 plan they verified for, once; null when it was not
+    /// for a plan
+    /// </summary>
+    internal static string? TakeVerifiedFor(HttpContext context)
     {
-        var cookie = NextPlanCookieOptions();
-        cookie.MaxAge = lifetime ?? cookie.MaxAge;
-        context.Response.Cookies.Append(NextPlanCookie, next, cookie);
+        var url = NextPlanUrl(context.Request.Cookies[VerifyForCookie]);
+        ForgetVerifyingFor(context);
+        return url;
     }
 
-    // Read once: gone after
-    private static string? TakeNext(HttpContext context)
-    {
-        var next = context.Request.Cookies[NextPlanCookie];
-        context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
-        return next;
-    }
+    /// <summary>They no longer verify for a plan: they said "Not now", or came to verify for a page</summary>
+    internal static void ForgetVerifyingFor(HttpContext context) =>
+        context.Response.Cookies.Delete(VerifyForCookie, CookieFor(AccountPages.Root, VerificationService.CheckLifetime));
 
-    private static CookieOptions NextPlanCookieOptions() => new()
+    private static void KeepNext(HttpContext context, string next) =>
+        context.Response.Cookies.Append(NextPlanCookie, next, NextPlanCookieOptions());
+
+    private static CookieOptions NextPlanCookieOptions() => CookieFor(Root, YouAuthLogin.StateLifetime);
+
+    private static CookieOptions CookieFor(string path, TimeSpan lifetime) => new()
     {
         HttpOnly = true,
         Secure = true,
         SameSite = SameSiteMode.Lax,
-        Path = Root,
-        MaxAge = YouAuthLogin.StateLifetime,
+        Path = path,
+        MaxAge = lifetime,
     };
 
     internal static RazorComponentResult Message(int status, string title, string message, string? linkText = null,
