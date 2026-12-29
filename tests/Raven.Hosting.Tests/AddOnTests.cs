@@ -96,6 +96,35 @@ public class AddOnTests
         Assert.That((filled.PublicEmail, filled.EmailAliases), Is.EqualTo(((bool?)true, (int?)4)));
     }
 
+    [Test]
+    public async Task APaidPlanKeepsTheEmailItWasBoughtWithUntilItIsBoughtAgain()
+    {
+        await using var server = new InvitationCodeServer();
+        server.IdentityHosts.Serve(InvitationCodeServer.Hosts[0], Sam);
+        var plans = server.Services.GetRequiredService<PlanStore>();
+        var subscriptions = server.Services.GetRequiredService<SubscriptionService>();
+        const long Gb = 1L << 30;
+        var family = await plans.CreateAsync(new PlanRequest("family", "Family", 100 * Gb, true, ForSale: true,
+            Prices: [new(1, 1000)], PublicEmail: true, EmailAliases: 5, Seats: 5));
+        (bool, int) Email()
+        {
+            var has = server.IdentityHosts.On(InvitationCodeServer.Hosts[0], Sam)!;
+            return (has.EmailEnabled, has.EmailAliasLimit);
+        }
+
+        var bought = await subscriptions.BuyAsync(Sam, family, family.Prices[0], null, "test");
+        Assert.That(Email(), Is.EqualTo((true, 5)));
+
+        var edited = (await plans.UpdateAsync("family", new PlanChange(PublicEmail: false, EmailAliases: 2)))!;
+        var member = (await server.Services.GetRequiredService<SubscriptionStore>().MembersAsync(bought.Id)).Single();
+        await subscriptions.SetSharesAsync(bought.Id, Sam, new Dictionary<long, long> { [member.Id] = 10 * Gb });
+        Assert.That(server.IdentityHosts.On(InvitationCodeServer.Hosts[0], Sam)!.QuotaBytes, Is.EqualTo(10 * Gb));
+        Assert.That(Email(), Is.EqualTo((true, 5)), "a new share");
+
+        await subscriptions.BuyAsync(Sam, edited, edited.Prices[0], null, "test");
+        Assert.That(Email(), Is.EqualTo((false, 2)), "bought again");
+    }
+
     // The names odin-core reads them by
     [Test]
     public async Task BothSignupAnswersCarryTheEmailValuesByName()

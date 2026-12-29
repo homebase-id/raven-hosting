@@ -78,8 +78,11 @@ public class PlanService(
     /// <param name="madeBy">The admin who made it, on the admin pages</param>
     /// <param name="quotaBytes">The quota to give, when not the plan's: a member's share of a group plan</param>
     /// <param name="subscriptionId">The paid subscription it comes from (<see cref="SubscriptionService"/>)</param>
+    /// <param name="publicEmail">Whether to give email, when not as the plan says now</param>
+    /// <param name="emailAliases">The email aliases to give, when not the plan's now</param>
     public async Task<PlanGrant> GrantAsync(string? identity, string? planId, string? source, string? reference,
-        string? host, string? note = null, string? madeBy = null, long? quotaBytes = null, long? subscriptionId = null)
+        string? host, string? note = null, string? madeBy = null, long? quotaBytes = null, long? subscriptionId = null,
+        bool? publicEmail = null, int? emailAliases = null)
     {
         if (string.IsNullOrWhiteSpace(planId))
         {
@@ -89,13 +92,14 @@ public class PlanService(
                    throw new InvalidPlanGrantRequestException($"There is no plan '{planId.Trim()}'");
 
         var (grant, created) = await store.CreateAsync(identity, plan, source, reference, host, Now, note, madeBy,
-            quotaBytes, subscriptionId);
+            quotaBytes, subscriptionId, publicEmail, emailAliases);
         return created || grant.Status == PlanGrantStatus.Pending ? await ApplyAsync(grant) : grant;
     }
 
     /// <summary>
     /// Starts an identity with no grant here on one for the plan and quota its host says it has, so what it is given
-    /// on top is set there and kept. Null when its host cannot say, or that plan is not one here.
+    /// on top is set there and kept. Of email it gets the more of what its host and the plan say: a host that was never
+    /// told answers none. Null when its host cannot say, or that plan is not one here.
     /// </summary>
     public async Task<PlanGrant?> GrantPresentAsync(string identity, string note, string madeBy)
     {
@@ -112,7 +116,9 @@ public class PlanService(
             return null;
         }
         return await GrantAsync(identity, plan.Id, PlanGrantSource.Admin, null, located.Host, note, madeBy,
-            located.Identity.QuotaBytes);
+            located.Identity.QuotaBytes,
+            publicEmail: plan.PublicEmail || located.Identity.EmailEnabled == true,
+            emailAliases: Math.Max(plan.EmailAliases, located.Identity.EmailAliasLimit ?? 0));
     }
 
     /// <summary>

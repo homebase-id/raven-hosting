@@ -489,6 +489,19 @@ public class PlanServiceTests
         Assert.That(await EmailOfAsync(gone), Is.EqualTo(((bool?)null, (int?)null)), "its plan is not here");
     }
 
+    [TestCase(true, 3, false, 0, true, 3, Description = "The host keeps what the plan gave at sign-up")]
+    [TestCase(false, 0, true, 2, true, 2, Description = "A host never told of email gets the plan's")]
+    public async Task AGrantForWhatAnIdentityHasTakesNoEmailAway(bool onHost, int aliasesOnHost, bool planEmail,
+        int planAliases, bool email, int aliases)
+    {
+        await _planStore.UpdateAsync("free", new PlanChange(PublicEmail: planEmail, EmailAliases: planAliases));
+        _hosts.Serve(One, Frodo, emailEnabled: onHost, emailAliasLimit: aliasesOnHost);
+
+        await _plans.GrantPresentAsync(Frodo, "note", "test");
+
+        Assert.That((_hosts.On(One, Frodo)!.EmailEnabled, _hosts.On(One, Frodo)!.EmailAliasLimit), Is.EqualTo((email, aliases)));
+    }
+
     //
     // Hosts config
     //

@@ -122,10 +122,12 @@ public class PlanGrantStore
     /// </summary>
     /// <param name="quotaBytes">The quota to give, when not the plan's: a member's share of a group plan</param>
     /// <param name="subscriptionId">The paid subscription it comes from, if any</param>
+    /// <param name="publicEmail">Whether it gives email, when not as the plan says now</param>
+    /// <param name="emailAliases">The email aliases to give, when not the plan's now</param>
     /// <returns>The grant, and whether this call made it</returns>
     public async Task<(PlanGrant Grant, bool Created)> CreateAsync(string? identity, Plan plan, string? source,
         string? reference, string? hostHint, long now, string? note = null, string? madeBy = null,
-        long? quotaBytes = null, long? subscriptionId = null)
+        long? quotaBytes = null, long? subscriptionId = null, bool? publicEmail = null, int? emailAliases = null)
     {
         var normalizedIdentity = DomainNames.Normalize(identity) ??
                                  throw new InvalidPlanGrantRequestException("Invalid identity");
@@ -175,8 +177,8 @@ public class PlanGrantStore
         command.Parameters.AddWithValue("@planId", plan.Id);
         command.Parameters.AddWithValue("@quotaBytes", quotaBytes ?? plan.QuotaBytes);
         command.Parameters.AddWithValue("@publicWebPresence", plan.PublicWebPresence);
-        command.Parameters.AddWithValue("@publicEmail", plan.PublicEmail);
-        command.Parameters.AddWithValue("@emailAliases", plan.EmailAliases);
+        command.Parameters.AddWithValue("@publicEmail", publicEmail ?? plan.PublicEmail);
+        command.Parameters.AddWithValue("@emailAliases", emailAliases ?? plan.EmailAliases);
         command.Parameters.AddWithValue("@source", normalizedSource);
         command.Parameters.AddWithValue("@reference", normalizedReference);
         command.Parameters.AddWithValue("@hostHint", (object?)normalizedHint ?? DBNull.Value);
@@ -304,6 +306,16 @@ public class PlanGrantStore
         await using var command = connection.CreateCommand();
         command.CommandText = Select + " WHERE identity = @identity ORDER BY id DESC LIMIT 1;";
         command.Parameters.AddWithValue("@identity", identity);
+        return await ReadOneAsync(command);
+    }
+
+    /// <summary>The latest grant a paid subscription gave any of its members; null when it gave none</summary>
+    public async Task<PlanGrant?> LatestOfSubscriptionAsync(long subscriptionId)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = Select + " WHERE subscription_id = @subscriptionId ORDER BY id DESC LIMIT 1;";
+        command.Parameters.AddWithValue("@subscriptionId", subscriptionId);
         return await ReadOneAsync(command);
     }
 
