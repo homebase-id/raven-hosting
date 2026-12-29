@@ -3,7 +3,7 @@
    to register when they have not, and then the paid plans. Which section a plan is in comes from the plan itself: its seats and its prices *@
 <div id="plans" class="plan-sections">
     <div data-plan-now="@State">
-        <OwnerNow View="View" Register="ToRegister" />
+        <OwnerNow View="View" />
     </div>
 
     @if (Identity == null && (View.Free != null || Registered.Count > 0))
@@ -115,12 +115,6 @@
         Recommended = PlanRecommendation.PerGroup(Identity == null ? View.Plans : Paid, Now, View.CurrentPlan, View.Group);
     }
 
-    // Someone who has less than the plan that is free with a card, and can take it (not on a group plan): they have a public page already, or can
-    // verify for one. Not someone whose verification was revoked
-    private Plan? ToRegister => Now != null && View.Group == null && (View.OfferVerify || Now.PublicWebPresence == true)
-        ? Registered.FirstOrDefault(p => PlanFit.Of(p, Now).IsMore)
-        : null;
-
     private bool IsCurrent(Plan plan) => UpgradePage.SamePlan(plan.Id, Now?.PlanId);
 
     private bool ByTerm => Paid.Any(p => p.HasMonthlyAndYearly);
@@ -136,10 +130,7 @@
     // Which plans show first: those the address asks for, or else the family ones for someone who manages one
     private bool ForFamily => HttpContext?.Request.Query["for"].ToString() is { Length: > 0 } asked
         ? asked == "family"
-        : View.CurrentPlan?.IsGroup == true && !OnTheirs;
-
-    // On a group plan someone else manages: what they could buy is a plan of their own
-    private bool OnTheirs => View.Group is { IsManager: false };
+        : View.CurrentPlan?.IsGroup == true && View.Group is not { IsManager: false };
 
     private bool IsRecommended(Plan plan) => Recommended.Contains(plan);
 

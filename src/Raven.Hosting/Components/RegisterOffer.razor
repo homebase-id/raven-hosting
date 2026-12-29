@@ -1,37 +1,31 @@
-@* For someone on Free: why to register, which is free too, naming only what it adds to what they have now *@
+@* Why to take the plan that is free with a card, naming only what it adds: to register, for someone whose card is still to
+   be checked; to move to it, for someone who has a page already or was verified *@
 <section class="card offer" aria-labelledby="register-heading">
     <div class="offer-words">
-        <p class="offer-kicker">You're not registered yet</p>
-        <h2 id="register-heading">Register, and get more for free.</h2>
+        <p class="offer-kicker">@(Reason.IsLeaving ? "Before you go to the free plan" : Reason.NeedsCard ? "You're not registered yet" : "Free for you")</p>
+        <h2 id="register-heading">@(Reason.NeedsCard ? "Register, and get more for free." : $"Move to {Reason.Plan.Name}, and get more for free.")</h2>
         <ul>
-            <li><strong>@Plan.Storage of storage</strong>@(Now.PlanQuotaBytes is { } quota ? $", instead of {StorageSize.Format(quota)}" : "")</li>
-            @if (Plan.PublicWebPresence && Now.PublicWebPresence != true)
+            <li><strong>@Reason.Plan.Storage of storage</strong>, instead of @StorageSize.Format(Reason.FromBytes)@(Reason.IsLeaving ? " on the free plan" : "")</li>
+            @if (Reason.AddsPage)
             {
                 <li><strong>A public profile and blog</strong> at @Identity</li>
             }
-            @if (Plan.PublicEmail && Current?.PublicEmail != true)
+            @if (Reason.AddsEmail)
             {
                 <li><strong>A public email address</strong> at your own name</li>
             }
         </ul>
         <div class="actions">
-            <a class="button" href="@UpgradePage.ConfirmUrl(Plan.Id)">Register for free</a>
+            <a class="button" href="@UpgradePage.ConfirmUrl(Reason.Plan.Id)">@(Reason.NeedsCard ? "Register for free" : $"Get {Reason.Plan.Name}")</a>
         </div>
-        <p class="offer-note">We check a card to keep spammers out. You won't be charged.</p>
+        <p class="offer-note">@(Reason.NeedsCard ? "We check a card to keep spammers out. You won't be charged." : "It costs nothing, and needs no card.")</p>
     </div>
-    <OfferWindow Identity="@Identity" Mail="Plan.PublicEmail" />
+    <OfferWindow Identity="@Identity" Mail="Reason.Plan.PublicEmail" />
 </section>
 
 @code {
     /// <summary>Who is signed in</summary>
     [Parameter, EditorRequired] public string Identity { get; set; } = "";
 
-    /// <summary>The plan that is free with a card</summary>
-    [Parameter, EditorRequired] public Plan Plan { get; set; } = null!;
-
-    /// <summary>What they have now, as their host says</summary>
-    [Parameter, EditorRequired] public IdentityOnHost Now { get; set; } = null!;
-
-    /// <summary>The plan they are on; null when it is not one of ours</summary>
-    [Parameter] public Plan? Current { get; set; }
+    [Parameter, EditorRequired] public RegisterReason Reason { get; set; } = null!;
 }

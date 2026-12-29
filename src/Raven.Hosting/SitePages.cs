@@ -159,10 +159,11 @@ public static class SitePages
 /// <param name="CurrentPlan">The owner's plan, for sale or not; null when it is not one of ours, or not known</param>
 /// <param name="OfferVerify">Whether they can get a public page by verifying with a card</param>
 /// <param name="Verified">How they stand when they are verified; null when they are not</param>
+/// <param name="Register">Why to register, when they should be asked to; null when not</param>
 /// <param name="Group">Their place on a group plan, their own or someone else's; null when they are on none</param>
 public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
     IdentityOnHost? Now = null, Plan? CurrentPlan = null, bool OfferVerify = false,
-    VerifiedStatus? Verified = null, GroupPlace? Group = null)
+    VerifiedStatus? Verified = null, RegisterReason? Register = null, GroupPlace? Group = null)
 {
     /// <summary>The name of the owner's plan; its Id when it is not one of ours</summary>
     public string CurrentPlanName => CurrentPlan?.Name ?? Now?.PlanId ?? "none";
@@ -177,16 +178,49 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
         VerificationService verifications, SubscriptionService subscriptions)
     {
         var current = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId));
+        var verify = await verifications.StateAsync(Identity!, located.Now);
+        var group = await GroupPlace.OfAsync(subscriptions, Identity!);
+        var pays = await subscriptions.OwnedByAsync(Identity!) is { Subscription.PriceCents: > 0 };
         return this with
         {
             Now = located.Now,
             CurrentPlan = current,
-            OfferVerify = await verifications.IsOfferedAsync(Identity!, located.Now),
+            OfferVerify = verify == VerifyState.Offered,
             Verified = await verifications.VerifiedAsync(Identity!, located.Now),
-            Group = await GroupPlace.OfAsync(subscriptions, Identity!),
+            // Someone who can take it: not while buying is closed to them, or once their verification was revoked. Nor someone
+            // who pays for a plan, which it would replace, or has a share of someone else's
+            Register = verify is (VerifyState.Offered or VerifyState.HasPage or VerifyState.Verified) && !pays &&
+                       group is not { IsLeaving: false }
+                ? WhyRegister(located.Now, current, group, needsCard: verify == VerifyState.Offered)
+                : null,
+            Group = group,
         };
     }
+
+    // The smallest plan that is free with a card and has more room than they have. Someone leaving a group plan is on their
+    // way to Free, so for them it is compared with that
+    private RegisterReason? WhyRegister(IdentityOnHost? now, Plan? current, GroupPlace? group, bool needsCard)
+    {
+        var leaving = group != null;
+        if (now == null || leaving && Free == null)
+        {
+            return null;
+        }
+        var bytes = leaving ? Free!.QuotaBytes : now.PlanQuotaBytes;
+        var plan = Plans.Where(p => p.IsFreeWithCard && p.QuotaBytes > bytes && PlanFit.Of(p, now).CanChoose)
+            .MinBy(p => p.QuotaBytes);
+        return plan == null ? null : new RegisterReason(plan, bytes!.Value,
+            AddsPage: plan.PublicWebPresence && !(leaving ? Free!.PublicWebPresence : now.PublicWebPresence == true),
+            AddsEmail: plan.PublicEmail && (leaving ? Free : current)?.PublicEmail != true,
+            needsCard, leaving);
+    }
 }
+
+/// <summary>What registering, the plan that is free with a card, gives someone on top of what they have</summary>
+/// <param name="FromBytes">The room they have, or will have on Free when they are leaving a group plan</param>
+/// <param name="NeedsCard">Whether their card is checked first: not when they are verified, or have a page already</param>
+/// <param name="IsLeaving">Whether they are leaving a group plan, and go to Free</param>
+public record RegisterReason(Plan Plan, long FromBytes, bool AddsPage, bool AddsEmail, bool NeedsCard, bool IsLeaving);
 
 /// <summary>
 /// Someone's place on a group plan. The one who bought it manages it: they alone change it, pay for it, and name the people
@@ -196,6 +230,12 @@ public record GroupPlace(SubscriptionView View, SubscriptionMember Member)
 {
     public string Manager => View.Subscription.Owner;
     public bool IsManager => Member.Identity == Manager;
+
+    /// <summary>Whether they are off it, and keep their share only for its grace</summary>
+    public bool IsLeaving => Member.IsLeaving;
+
+    /// <summary>Whether they have a share of someone else's plan, and are staying on it</summary>
+    public bool IsGuest => !IsManager && !IsLeaving;
 
     public static async Task<GroupPlace?> OfAsync(SubscriptionService subscriptions, string identity) =>
         await subscriptions.CoveringAsync(identity) is { View.Subscription.IsGroup: true } place

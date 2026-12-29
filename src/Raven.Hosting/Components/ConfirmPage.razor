@@ -10,7 +10,13 @@
             }
         </p>
     }
-    @if (Group is { IsManager: false } theirs)
+    @if (Group is { IsLeaving: true } leaving)
+    {
+        <p class="banner" role="note">
+            You keep your share of @leaving.Manager's @leaving.View.PlanName plan until @Day(leaving.Member.KeepsUntil!.Value). Once you take @Plan.Name, you come off theirs at once.
+        </p>
+    }
+    else if (Group is { IsGuest: true } theirs)
     {
         <p class="banner" role="note">
             You are on @theirs.Manager's @theirs.View.PlanName plan. @Plan.Name would be a plan of your own: you pay for it, and you come off theirs as soon as you buy it. For more room on theirs, ask @theirs.Manager for a bigger share.

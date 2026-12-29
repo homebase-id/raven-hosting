@@ -298,7 +298,8 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   paid ones, either personal or family (`?for=family` opens on those, and so does managing one), with a monthly or yearly choice that goes along to
   the confirm page (`months`). Choosing one asks a visitor to sign in. Someone signed in has started already, so instead of the free plans they
   see what they have now, and, when they have less than the plan that is free with a card, why to register for it
-  (`RegisterOffer`); then the paid plans, their own marked. `/upgrade` shows the same (`PlanSections`). If their host cannot be asked just then, the page shows
+  (`RegisterOffer`; not while buying is closed to them, their verification is revoked, they pay for a plan, or they have a
+  share of someone else's, unless they are leaving it); then the paid plans, their own marked. `/upgrade` shows the same (`PlanSections`). If their host cannot be asked just then, the page shows
   without it. Each group has its own recommended plan: the first marked so, or for an owner the next size up in their own
   group. Someone on a family plan is told whether they manage it (they bought it) or who does (`GroupPlace`); one who does
   not is recommended nothing, and the confirm page says that buying a plan of their own takes them off the family's. **Pricing** in every header goes to the plans here (`/#plans`), and so do `/pricing`, once a page of its own, and

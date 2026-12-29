@@ -34,13 +34,13 @@
     }
     @if (Now.IsOverQuota == true)
     {
-        <p class="problem">Your storage is full: new photos, videos and files are refused. @(Group is { IsManager: false } ? "A bigger share makes room." : "A bigger plan makes room.")</p>
+        <p class="problem">Your storage is full: new photos, videos and files are refused. @(Group is { IsGuest: true } ? "A bigger share makes room." : "A bigger plan makes room.")</p>
     }
     @if (Group is { IsManager: true } mine)
     {
         <p>You manage this plan: @mine.View.Holding.Count of its @mine.View.Subscription.Seats seats are taken. <a href="@AccountPages.Root">Manage the people on it</a></p>
     }
-    else if (Group is { Member.IsLeaving: true } leaving)
+    else if (Group is { IsLeaving: true } leaving)
     {
         <p>You are off @leaving.Manager's plan. You keep your share until @Day(leaving.Member.KeepsUntil!.Value), then go to the free plan.</p>
     }

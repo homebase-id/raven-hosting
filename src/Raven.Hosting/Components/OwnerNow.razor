@@ -1,7 +1,7 @@
 @* Above the plans, for someone signed in: why to register, or else the offer to verify; and what they have now *@
-@if (Register != null && View is { Now: { } has, Identity: { } identity })
+@if (View is { Register: { } reason, Identity: { } identity })
 {
-    <RegisterOffer Identity="@identity" Plan="Register" Now="has" Current="View.CurrentPlan" />
+    <RegisterOffer Identity="@identity" Reason="reason" />
 }
 else if (View is { OfferVerify: true, Identity: { } owner })
 {
@@ -14,7 +14,4 @@ else if (View is { OfferVerify: true, Identity: { } owner })
 
 @code {
     [Parameter, EditorRequired] public PlansView View { get; set; } = null!;
-
-    /// <summary>The plan that is free with a card, when they should be asked to register for it</summary>
-    [Parameter] public Plan? Register { get; set; }
 }

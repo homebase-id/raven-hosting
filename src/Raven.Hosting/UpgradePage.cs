@@ -960,11 +960,12 @@ public static class PlanRecommendation
     /// is recommended</param>
     public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now, Plan? current, GroupPlace? group)
     {
-        if (group is { IsManager: false })
+        if (group is { IsGuest: true })
         {
             return [];
         }
-        var onGroup = current?.IsGroup == true;
+        // Someone leaving a group plan has only their own share to replace
+        var onGroup = current?.IsGroup == true && group is not { IsLeaving: true };
         if (onGroup && now != null)
         {
             // Their host says only their own share of it: the next size up is from all of it
