@@ -28,9 +28,13 @@
             <p class="section-note">What every Homebase identity gets. No card needed.</p>
             <div data-plan-now="@State">
                 <ul class="plans band">
-                    <PlanCard Plan="free" IsFree="true" ShowStorageLine="true" IsCurrent="IsCurrent(free)" Action="@(Identity == null ? FreeAction : null)" />
+                    <PlanCard Plan="free" IsFree="true" OnItsOwn="true" IsCurrent="IsCurrent(free)" Action="@(Identity == null ? FreeAction : null)" />
                 </ul>
             </div>
+            @if (RegisteredAddsPages)
+            {
+                <p class="section-note">Want a public profile, a blog and an email address? <a href="#registered-heading">Verify with a card</a>, still free.</p>
+            }
         </section>
     }
 
@@ -43,7 +47,7 @@
                 <ul class="plans band">
                     @foreach (var plan in Registered)
                     {
-                        <PlanCard Plan="plan" ShowStorageLine="true" IsCurrent="IsCurrent(plan)" Fit="@FitOf(plan)" IsRecommended="IsRecommended(plan)">
+                        <PlanCard Plan="plan" OnItsOwn="true" IsCurrent="IsCurrent(plan)" Fit="@FitOf(plan)" IsRecommended="IsRecommended(plan)">
                             <Action>
                                 <a class="button" href="@(Identity == null ? SitePages.SignInFor(plan.Id) : UpgradePage.ConfirmUrl(plan.Id))">@(Identity == null ? "Sign in to choose" : $"Choose {plan.Name}")</a>
                             </Action>
@@ -56,7 +60,7 @@
 
     @if (Paid.Count > 0)
     {
-        <section aria-labelledby="paid-heading">
+        <section class="paid" aria-labelledby="paid-heading">
             <h2 id="paid-heading" class="section-heading">Need more room?</h2>
             <p class="section-note">Paid plans, for one person or for the whole family.</p>
 
@@ -89,22 +93,24 @@
                 </fieldset>
             }
 
-            @if (Personal.Count > 0)
-            {
-                <section class="plan-group" data-group="personal" aria-labelledby="personal-heading">
-                    <h3 id="personal-heading" class="visually-hidden">Personal plans</h3>
-                    <p class="section-note">For one person: all the storage is yours.</p>
-                    @Offers(Personal)
-                </section>
-            }
-            @if (Family.Count > 0)
-            {
-                <section class="plan-group" data-group="family" aria-labelledby="family-heading">
-                    <h3 id="family-heading" class="visually-hidden">Family plans</h3>
-                    <p class="section-note">One plan for several people. Each has their own identity, and you choose how the storage is shared.</p>
-                    @Offers(Family)
-                </section>
-            }
+            <div class="@(RowsOf(Personal) == RowsOf(Family) ? "plan-groups level" : "plan-groups")">
+                @if (Personal.Count > 0)
+                {
+                    <section class="plan-group" data-group="personal" aria-labelledby="personal-heading">
+                        <h3 id="personal-heading" class="visually-hidden">Personal plans</h3>
+                        <p class="section-note">For one person: all the storage is yours.</p>
+                        @Offers(Personal)
+                    </section>
+                }
+                @if (Family.Count > 0)
+                {
+                    <section class="plan-group" data-group="family" aria-labelledby="family-heading">
+                        <h3 id="family-heading" class="visually-hidden">Family plans</h3>
+                        <p class="section-note">One plan for several people. Each has their own identity, and you choose how the storage is shared.</p>
+                        @Offers(Family)
+                    </section>
+                }
+            </div>
         </section>
     }
 </div>
@@ -140,6 +146,10 @@
     // For sale at $0: the plan given for checking a card
     private static bool IsFreeOfCharge(Plan plan) => plan.Prices.All(p => p.AmountCents == 0);
 
+    // Whether checking a card gives what the line under the free plan says, and the free plan does not
+    private bool RegisteredAddsPages => View.Free is { PublicWebPresence: false, PublicEmail: false } &&
+                                        Registered.Any(p => p.PublicWebPresence && p.PublicEmail);
+
     private bool IsCurrent(Plan plan) => UpgradePage.SamePlan(plan.Id, Now?.PlanId);
 
     private static bool HasBothTerms(Plan plan) => plan.PriceFor(1) != null && plan.PriceFor(12) != null;
@@ -148,6 +158,11 @@
 
     // A choice between personal and family plans, when there are both
     private bool ByGroup => Personal.Count > 0 && Family.Count > 0;
+
+    private const int MostColumns = 3;
+
+    // On a wide screen; with as many in both groups, their cards can be the same height
+    private static int RowsOf(List<Plan> plans) => (plans.Count + MostColumns - 1) / MostColumns;
 
     private bool ForFamily => HttpContext?.Request.Query["for"].ToString() == "family";
 
@@ -166,7 +181,7 @@
 
     private RenderFragment Offers(List<Plan> plans) =>
         @<div data-plan-now="@State">
-            <ul class="plans offers">
+            <ul class="plans offers" style="--columns: @Math.Min(plans.Count, MostColumns)">
                 @foreach (var plan in plans)
                 {
                     <PlanOffer Plan="plan" ByTerm="ByTerm" SignedIn="@(Identity != null)" IsCurrent="IsCurrent(plan)"

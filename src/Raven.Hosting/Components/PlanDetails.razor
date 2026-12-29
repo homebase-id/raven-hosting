@@ -7,18 +7,31 @@
 <ul class="gives">
     @if (Plan.IsGroup)
     {
-        <li class="has">For up to @Plan.Seats people<span class="explain">Each on their own identity, sharing @(ShowStorage ? "its storage" : Plan.Storage): you choose how much each gets</span></li>
+        <li class="has">For up to @Plan.Seats people
+            @if (!OnlyIncluded)
+            {
+                <span class="explain">Each on their own identity, sharing @(ShowStorage ? "its storage" : Plan.Storage): you choose how much each gets</span>
+            }</li>
     }
     @if (ShowStorage)
     {
         <li class="has">@Plan.Storage of storage@(Plan.IsGroup ? ", shared" : "")</li>
     }
-    <Feature ShowExplain="ShowExplain" Has="Plan.PublicWebPresence" Name="A public profile and blog"
-             Explain="At your own domain, for anyone to read without signing in" />
-    <Feature ShowExplain="ShowExplain" Has="Plan.PublicEmail" Name="A public email address"
-             Explain="An address at your own domain that anyone can write to" />
-    <Feature ShowExplain="ShowExplain" Has="Plan.EmailAliases > 0" Name="@Aliases"
-             Explain="More addresses at your domain, all arriving in the same inbox" />
+    @if (Plan.PublicWebPresence || !OnlyIncluded)
+    {
+        <Feature ShowExplain="ShowExplain" Has="Plan.PublicWebPresence" Name="A public profile and blog"
+                 Explain="At your own domain, for anyone to read without signing in" />
+    }
+    @if (Plan.PublicEmail || !OnlyIncluded)
+    {
+        <Feature ShowExplain="ShowExplain" Has="Plan.PublicEmail" Name="A public email address"
+                 Explain="An address at your own domain that anyone can write to" />
+    }
+    @if (Plan.EmailAliases > 0 || !OnlyIncluded)
+    {
+        <Feature ShowExplain="ShowExplain" Has="Plan.EmailAliases > 0" Name="@Aliases"
+                 Explain="More addresses at your domain, all arriving in the same inbox" />
+    }
 </ul>
 @if (ShowPrices && Plan.Prices.Count > 0)
 {
@@ -38,6 +51,9 @@
     [Parameter] public bool ShowExplain { get; set; } = true;
     [Parameter] public bool ShowStorage { get; set; } = true;
     [Parameter] public bool ShowPrices { get; set; } = true;
+
+    /// <summary>Whether what the plan does not have is left out, and sharing is explained elsewhere (PlanSections)</summary>
+    [Parameter] public bool OnlyIncluded { get; set; }
 
     private string Aliases => Plan.EmailAliases switch
     {

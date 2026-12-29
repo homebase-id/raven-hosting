@@ -13,7 +13,7 @@
         <h2>@Plan.Name</h2>
     }
     <p class="description">@Plan.Description</p>
-    <PlanDetails Plan="Plan" ShowDescription="false" ShowStorage="ShowStorageLine" ShowPrices="false" ShowExplain="false" />
+    <PlanDetails Plan="Plan" ShowDescription="false" ShowStorage="OnItsOwn" OnlyIncluded="OnItsOwn" ShowPrices="false" ShowExplain="false" />
     <ul class="prices">
         @if (Plan.Prices.Count == 0 && IsFree)
         {
@@ -59,8 +59,10 @@
     /// <summary>The button, when it is not the owner's plan and they can choose it; none leaves the place empty</summary>
     [Parameter] public RenderFragment? Action { get; set; }
 
-    /// <summary>Whether what it gives starts with its storage: for a card on its own, not in a row to compare</summary>
-    [Parameter] public bool ShowStorageLine { get; set; }
+    /// <summary>
+    /// A card on its own, not in a row to compare: what it gives starts with its storage, and what it lacks is left out
+    /// </summary>
+    [Parameter] public bool OnItsOwn { get; set; }
 
     private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
 }
