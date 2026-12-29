@@ -213,7 +213,8 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
                                     PlanFit.Of(p, now).CanChoose)
             .MinBy(p => p.QuotaBytes);
         return plan == null ? null : new RegisterReason(plan, bytes!.Value,
-            AddsPage: plan.PublicWebPresence && !(leaving ? Free!.PublicWebPresence : now.PublicWebPresence == true),
+            // Leaving, a page of their own stays (needsCard is then false); one shared with the group does not
+            AddsPage: plan.PublicWebPresence && (leaving ? needsCard && !Free!.PublicWebPresence : now.PublicWebPresence != true),
             AddsEmail: plan.PublicEmail && (leaving ? Free : current)?.PublicEmail != true,
             needsCard, leaving);
     }
@@ -237,6 +238,9 @@ public record GroupPlace(SubscriptionView View, SubscriptionMember? Member)
 
     /// <summary>Whether they are off it, and keep their share only for its grace</summary>
     public bool IsLeaving => !IsManager && Member!.IsLeaving;
+
+    /// <summary>When they lose their share; null when they are not leaving</summary>
+    public long? KeepsUntil => IsLeaving ? View.KeepsUntil(Member!) : null;
 
     /// <summary>Whether they have a share of someone else's plan, and are staying on it</summary>
     public bool IsGuest => !IsManager && !IsLeaving;

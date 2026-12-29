@@ -42,7 +42,7 @@
     }
     else if (Group is { IsLeaving: true } leaving)
     {
-        <p>You are off @leaving.Manager's plan. You keep your share until @Day(leaving.Member!.KeepsUntil!.Value), then go to the free plan.</p>
+        <p>You are off @leaving.Manager's plan. You keep your share until @Day(leaving.KeepsUntil!.Value), then go to the free plan.</p>
     }
     else if (Group is { } theirs)
     {

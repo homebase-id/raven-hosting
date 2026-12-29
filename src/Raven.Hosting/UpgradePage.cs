@@ -976,7 +976,7 @@ public static class PlanRecommendation
             .Select(isGroup => (Plans: plans.Where(p => p.IsGroup == isGroup), IsTheirs: now != null && onGroup == isGroup))
             .Select(group => group.IsTheirs
                 ? For(group.Plans, now)
-                : For(group.Plans.Where(p => PlanFit.Of(p, now).CanChoose), null))
+                : For(group.Plans.Where(p => PlanFit.Of(p, now).CanChoose && !UpgradePage.SamePlan(p.Id, now?.PlanId)), null))
             .OfType<Plan>()
             .ToList();
     }

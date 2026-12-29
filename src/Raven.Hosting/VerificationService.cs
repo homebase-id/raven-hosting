@@ -117,7 +117,7 @@ public class VerificationService(
         return now?.PublicWebPresence switch
         {
             null => VerifyState.Unknown,
-            true => addOn == null && await SharesPlanAsync(identity) ? VerifyState.SharedPage : VerifyState.HasPage,
+            true => verification == null && addOn == null && await SharesPlanAsync(identity) ? VerifyState.SharedPage : VerifyState.HasPage,
             // Verified, but an admin took the page away
             false => verification != null ? VerifyState.Blocked : VerifyState.Offered,
         };

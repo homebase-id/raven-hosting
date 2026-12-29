@@ -13,7 +13,7 @@
     @if (Group is { IsLeaving: true } leaving)
     {
         <p class="banner" role="note">
-            You keep your share of @leaving.Manager's @leaving.View.PlanName plan until @Day(leaving.Member!.KeepsUntil!.Value). Once you take @Plan.Name, you come off theirs at once.
+            You keep your share of @leaving.Manager's @leaving.View.PlanName plan until @Day(leaving.KeepsUntil!.Value). Once you take @Plan.Name, you come off theirs at once.
         </p>
     }
     else if (Group is { IsGuest: true } theirs)
