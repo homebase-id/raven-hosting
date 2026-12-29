@@ -34,6 +34,10 @@
         @if (View.Subscription.IsGroup)
         {
             <a class="button" href="@AccountPages.Root">Name the people on it</a>
+            @if (ShowTheme)
+            {
+                <a class="button secondary" href="@VerifyPages.ThemeUrl(Identity)">Pick my theme</a>
+            }
         }
         else
         {
@@ -55,8 +59,13 @@
     [Parameter] public PlanGrant? Grant { get; set; }
     [Parameter] public string Identity { get; set; } = "";
 
+    /// <summary>Whether they are verified with a card</summary>
+    [Parameter] public bool Verified { get; set; }
+
     private bool IsFree => View.Subscription.Price.AmountCents == 0;
 
-    // Someone sent on here from verifying with a card has not been told of the theme (VerifiedPage)
-    private bool ShowTheme => IsFree && Plan?.PublicWebPresence == true && Grant?.Status == PlanGrantStatus.Applied;
+    // Someone sent on here from verifying with a card has not been told of the theme (VerifiedPage). Verifying gives them
+    // the page whatever the plan
+    private bool ShowTheme => IsFree && (Verified || Plan?.PublicWebPresence == true) &&
+                              Grant?.Status is (null or PlanGrantStatus.Applied or PlanGrantStatus.Pending);
 }

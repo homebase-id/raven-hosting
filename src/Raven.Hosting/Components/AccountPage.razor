@@ -288,7 +288,7 @@
     // Billing: its invoices, or its saved card
     private (string Text, string Url, string Action)? CardTrouble(Subscription s)
     {
-        if (!CardPayments || !s.IsActive)
+        if (!CardPayments || !s.IsActive || s.Price.AmountCents == 0)
         {
             return null;
         }

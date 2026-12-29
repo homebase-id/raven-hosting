@@ -309,7 +309,12 @@ public static class UpgradePage
             if (target is Root or AccountPages.Root && result.HostHint == null &&
                 await verifications.ShouldPromptAsync(result.Identity))
             {
-                target = VerifyPages.Root;
+                target = VerifyPages.Offer;
+            }
+            // From the public page button on their Homebase (the only one with a host), not signing in again mid-check
+            else if (target == VerifyPages.Root && result.HostHint != null)
+            {
+                target = VerifyPages.Offer;
             }
             return Results.Redirect(target);
         });
@@ -524,7 +529,7 @@ public static class UpgradePage
             try
             {
                 var bought = await subscriptions.BuyAsync(signedIn.Identity, plan, price, signedIn.Host,
-                    price.AmountCents == 0 ? "free" : InvoicePaidBy.TestCheckout, $"test-{Guid.NewGuid():N}");
+                    price.AmountCents == 0 ? InvoicePaidBy.Free : InvoicePaidBy.TestCheckout, $"test-{Guid.NewGuid():N}");
                 return Results.Redirect($"{Root}/done?subscription={bought.Id}");
             }
             catch (SubscriptionRefusedException e)
@@ -700,7 +705,8 @@ public static class UpgradePage
 
         // Step 4, done: only the signed-in identity's own subscription. The plan is named even if it is no longer for sale
         page.MapGet("/done", async (HttpContext context, long? subscription, UpgradeOptions options,
-            UpgradeSession session, PlanGrantStore grants, PlanStore planStore, SubscriptionService subscriptions) =>
+            UpgradeSession session, PlanGrantStore grants, PlanStore planStore, SubscriptionService subscriptions,
+            VerificationService verifications) =>
         {
             if (!options.Enabled)
             {
@@ -727,6 +733,7 @@ public static class UpgradePage
                 Plan = await planStore.GetAsync(view.Subscription.PlanId),
                 Grant = current?.SubscriptionId == view.Subscription.Id ? current : null,
                 Identity = signedIn.Identity,
+                Verified = await verifications.ForAsync(signedIn.Identity) is { RevokedAt: null },
             });
         });
 
@@ -827,20 +834,20 @@ public static class UpgradePage
                 $"{plan.Name} needs a card check, which is not open to you. Contact us if you think that is wrong.",
                 "Your plan", AccountPages.Root);
         }
-        context.Response.Cookies.Append(VerifyForCookie, NextPlan(plan.Id, months),
+        context.Response.Cookies.Append(VerifyForCookie, $"{identity}/{NextPlan(plan.Id, months)}",
             CookieFor(AccountPages.Root, VerificationService.CheckLifetime));
         return Results.Redirect(VerifyPages.Root);
     }
 
     /// <summary>
     /// Where someone who has verified goes on to: confirming the $0 plan they verified for, once; null when it was not
-    /// for a plan
+    /// for a plan, or someone else's on this browser
     /// </summary>
-    internal static string? TakeVerifiedFor(HttpContext context)
+    internal static string? TakeVerifiedFor(HttpContext context, string identity)
     {
-        var url = NextPlanUrl(context.Request.Cookies[VerifyForCookie]);
+        var kept = context.Request.Cookies[VerifyForCookie]?.Split('/') ?? [];
         ForgetVerifyingFor(context);
-        return url;
+        return kept.Length == 2 && kept[0] == identity ? NextPlanUrl(kept[1]) : null;
     }
 
     /// <summary>They no longer verify for a plan: they said "Not now", or came to verify for a page</summary>

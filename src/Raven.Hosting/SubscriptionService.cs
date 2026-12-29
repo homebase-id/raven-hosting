@@ -557,6 +557,15 @@ public class SubscriptionService(
                 invoice.Price.Text, Dates.Iso(invoice.DueAt));
         }
 
+        // A $0 term has nothing to charge, with a saved card or without one, so it renews here
+        foreach (var free in (await store.OpenInvoicesAsync()).Values.Where(i => i.AmountCents == 0 && i.DueAt <= Now))
+        {
+            if (await store.GetAsync(free.SubscriptionId) is { IsActive: true, AutoRenew: true })
+            {
+                await PayAsync(free.Id, InvoicePaidBy.Free);
+            }
+        }
+
         var moved = new List<string>();
         var ranOut = await store.RanOutAsync(Now - (long)PlanService.Grace.TotalMilliseconds);
         var leaving = await store.LeavingDueAsync(Now - (long)PlanService.Grace.TotalMilliseconds);

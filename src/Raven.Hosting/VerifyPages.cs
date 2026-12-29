@@ -12,7 +12,8 @@ public static class VerifyPages
 {
     public const string Root = AccountPages.Root + "/verify";
 
-    /// <summary>The same from the offer banner: for a public page, not on the way to a plan</summary>
+    /// <summary>The same for someone come for a public page, not on the way to a plan: from the banner, the prompt
+    /// after signing in, or their Homebase</summary>
     public const string Offer = Root + "?offer=true";
     public const string Card = Root + "/card";
     public const string Session = Root + "/session";
@@ -32,16 +33,18 @@ public static class VerifyPages
 
     public static void Map(WebApplication app)
     {
-        // The offer; or, verified, on to the $0 plan they verified for, or else that it is on. offer: from the banner, so
-        // for the page and not for a plan
-        app.MapGet(Root, async (HttpContext context, bool? offer, IAntiforgery antiforgery) =>
+        // The offer; or, verified, on to the $0 plan they verified for, or else that it is on. offer: come for
+        // the page, not on the way to a plan
+        app.MapGet(Root, async (HttpContext context, bool? offer, UpgradeSession session,
+            IAntiforgery antiforgery) =>
         {
             if (offer == true)
             {
                 UpgradePage.ForgetVerifyingFor(context);
             }
             var (who, refusal, state) = await GateAsync(context);
-            if (state == VerifyState.Verified && offer != true && UpgradePage.TakeVerifiedFor(context) is { } plan)
+            if (state == VerifyState.Verified && offer != true && session.Read(context) is { } signedIn &&
+                UpgradePage.TakeVerifiedFor(context, signedIn.Identity) is { } plan)
             {
                 return Results.Redirect(plan);
             }

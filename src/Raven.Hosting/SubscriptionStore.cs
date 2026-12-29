@@ -137,8 +137,11 @@ public record Invoice(
 /// <summary>How an invoice was paid, where something else must tell it apart</summary>
 public static class InvoicePaidBy
 {
-    /// <summary>A checkout with no real payment (before Mollie, or a $0 one): no money came in</summary>
+    /// <summary>A checkout with no real payment (before Mollie): no money came in</summary>
     public const string TestCheckout = "test-checkout";
+
+    /// <summary>Nothing to pay: a $0 term</summary>
+    public const string Free = "free";
 }
 
 public static class InvoiceStatus

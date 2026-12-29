@@ -10,7 +10,7 @@
     @if (CardPayments)
     {
         @* Kept by Mollie; here only what tells the owner which card it is *@
-        var renews = Owned?.Subscription is { IsActive: true, AutoRenew: true };
+        var renews = Owned?.Subscription is { IsActive: true, AutoRenew: true, Price.AmountCents: > 0 };
         <section id="card" class="card saved-card" aria-labelledby="card-heading">
             <h2 id="card-heading">Saved card</h2>
             @if (SavedCard != null)
