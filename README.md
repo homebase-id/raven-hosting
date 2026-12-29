@@ -302,7 +302,8 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   either personal or family (`?for=family` opens on those), with a monthly or yearly choice that goes along to the confirm
   page (`months`). Each group has its own recommended plan: the first marked so, or for an owner the next size up in their own group.
 - **`/sign-in?plan=<id>`**: a box for the identity, sent to `/upgrade?id=<identity>&plan=<id>`, which signs them in
-  (below) and then goes straight to confirming that plan. The plan rides along in a short cookie on `/upgrade`.
+  (below) and then goes straight to confirming that plan. The plan, and the term chosen with it
+  (`months`), ride along in a short cookie on `/upgrade`, as they do when verifying with a card comes first.
 - **`/account`** ("Your plan" in the header, for someone signed in; `/sign-in?next=account` and back otherwise): their
   plan as their host says; invitations waiting for them; the subscription they pay for, with its price, when it
   renews or ends, **auto-renew** on or off, **Change plan**, and the people on it with their shares, join links,

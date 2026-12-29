@@ -1,9 +1,9 @@
-@* A plan's card on the page in sections (PlanSections): its name and who it is for, the price, what it gives, then
-   the button. Every card has the same five parts in the same order, so on a desktop they line up *@
-<li class="@Classes">
+@* A plan's card on the page in sections (PlanSections): its name and who it is for, the price, what it gives
+   (what it lacks is left out), then the button. Every card has the same five parts in the same order, so on a desktop they line up *@
+<li class="@PlanChoice.CardClasses(IsCurrent, IsRecommended)">
     <h4>@Plan.Name</h4>
     <p class="description">@Plan.Description</p>
-    <div class="offer-prices">
+    <div>
         @if (Plan.Prices.Count == 0)
         {
             <p class="offer-price"><span class="amount">$0</span></p>
@@ -27,47 +27,37 @@
                     }
                     @if (ByTerm && OnlyTerm(price) is { } only)
                     {
-                        <span class="only" data-note-for="@only.Other">@only.Text</span>
+                        <span class="billed only" data-for="@only.Other">@only.Text</span>
                     }
                 </span>
             </p>
         }
     </div>
-    <PlanDetails Plan="Plan" ShowDescription="false" ShowPrices="false" ShowExplain="false" OnlyIncluded="true" />
-    <div class="choice">
-        @if (IsCurrent)
+    <ul class="gives">
+        @if (Plan.IsGroup)
         {
-            <p class="badge">Your plan</p>
+            <li class="has">For up to @Plan.Seats people</li>
         }
-        else
+        <li class="has">@Plan.Storage of storage@(Plan.IsGroup ? ", shared" : "")
+            @if (StorageSize.Photos(Plan.QuotaBytes) is { } photos)
+            {
+                <span class="explain">Room for about @photos photos</span>
+            }
+        </li>
+        @if (Plan.PublicWebPresence)
         {
-            @if (Fit?.Note != null)
-            {
-                <p class="@(Fit.IsMore ? "fit more" : "fit")">@Fit.Note</p>
-            }
-            @if (Note != null)
-            {
-                <p class="offer-small">@Note</p>
-            }
-            @if (Action != null)
-            {
-                @Action
-            }
-            else if (Fit?.CanChoose != false && !IsStart)
-            {
-                @* One button for each term, so the one chosen on the page is still chosen on the confirm page *@
-                @if (ByTerm && Plan.PriceFor(1) != null && Plan.PriceFor(12) != null)
-                {
-                    <a class="button" data-for="1" href="@ChooseUrl(1)">Choose @Plan.Name</a>
-                    <a class="button" data-for="12" href="@ChooseUrl(12)">Choose @Plan.Name</a>
-                }
-                else
-                {
-                    <a class="button" href="@ChooseUrl(null)">Choose @Plan.Name</a>
-                }
-            }
+            <li class="has">A public profile and blog</li>
         }
-    </div>
+        @if (Plan.PublicEmail)
+        {
+            <li class="has">A public email address</li>
+        }
+        @if (Plan.EmailAliases > 0)
+        {
+            <li class="has">@Plan.AliasesText</li>
+        }
+    </ul>
+    <PlanChoice IsCurrent="IsCurrent" Fit="Fit" Note="@Note" Action="Action" />
 </li>
 
 @code {
@@ -80,17 +70,11 @@
     /// <summary>How it compares with what the owner has now; null for a visitor</summary>
     [Parameter] public PlanFit? Fit { get; set; }
 
-    /// <summary>The button, in place of choosing the plan</summary>
+    /// <summary>The button, when it is not the owner's plan and they can choose it; none leaves the place empty</summary>
     [Parameter] public RenderFragment? Action { get; set; }
-
-    /// <summary>Whether it is what everyone starts on, which nobody chooses</summary>
-    [Parameter] public bool IsStart { get; set; }
 
     /// <summary>A line above the button</summary>
     [Parameter] public string? Note { get; set; }
-
-    /// <summary>Whether someone is signed in, and can go straight on to confirming it</summary>
-    [Parameter] public bool SignedIn { get; set; }
 
     /// <summary>
     /// Whether the page has a monthly or yearly choice: the monthly price is then hidden under yearly, and the other way
@@ -114,9 +98,4 @@
             12 => (1, "Yearly only"),
             _ => null,
         };
-
-    private string ChooseUrl(int? months) =>
-        SignedIn ? UpgradePage.ConfirmUrl(Plan.Id, months) : SitePages.SignInFor(Plan.Id, months);
-
-    private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
 }

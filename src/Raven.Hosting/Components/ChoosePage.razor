@@ -1,14 +1,7 @@
 @* Step 1: what the owner has now, then the plans for sale, each against it *@
 <SitePage Title="Choose a plan" Step="0" Wide="true">
     <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
-        @if (OfferVerify)
-        {
-            <VerifyOffer Identity="@Identity" />
-        }
-        @if (Now != null)
-        {
-            <YourPlanNow Now="Now" PlanName="@CurrentPlanName" Verified="Verified" />
-        }
+        <OwnerNow Identity="@Identity" Now="Now" PlanName="@CurrentPlanName" OfferVerify="OfferVerify" Verified="Verified" />
 
         @if (Plans.Count == 0)
         {
@@ -16,7 +9,7 @@
         }
         else
         {
-            <ul class="plans">
+            <ul class="plans plan-rows">
                 @foreach (var plan in Plans)
                 {
                     <PlanCard Plan="plan" IsCurrent="UpgradePage.SamePlan(plan.Id, Now?.PlanId)" Fit="PlanFit.Of(plan, Now)"

@@ -1,0 +1,23 @@
+@* Above the plans, for someone signed in: the offer to verify, and what they have now *@
+@if (OfferVerify && Identity != null)
+{
+    <VerifyOffer Identity="@Identity" />
+}
+@if (Now != null)
+{
+    <YourPlanNow Now="Now" PlanName="@(PlanName ?? "")" Verified="Verified" />
+}
+
+@code {
+    [Parameter] public string? Identity { get; set; }
+
+    /// <summary>What the owner has now, as their host says; null when it is not known</summary>
+    [Parameter] public IdentityOnHost? Now { get; set; }
+    [Parameter] public string? PlanName { get; set; }
+
+    /// <summary>Whether they can get a public profile and blog by verifying with a card</summary>
+    [Parameter] public bool OfferVerify { get; set; }
+
+    /// <summary>How they stand when they are verified; null when they are not</summary>
+    [Parameter] public VerifiedStatus? Verified { get; set; }
+}

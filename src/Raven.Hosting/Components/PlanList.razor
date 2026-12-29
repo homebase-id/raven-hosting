@@ -12,19 +12,12 @@
     }
 
     <div data-plan-now="@(View.PlanNowPending ? "pending" : "ready")">
-    @if (View.OfferVerify && Identity != null)
-    {
-        <VerifyOffer Identity="@Identity" />
-    }
-    @if (Now != null)
-    {
-        <YourPlanNow Now="Now" PlanName="@(View.CurrentPlanName ?? "")" Verified="View.Verified" />
-    }
+        <OwnerNow Identity="@Identity" Now="Now" PlanName="@View.CurrentPlanName" OfferVerify="View.OfferVerify" Verified="View.Verified" />
 
-    <ul class="plans">
+    <ul class="plans plan-rows">
         @if (Free != null)
         {
-            <PlanCard Plan="Free" IsFree="true" IsCurrent="UpgradePage.SamePlan(Free.Id, Now?.PlanId)" Action="@(Identity == null ? FreeAction : null)" />
+            <PlanCard Plan="Free" IsFree="true" IsCurrent="UpgradePage.SamePlan(Free.Id, Now?.PlanId)" Action="@(Identity == null ? Signup : null)" />
         }
         @foreach (var plan in Plans)
         {
@@ -121,5 +114,5 @@
     // Every plan shown, the free one first, side by side in the table
     private List<Plan> Compared => (Free == null ? Plans : Plans.Prepend(Free)).ToList();
 
-    private readonly RenderFragment FreeAction = @<a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>;
+    private readonly RenderFragment Signup = @<SignupButton />;
 }

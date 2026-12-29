@@ -1,6 +1,6 @@
 @* The plans and prices on a page of their own, for anyone, signed in or not: a promise, the plans in sections, and the
    questions people have before choosing *@
-<SitePage Title="Private by design. Free to start." Wide="true"
+<SitePage Title="Private by design. Free to start." Wide="true" Centered="true"
           Description="What Raven Hosting costs: every plan and its prices, starting free.">
     <Lead>
         <p class="intro">Your photos, chat and files, encrypted so only you can read them, on an identity of your own.</p>
@@ -11,10 +11,7 @@
         <section class="faq" aria-labelledby="faq-heading">
             <h2 id="faq-heading" class="section-heading">Questions</h2>
             <dl>
-                <dt>What if I run out of room?</dt>
-                <dd>Nothing is deleted. New uploads wait until there is room again; move to a bigger plan whenever you like.</dd>
-                <dt>What happens when a paid plan ends?</dt>
-                <dd>You keep it for 14 days, then go back to Free. Your files stay; if you keep more than Free allows, new uploads wait for room.</dd>
+                <RoomAnswers />
                 <dt>Where are my things kept?</dt>
                 <dd>In the region you choose when you create your identity: Europe or North America.</dd>
                 @if (View.Plans.Any(p => p.IsFreeWithCard))

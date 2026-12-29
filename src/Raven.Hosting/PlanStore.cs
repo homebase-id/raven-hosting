@@ -52,6 +52,17 @@ public record Plan(
     /// <summary>Whether it is the one people without a code start on, and go back to when a paid plan runs out</summary>
     public bool IsTheFreePlan => UpgradePage.SamePlan(Id, SitePages.FreePlanId);
 
+    /// <summary>"3 email aliases", or "Email aliases" when it has none</summary>
+    public string AliasesText => EmailAliases switch
+    {
+        0 => "Email aliases",
+        1 => "1 email alias",
+        var n => $"{n} email aliases",
+    };
+
+    /// <summary>Whether it is sold both monthly and yearly, so there is a choice between the two</summary>
+    public bool HasMonthlyAndYearly => PriceFor(1) != null && PriceFor(12) != null;
+
     public PlanPrice? PriceFor(int? months) => Prices.FirstOrDefault(p => p.Months == months);
 
     /// <summary>

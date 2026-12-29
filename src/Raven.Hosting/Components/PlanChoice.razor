@@ -1,0 +1,39 @@
+@* The last part of a plan's card: "Your plan", or how it compares with what the owner has now and the button *@
+<div class="choice">
+    @if (IsCurrent)
+    {
+        <p class="badge">Your plan</p>
+    }
+    else
+    {
+        @if (Fit?.Note != null)
+        {
+            <p class="@(Fit.IsMore ? "fit more" : "fit")">@Fit.Note</p>
+        }
+        @if (Note != null)
+        {
+            <p class="offer-small">@Note</p>
+        }
+        @if (Fit?.CanChoose != false)
+        {
+            @Action
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public bool IsCurrent { get; set; }
+
+    /// <summary>How it compares with what the owner has now; null for a visitor</summary>
+    [Parameter] public PlanFit? Fit { get; set; }
+
+    /// <summary>A line above the button</summary>
+    [Parameter] public string? Note { get; set; }
+
+    /// <summary>The button, when it is not the owner's plan and they can choose it; none leaves the place empty</summary>
+    [Parameter] public RenderFragment? Action { get; set; }
+
+    /// <summary>The classes of the card this is in</summary>
+    public static string CardClasses(bool isCurrent, bool isRecommended) =>
+        "card" + (isCurrent ? " current" : "") + (isRecommended ? " recommended" : "");
+}

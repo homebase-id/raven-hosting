@@ -268,11 +268,11 @@ public static class UpgradePage
 
             if (nextPath != null)
             {
-                context.Response.Cookies.Append(NextPlanCookie, next!, NextPlanCookieOptions());
+                KeepNext(context, next!);
             }
             else if (chosen != null)
             {
-                context.Response.Cookies.Append(NextPlanCookie, NextPlan(chosen.Id, months), NextPlanCookieOptions());
+                KeepNext(context, NextPlan(chosen.Id, months));
             }
             else
             {
@@ -300,8 +300,7 @@ public static class UpgradePage
 
             session.Write(context, new UpgradeSession.Data(result.Identity, result.HostHint,
                 await profiles.NameAsync(result.Identity)));
-            var next = context.Request.Cookies[NextPlanCookie];
-            context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
+            var next = TakeNext(context);
             var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;
 
             // Someone not verified, who could have a public page, is told so first; not on the way to something else: a
@@ -372,8 +371,7 @@ public static class UpgradePage
             {
                 return Results.NotFound();
             }
-            var next = context.Request.Cookies[NextPlanCookie];
-            context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
+            var next = TakeNext(context);
             return Results.Redirect((NextPath(next) == null ? NextPlanUrl(next) : null) ?? VerifyPages.Root);
         });
 
@@ -829,8 +827,19 @@ public static class UpgradePage
     // A plan that is free with a card: the card check first, then back to confirming the plan
     private static IResult VerifyFirst(HttpContext context, Plan plan, int? months)
     {
-        context.Response.Cookies.Append(NextPlanCookie, NextPlan(plan.Id, months), NextPlanCookieOptions());
+        KeepNext(context, NextPlan(plan.Id, months));
         return Results.Redirect(VerifyPages.Root);
+    }
+
+    private static void KeepNext(HttpContext context, string next) =>
+        context.Response.Cookies.Append(NextPlanCookie, next, NextPlanCookieOptions());
+
+    // Read once: gone after
+    private static string? TakeNext(HttpContext context)
+    {
+        var next = context.Request.Cookies[NextPlanCookie];
+        context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
+        return next;
     }
 
     private static CookieOptions NextPlanCookieOptions() => new()
@@ -926,5 +935,21 @@ public static class PlanRecommendation
                 .FirstOrDefault();
         }
         return plans.FirstOrDefault(p => p.Recommended && !UpgradePage.SamePlan(p.Id, now?.PlanId));
+    }
+
+    /// <summary>
+    /// One of the plans for one person and one of the group plans, for a page that shows them apart: the next size up only
+    /// among those like the owner's own; of the others, the first marked so that they can choose
+    /// </summary>
+    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now)
+    {
+        var onGroup = plans.Any(p => p.IsGroup && UpgradePage.SamePlan(p.Id, now?.PlanId));
+        return new[] { false, true }
+            .Select(isGroup => (Plans: plans.Where(p => p.IsGroup == isGroup), IsTheirs: now != null && onGroup == isGroup))
+            .Select(group => group.IsTheirs
+                ? For(group.Plans, now)
+                : For(group.Plans.Where(p => PlanFit.Of(p, now).CanChoose), null))
+            .OfType<Plan>()
+            .ToList();
     }
 }
