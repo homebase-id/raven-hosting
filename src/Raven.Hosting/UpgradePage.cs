@@ -348,7 +348,9 @@ public static class UpgradePage
             {
                 return TooSmall(chosen, fit);
             }
-            if (await verifications.MustVerifyForAsync(chosen, signedIn.Identity, located.Now))
+            // With a paid term too, the checkout asks once they choose the $0 one
+            if (chosen.Prices.All(p => p.AmountCents == 0) &&
+                await verifications.MustVerifyForAsync(chosen.Prices[0], signedIn.Identity, located.Now))
             {
                 return VerifyFirst(context, chosen, months);
             }
@@ -493,9 +495,9 @@ public static class UpgradePage
                 return TooSmall(plan, fit);
             }
             signedIn = located.SignedIn ?? signedIn;
-            if (await verifications.MustVerifyForAsync(plan, signedIn.Identity, located.Now))
+            if (await verifications.MustVerifyForAsync(price, signedIn.Identity, located.Now))
             {
-                return VerifyFirst(context, plan, months);
+                return VerifyFirst(context, plan, price.Months);
             }
 
             // A paid plan needs an email to reach its owner at; the checkout asks for it first
@@ -827,12 +829,17 @@ public static class UpgradePage
     // A plan that is free with a card: the card check first, then back to confirming the plan
     private static IResult VerifyFirst(HttpContext context, Plan plan, int? months)
     {
-        KeepNext(context, NextPlan(plan.Id, months));
+        KeepNext(context, NextPlan(plan.Id, months), VerificationService.CheckLifetime);
         return Results.Redirect(VerifyPages.Root);
     }
 
-    private static void KeepNext(HttpContext context, string next) =>
-        context.Response.Cookies.Append(NextPlanCookie, next, NextPlanCookieOptions());
+    /// <param name="lifetime">How long the trip may take; as long as signing in may when not given</param>
+    private static void KeepNext(HttpContext context, string next, TimeSpan? lifetime = null)
+    {
+        var cookie = NextPlanCookieOptions();
+        cookie.MaxAge = lifetime ?? cookie.MaxAge;
+        context.Response.Cookies.Append(NextPlanCookie, next, cookie);
+    }
 
     // Read once: gone after
     private static string? TakeNext(HttpContext context)
@@ -941,9 +948,15 @@ public static class PlanRecommendation
     /// One of the plans for one person and one of the group plans, for a page that shows them apart: the next size up only
     /// among those like the owner's own; of the others, the first marked so that they can choose
     /// </summary>
-    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now)
+    /// <param name="current">The owner's plan, for sale or not; null when it is not known</param>
+    public static List<Plan> PerGroup(List<Plan> plans, IdentityOnHost? now, Plan? current)
     {
-        var onGroup = plans.Any(p => p.IsGroup && UpgradePage.SamePlan(p.Id, now?.PlanId));
+        var onGroup = current?.IsGroup == true;
+        if (onGroup && now != null)
+        {
+            // Their host says only their own share of it: the next size up is from all of it
+            now = now with { QuotaBytes = current!.QuotaBytes + now.ExtraBytes };
+        }
         return new[] { false, true }
             .Select(isGroup => (Plans: plans.Where(p => p.IsGroup == isGroup), IsTheirs: now != null && onGroup == isGroup))
             .Select(group => group.IsTheirs

@@ -109,7 +109,7 @@
         Registered = plans.Where(p => p.IsFreeWithCard).ToList();
         Personal = plans.Where(p => !p.IsGroup && !p.IsFreeWithCard).ToList();
         Paid = [.. Personal, .. Family];
-        Recommended = PlanRecommendation.PerGroup(View.Plans, Now);
+        Recommended = PlanRecommendation.PerGroup(View.Plans, Now, View.CurrentPlan);
     }
 
     private bool IsCurrent(Plan plan) => UpgradePage.SamePlan(plan.Id, Now?.PlanId);

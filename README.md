@@ -452,8 +452,8 @@ An owner whose plan gives no public home page can have one by verifying with a c
   sent as it changes (`POST /account/verify/keep`), as Mollie's own button sends nothing of the page's. A check is given up
   on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
   card fingerprint.
-- **A plan for sale at $0** (free with a card) is only given once they are verified, or have a public page already:
-  confirming it sends them to verify first, then back to the plan.
+- **A plan at $0** (free with a card), or the $0 term of one, is only given once they are verified, or have a public page
+  already: they are sent to verify first, then back to the plan. The last page tells them to pick a theme.
 - **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an
   admin gives, and the other people on a group plan do not count.
 - **Verified**, the identity gets the public home page [add-on](#admin-pages) (`added_by` `verification`), which outlives

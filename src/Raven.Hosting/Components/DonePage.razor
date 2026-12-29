@@ -24,7 +24,11 @@
                 break;
         }
         <p class="price">@View.Subscription.Price.Text</p>
-        <p class="muted">Until @Day(View.Subscription.PeriodEnd), then it renews. This was a test checkout: nothing was charged.</p>
+        <p class="muted">Until @Day(View.Subscription.PeriodEnd), then it renews. @(IsFree ? "It costs nothing." : "This was a test checkout: nothing was charged.")</p>
+        @if (ShowTheme)
+        {
+            <p>Your public profile and blog show once you have picked a theme for them in your Homebase.</p>
+        }
     </div>
     <div class="actions">
         @if (View.Subscription.IsGroup)
@@ -33,7 +37,11 @@
         }
         else
         {
-            <a class="button" href="@UpgradePage.ReturnUrl(Identity)">Back to your Homebase</a>
+            @if (ShowTheme)
+            {
+                <a class="button" href="@VerifyPages.ThemeUrl(Identity)">Pick my theme</a>
+            }
+            <a class="@(ShowTheme ? "button secondary" : "button")" href="@UpgradePage.ReturnUrl(Identity)">Back to your Homebase</a>
             <a class="button secondary" href="@AccountPages.Root">Manage your plan</a>
         }
     </div>
@@ -47,4 +55,8 @@
     [Parameter] public PlanGrant? Grant { get; set; }
     [Parameter] public string Identity { get; set; } = "";
 
+    private bool IsFree => View.Subscription.Price.AmountCents == 0;
+
+    // Someone sent on here from verifying with a card has not been told of the theme (VerifiedPage)
+    private bool ShowTheme => IsFree && Plan?.PublicWebPresence == true && Grant?.Status == PlanGrantStatus.Applied;
 }

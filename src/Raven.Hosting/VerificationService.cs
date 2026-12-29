@@ -69,7 +69,7 @@ public class VerificationService(
 
     // A check is gone on with for an hour, and given up on after two
     private static readonly TimeSpan CheckReusedFor = TimeSpan.FromHours(1);
-    private static readonly TimeSpan CheckLifetime = TimeSpan.FromHours(2);
+    public static readonly TimeSpan CheckLifetime = TimeSpan.FromHours(2);
 
     // How long the worker asks after a new check each round
     private static readonly TimeSpan CheckWatchedFor = TimeSpan.FromMinutes(15);
@@ -123,13 +123,13 @@ public class VerificationService(
         await StateAsync(identity, now) == VerifyState.Offered;
 
     /// <summary>
-    /// Whether they must verify before a plan that is free with a card (<see cref="Plan.IsFreeWithCard"/>), which would
-    /// otherwise give a public page with no card checked. Not someone who has a page already; and one blocked, or whose
+    /// Whether they must verify before taking a plan at this price: one at $0, which would otherwise give a public page
+    /// with no card checked, even when the plan's other terms are paid. Not someone who has a page already; and one blocked, or whose
     /// host does not say, does not get the plan either: the verify page tells them why
     /// </summary>
     /// <param name="now">What their host says they have; null when it was not asked or could not say</param>
-    public async Task<bool> MustVerifyForAsync(Plan plan, string identity, IdentityOnHost? now) =>
-        plan.IsFreeWithCard &&
+    public async Task<bool> MustVerifyForAsync(PlanPrice price, string identity, IdentityOnHost? now) =>
+        price.AmountCents == 0 &&
         await StateAsync(identity, now) is (VerifyState.Offered or VerifyState.Blocked or VerifyState.Unknown);
 
     /// <summary>

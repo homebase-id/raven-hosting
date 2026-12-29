@@ -143,11 +143,12 @@ public static class SitePages
             if (!view.PlanNowPending &&
                 await UpgradePage.LocateAsync(context, signedIn, session, plans) is { Error: null } located)
             {
+                var current = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId));
                 view = view with
                 {
                     Now = located.Now,
-                    CurrentPlanName = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId))?.Name
-                                      ?? located.PlanId ?? "none",
+                    CurrentPlan = current,
+                    CurrentPlanName = current?.Name ?? located.PlanId ?? "none",
                     OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
                     Verified = await verifications.VerifiedAsync(signedIn.Identity, located.Now),
                 };
@@ -163,9 +164,10 @@ public static class SitePages
 /// <param name="Identity">Who is signed in; null for a visitor</param>
 /// <param name="PlanNowPending">Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</param>
 /// <param name="Now">What the owner has now, as their host says; null for a visitor, or when the host cannot say</param>
+/// <param name="CurrentPlan">The owner's plan, for sale or not; null when it is not one of ours, or not known</param>
 /// <param name="CurrentPlanName">The name of the owner's plan; null when it is not known</param>
 /// <param name="OfferVerify">Whether they can get a public page by verifying with a card</param>
 /// <param name="Verified">How they stand when they are verified; null when they are not</param>
 public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
-    IdentityOnHost? Now = null, string? CurrentPlanName = null, bool OfferVerify = false,
+    IdentityOnHost? Now = null, Plan? CurrentPlan = null, string? CurrentPlanName = null, bool OfferVerify = false,
     VerifiedStatus? Verified = null);
