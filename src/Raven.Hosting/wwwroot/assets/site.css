@@ -656,6 +656,11 @@ main.frame {
   text-transform: uppercase;
 }
 
+.offer ul {
+  margin: 0.75rem 0 0;
+  padding-left: 1.2rem;
+}
+
 .offer .offer-note {
   margin-top: 1rem;
   font-size: 0.875rem;
@@ -877,46 +882,11 @@ main.frame {
   }
 }
 
-.who {
-  margin-bottom: 1.5rem;
-  color: var(--muted);
-}
-
-/*
- * Plans, as rows to compare (plan-rows). On a phone or tablet, rows: the storage figure on the left, the rest beside it. On a desktop, columns side
- * by side, their parts lined up across plans (subgrid), so they compare at a glance. Every card has the same six
- * parts in the same order: storage, name, description, what it gives, prices, and the button (or "Your plan").
- */
-
+/* A list of plans, as cards (see plans offers) */
 .plans {
   margin: 0 0 2rem;
   padding: 0.75rem 0 0;
   list-style: none;
-}
-
-.plan-rows .card {
-  display: grid;
-  grid-template-columns: 9rem 1fr;
-  column-gap: 1.5rem;
-  align-items: start;
-}
-
-.plan-rows .card > * {
-  grid-column: 2;
-}
-
-.plan-rows .card > .storage {
-  grid-column: 1;
-  grid-row: 1 / span 6;
-}
-
-.plan-rows .card > .description:empty {
-  display: none;
-}
-
-.plan-rows .card h2 {
-  color: var(--night);
-  font-size: 1.25rem;
 }
 
 /* The last part: how it compares with what the owner has now, then the button or "Your plan" */
@@ -961,36 +931,6 @@ main.frame {
 }
 
 @media (min-width: 64rem) {
-  .plan-rows {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-    gap: 1.25rem;
-  }
-
-  .plan-rows .card {
-    grid-template-columns: none;
-    grid-template-rows: subgrid;
-    grid-row: span 6;
-    row-gap: 0.5rem;
-    margin: 0;
-  }
-
-  .plan-rows .card > *,
-  .plan-rows .card > .storage {
-    grid-column: 1;
-    grid-row: auto;
-    margin: 0;
-  }
-
-  .plan-rows .card > .description:empty {
-    display: block;
-  }
-
-  .plan-rows .card > .choice {
-    align-self: end;
-    margin-top: 0.75rem;
-  }
-
   /* "Your plan" as big as the buttons beside it, so the row stays level; outlined, as it is not one */
   .choice .badge {
     padding: calc(0.75rem - 1px) 1.4rem;
@@ -1003,15 +943,6 @@ main.frame {
   }
 }
 
-/* The storage figure: a key number, in Ember Deep */
-.storage {
-  margin: 0;
-  color: var(--ember-deep);
-  font: 700 2.25rem / 1 var(--heading);
-  letter-spacing: -0.02em;
-  white-space: nowrap;
-}
-
 .badge {
   display: inline-block;
   margin: 0 0 0.5rem;
@@ -1021,22 +952,6 @@ main.frame {
   color: var(--ember-deep);
   font-size: 0.8125rem;
   font-weight: 600;
-}
-
-@media (max-width: 36rem) {
-  .plan-rows .card {
-    grid-template-columns: 1fr;
-  }
-
-  .plan-rows .card > *,
-  .plan-rows .card > .storage {
-    grid-column: 1;
-    grid-row: auto;
-  }
-
-  .storage {
-    margin-bottom: 1rem;
-  }
 }
 
 /* What a plan gives and costs */
@@ -1229,12 +1144,8 @@ main.frame {
   text-align: left;
 }
 
-.site-header.centered .frame:not(.topbar) {
-  display: block;
-  text-align: center;
-}
-
-.site-header.centered .intro {
+/* What the owner has now, and the offer to verify, above the sections */
+.plan-sections > [data-plan-now] > * {
   margin-inline: auto;
 }
 
@@ -1665,64 +1576,10 @@ button.button.secondary {
   background: var(--error);
 }
 
-/* Below the plans: what each plan includes, the questions, and the close */
+/* Below the plans: the questions, and the close */
 
-.compare,
 .faq {
   margin-top: 4.5rem;
-}
-
-/* The table scrolls sideways on its own on a narrow screen; the page never does */
-.table-wrap {
-  position: relative; /* or the cells' visually hidden words escape it, and the page scrolls too */
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--paper);
-  box-shadow: var(--shadow);
-}
-
-.compare table {
-  width: 100%;
-  min-width: 36rem;
-  border-collapse: collapse;
-  overflow-wrap: normal;
-  font-variant-numeric: tabular-nums;
-}
-
-.compare th,
-.compare td {
-  padding: 0.9rem 1rem;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-  text-align: center;
-  vertical-align: top;
-}
-
-.compare tbody tr:last-child th,
-.compare tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.compare thead th {
-  color: var(--night);
-  font: 600 1.0625rem / 1.2 var(--heading);
-}
-
-.compare tbody th {
-  width: 40%;
-  color: var(--night);
-  font-weight: 600;
-  text-align: left;
-}
-
-.mark-yes {
-  color: var(--ember);
-  font-weight: 700;
-}
-
-.mark-no {
-  color: var(--muted);
 }
 
 .faq dl {

@@ -1,47 +1,8 @@
-@* Step 1: what the owner has now, then the plans for sale, each against it *@
+@* Step 1: what the owner has now, then the plans, each against it *@
 <SitePage Title="Choose a plan" Step="0" Wide="true">
-    <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
-        <OwnerNow Identity="@Identity" Now="Now" PlanName="@CurrentPlanName" OfferVerify="OfferVerify" Verified="Verified" />
-
-        @if (Plans.Count == 0)
-        {
-            <p>There are no plans for sale right now.</p>
-        }
-        else
-        {
-            <ul class="plans plan-rows">
-                @foreach (var plan in Plans)
-                {
-                    <PlanCard Plan="plan" IsCurrent="UpgradePage.SamePlan(plan.Id, Now?.PlanId)" Fit="PlanFit.Of(plan, Now)"
-                              IsRecommended="UpgradePage.SamePlan(plan.Id, Recommended?.Id)">
-                        <Action>
-                            <a class="button" href="@UpgradePage.ConfirmUrl(plan.Id)">Choose @plan.Name</a>
-                        </Action>
-                    </PlanCard>
-                }
-            </ul>
-        }
-    </div>
+    <PlanSections View="View" />
 </SitePage>
 
 @code {
-    /// <summary>Who is signed in</summary>
-    [Parameter] public string Identity { get; set; } = "";
-
-    /// <summary>What the owner has now, as their host says</summary>
-    [Parameter] public IdentityOnHost? Now { get; set; }
-
-    /// <summary>Whether Now is still to come: plan-now.js asks for it and swaps in what shows it</summary>
-    [Parameter] public bool PlanNowPending { get; set; }
-
-    /// <summary>Whether they can get a public profile and blog by verifying with a card</summary>
-    [Parameter] public bool OfferVerify { get; set; }
-
-    /// <summary>How they stand when they are verified; null when they are not</summary>
-    [Parameter] public VerifiedStatus? Verified { get; set; }
-
-    [Parameter] public string CurrentPlanName { get; set; } = "";
-    [Parameter] public List<Plan> Plans { get; set; } = [];
-
-    private Plan? Recommended => PlanRecommendation.For(Plans, Now);
+    [Parameter] public PlansView View { get; set; } = null!;
 }

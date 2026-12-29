@@ -189,7 +189,7 @@ public static class UpgradePage
         // used only if it is a host this service knows. plan, from the landing page, goes straight to confirming it
         page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, YouAuthLogin login, PlanService plans, PlanStore planStore, PlanHosts hosts,
-            VerificationService verifications, IdentityPing ping) =>
+            VerificationService verifications, SubscriptionService subscriptions, IdentityPing ping) =>
         {
             if (!options.Enabled)
             {
@@ -230,10 +230,11 @@ public static class UpgradePage
                 }
 
                 // The plans show at once; what the host says comes after (plan-now.js)
-                var forSale = (await planStore.ListAsync()).Where(IsForSale).ToList();
-                if (!WantsPlanNow(context))
+                var all = await planStore.ListAsync();
+                var view = PlansView.Of(all) with { Identity = signedIn.Identity, PlanNowPending = !WantsPlanNow(context) };
+                if (view.PlanNowPending)
                 {
-                    return Show<ChoosePage>(new { PlanNowPending = true, Plans = forSale });
+                    return Show<ChoosePage>(new { View = view });
                 }
 
                 var located = await LocateAsync(context, signedIn with { Host = signedIn.Host ?? hint }, session, plans);
@@ -241,15 +242,7 @@ public static class UpgradePage
                 {
                     return located.Error;
                 }
-                return Show<ChoosePage>(new
-                {
-                    signedIn.Identity,
-                    Now = located.Now,
-                    CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
-                    Plans = forSale,
-                    OfferVerify = await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
-                    Verified = await verifications.VerifiedAsync(signedIn.Identity, located.Now),
-                });
+                return Show<ChoosePage>(new { View = await view.WithNowAsync(all, located, verifications, subscriptions) });
             }
 
             if (requested == null)
@@ -370,6 +363,7 @@ public static class UpgradePage
                 CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                 CanBuy = await purchaseAccess.CanBuyAsync(signedIn.Identity),
                 Owned = await subscriptions.OwnedByAsync(signedIn.Identity),
+                Group = await GroupPlace.OfAsync(subscriptions, signedIn.Identity),
             });
         });
 
@@ -915,7 +909,9 @@ public static class UpgradePage
 /// <param name="IsMore">It has more room than they have now</param>
 public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
 {
-    public static PlanFit Of(Plan plan, IdentityOnHost? now)
+    /// <param name="group">Their place on a group plan, if any: for the one who manages it, another group plan is compared with
+    /// the whole of it, not with their own share</param>
+    public static PlanFit Of(Plan plan, IdentityOnHost? now, GroupPlace? group = null)
     {
         if (now == null || UpgradePage.SamePlan(plan.Id, now.PlanId))
         {
@@ -925,7 +921,7 @@ public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
         {
             return new PlanFit($"You store {StorageSize.Format(used)}", false);
         }
-        return now.PlanQuotaBytes switch
+        return (plan.IsGroup && group is { IsManager: true } ? group.View.Subscription.PoolBytes : now.PlanQuotaBytes) switch
         {
             null => new PlanFit(null, true),
             var quota when plan.QuotaBytes > quota =>
@@ -943,7 +939,7 @@ public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
 /// </summary>
 public static class PlanRecommendation
 {
-    public static Plan? For(IEnumerable<Plan> plans, IdentityOnHost? now)
+    private static Plan? For(IEnumerable<Plan> plans, IdentityOnHost? now)
     {
         if (now?.PlanQuotaBytes is { } quota)
         {

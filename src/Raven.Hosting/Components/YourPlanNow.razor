@@ -34,7 +34,19 @@
     }
     @if (Now.IsOverQuota == true)
     {
-        <p class="problem">Your storage is full: new photos, videos and files are refused. A bigger plan makes room.</p>
+        <p class="problem">Your storage is full: new photos, videos and files are refused. @(Group is { IsManager: false } ? "A bigger share makes room." : "A bigger plan makes room.")</p>
+    }
+    @if (Group is { IsManager: true } mine)
+    {
+        <p>You manage this plan: @mine.View.Holding.Count of its @mine.View.Subscription.Seats seats are taken. <a href="@AccountPages.Root">Manage the people on it</a></p>
+    }
+    else if (Group is { Member.IsLeaving: true } leaving)
+    {
+        <p>You are off @leaving.Manager's plan. You keep your share until @Day(leaving.Member.KeepsUntil!.Value), then go to the free plan.</p>
+    }
+    else if (Group is { } theirs)
+    {
+        <p>Managed by <strong>@theirs.Manager</strong>. If you need more room, ask them for a bigger share. <a href="@AccountPages.Root">Leave this plan</a></p>
     }
 </section>
 
@@ -44,6 +56,9 @@
 
     /// <summary>How they stand when they are verified; null when they are not</summary>
     [Parameter] public VerifiedStatus? Verified { get; set; }
+
+    /// <summary>Their place on a group plan, where the page does not say it elsewhere; null when they are on none</summary>
+    [Parameter] public GroupPlace? Group { get; set; }
 
     // The bar: exact, not the rounded percentage
     private string Width => Now is { QuotaBytes: > 0, UsedBytes: { } used }

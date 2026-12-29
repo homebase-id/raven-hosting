@@ -8,10 +8,15 @@
     .then((response) => (response.ok ? response.text() : null))
     .then((html) => {
       if (!html) return;
-      const ready = new DOMParser().parseFromString(html, "text/html").querySelectorAll('[data-plan-now="ready"]');
+      const page = new DOMParser().parseFromString(html, "text/html");
+      const ready = page.querySelectorAll('[data-plan-now="ready"]');
       // A different page (the session ended, say) has none, or not the same ones
       if (ready.length !== pending.length) return;
       pending.forEach((region, i) => region.replaceWith(document.importNode(ready[i], true)));
+      // Personal or family plans, as the owner's own is, unless they chose already
+      const shown = document.querySelector('input[name="who"]:checked');
+      const theirs = page.querySelector('input[name="who"][checked]');
+      if (shown?.defaultChecked && theirs) document.getElementById(theirs.id).checked = true;
     })
     .catch(() => {});
 })();
