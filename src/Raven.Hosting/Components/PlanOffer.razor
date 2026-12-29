@@ -1,0 +1,103 @@
+@* A paid plan's card on the page in sections (PlanSections): its name and who it is for, the price, what it gives, then
+   the button. Every card has the same five parts in the same order, so on a desktop they line up *@
+<li class="@Classes">
+    <h4>@Plan.Name</h4>
+    <p class="description">@Plan.Description</p>
+    <div class="offer-prices">
+        @foreach (var price in Plan.Prices)
+        {
+            <p class="offer-price" data-for="@(ByTerm ? ShownFor(price) : null)">
+                <span class="amount">@price.MonthlyAmount</span>
+                @if (price.AmountCents > 0)
+                {
+                    <text> / month</text>
+                }
+                <span class="terms-line">
+                    @if (price.AmountCents > 0)
+                    {
+                        <span class="billed">@(price.Months == 1 ? "billed monthly" : $"billed {price.Text}")</span>
+                    }
+                    @if (Plan.Saving(price) is { } saving)
+                    {
+                        <span class="save">save @(saving)%</span>
+                    }
+                    @if (ByTerm && OnlyTerm(price) is { } only)
+                    {
+                        <span class="only" data-note-for="@only.Other">@only.Text</span>
+                    }
+                </span>
+            </p>
+        }
+    </div>
+    <PlanDetails Plan="Plan" ShowDescription="false" ShowPrices="false" ShowExplain="false" />
+    <div class="choice">
+        @if (IsCurrent)
+        {
+            <p class="badge">Your plan</p>
+        }
+        else
+        {
+            @if (Fit?.Note != null)
+            {
+                <p class="@(Fit.IsMore ? "fit more" : "fit")">@Fit.Note</p>
+            }
+            @if (Fit?.CanChoose != false)
+            {
+                @* One button for each term, so the one chosen on the page is still chosen on the confirm page *@
+                @if (ByTerm && Plan.PriceFor(1) != null && Plan.PriceFor(12) != null)
+                {
+                    <a class="button" data-for="1" href="@ChooseUrl(1)">@ChooseText</a>
+                    <a class="button" data-for="12" href="@ChooseUrl(12)">@ChooseText</a>
+                }
+                else
+                {
+                    <a class="button" href="@ChooseUrl(null)">@ChooseText</a>
+                }
+            }
+        }
+    </div>
+</li>
+
+@code {
+    [Parameter, EditorRequired] public Plan Plan { get; set; } = null!;
+    [Parameter] public bool IsCurrent { get; set; }
+
+    /// <summary>The plan to suggest: its card is outlined and labelled "Recommended"</summary>
+    [Parameter] public bool IsRecommended { get; set; }
+
+    /// <summary>How it compares with what the owner has now; null for a visitor</summary>
+    [Parameter] public PlanFit? Fit { get; set; }
+
+    /// <summary>Whether someone is signed in, and can go straight on to confirming it</summary>
+    [Parameter] public bool SignedIn { get; set; }
+
+    /// <summary>
+    /// Whether the page has a monthly or yearly choice: the monthly price is then hidden under yearly, and the other way
+    /// round, when the plan has both (site.css). Every other term always shows
+    /// </summary>
+    [Parameter] public bool ByTerm { get; set; }
+
+    /// <summary>The terms the choice offers: monthly and yearly</summary>
+    private static readonly int[] Choices = [1, 12];
+
+    // The choices a price shows under: "1", "12" or "1 12"
+    private string ShownFor(PlanPrice price) => string.Join(" ",
+        Choices.Where(m => price.Months == m || !Choices.Contains(price.Months) || Plan.PriceFor(m) == null));
+
+    // For a plan sold only monthly or only yearly: what to say under the other choice
+    private (int Other, string Text)? OnlyTerm(PlanPrice price) => Plan.Prices.Count > 1
+        ? null
+        : price.Months switch
+        {
+            1 => (12, "Monthly only"),
+            12 => (1, "Yearly only"),
+            _ => null,
+        };
+
+    private string ChooseUrl(int? months) =>
+        SignedIn ? UpgradePage.ConfirmUrl(Plan.Id, months) : SitePages.SignInFor(Plan.Id, months);
+
+    private string ChooseText => SignedIn ? $"Choose {Plan.Name}" : "Sign in to choose";
+
+    private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
+}

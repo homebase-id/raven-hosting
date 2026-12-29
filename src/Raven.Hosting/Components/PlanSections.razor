@@ -43,7 +43,11 @@
                 <ul class="plans band">
                     @foreach (var plan in Registered)
                     {
-                        @Card(plan)
+                        <PlanCard Plan="plan" ShowStorageLine="true" IsCurrent="IsCurrent(plan)" Fit="@FitOf(plan)" IsRecommended="IsRecommended(plan)">
+                            <Action>
+                                <a class="button" href="@(Identity == null ? SitePages.SignInFor(plan.Id) : UpgradePage.ConfirmUrl(plan.Id))">@(Identity == null ? "Sign in to choose" : $"Choose {plan.Name}")</a>
+                            </Action>
+                        </PlanCard>
                     }
                 </ul>
             </div>
@@ -56,8 +60,16 @@
             <h2 id="paid-heading" class="section-heading">Need more room?</h2>
             <p class="section-note">Paid plans, for one person or for the whole family.</p>
 
-            @* Monthly or yearly, for both groups below: two radio buttons, and site.css hides the other term's prices and
-               buttons, so it works without JavaScript. Only when some plan has both terms; yearly first chosen *@
+            @* Who it is for, then monthly or yearly: radio buttons, and site.css hides the other plans, prices and buttons,
+               so it works without JavaScript. ?for=family opens on the family plans; yearly is first chosen *@
+            @if (ByGroup)
+            {
+                <fieldset class="who-toggle">
+                    <legend class="visually-hidden">Show plans</legend>
+                    <label><input type="radio" name="who" id="who-personal" value="personal" checked="@(!ForFamily)"> For me</label>
+                    <label><input type="radio" name="who" id="who-family" value="family" checked="@ForFamily"> For my family</label>
+                </fieldset>
+            }
             @if (ByTerm)
             {
                 <fieldset class="term-toggle">
@@ -65,9 +77,13 @@
                     <label><input type="radio" name="term" id="term-1" value="1"> Monthly</label>
                     <label>
                         <input type="radio" name="term" id="term-12" value="12" checked> Yearly
-                        @if (YearlySaving is { } saving)
+                        @if (YearlySaving(Personal) is { } personalSaving)
                         {
-                            <span class="save">@saving</span>
+                            <span class="save" data-group="personal">@personalSaving</span>
+                        }
+                        @if (YearlySaving(Family) is { } familySaving)
+                        {
+                            <span class="save" data-group="family">@familySaving</span>
                         }
                     </label>
                 </fieldset>
@@ -75,32 +91,18 @@
 
             @if (Personal.Count > 0)
             {
-                <section class="plan-group" aria-labelledby="personal-heading">
-                    <h3 id="personal-heading">Personal</h3>
+                <section class="plan-group" data-group="personal" aria-labelledby="personal-heading">
+                    <h3 id="personal-heading" class="visually-hidden">Personal plans</h3>
                     <p class="section-note">For one person: all the storage is yours.</p>
-                    <div data-plan-now="@State">
-                        <ul class="plans">
-                            @foreach (var plan in Personal)
-                            {
-                                @Card(plan)
-                            }
-                        </ul>
-                    </div>
+                    @Offers(Personal)
                 </section>
             }
             @if (Family.Count > 0)
             {
-                <section class="plan-group" aria-labelledby="family-heading">
-                    <h3 id="family-heading">Family</h3>
+                <section class="plan-group" data-group="family" aria-labelledby="family-heading">
+                    <h3 id="family-heading" class="visually-hidden">Family plans</h3>
                     <p class="section-note">One plan for several people. Each has their own identity, and you choose how the storage is shared.</p>
-                    <div data-plan-now="@State">
-                        <ul class="plans">
-                            @foreach (var plan in Family)
-                            {
-                                @Card(plan)
-                            }
-                        </ul>
-                    </div>
+                    @Offers(Family)
                 </section>
             }
         </section>
@@ -109,6 +111,8 @@
 
 @code {
     [Parameter, EditorRequired] public PlansView View { get; set; } = null!;
+
+    [CascadingParameter] public HttpContext? HttpContext { get; set; }
 
     private string? Identity => View.Identity;
     private IdentityOnHost? Now => View.Now;
@@ -142,40 +146,34 @@
 
     private bool ByTerm => Paid.Any(HasBothTerms);
 
+    // A choice between personal and family plans, when there are both
+    private bool ByGroup => Personal.Count > 0 && Family.Count > 0;
+
+    private bool ForFamily => HttpContext?.Request.Query["for"].ToString() == "family";
+
+    private PlanFit? FitOf(Plan plan) => Now == null ? null : PlanFit.Of(plan, Now);
+
+    private bool IsRecommended(Plan plan) => UpgradePage.SamePlan(plan.Id, Recommended?.Id);
+
     // What paying yearly saves on the plans sold both ways: "save 14%", or "save up to 25%" when it differs
-    private string? YearlySaving
+    private static string? YearlySaving(List<Plan> plans)
     {
-        get
-        {
-            var savings = Paid.Where(HasBothTerms).Select(p => p.Saving(p.PriceFor(12)!) ?? 0).ToList();
-            return savings.Count == 0 || savings.Max() == 0 ? null
-                : savings.Distinct().Count() == 1 ? $"save {savings[0]}%"
-                : $"save up to {savings.Max()}%";
-        }
+        var savings = plans.Where(HasBothTerms).Select(p => p.Saving(p.PriceFor(12)!) ?? 0).ToList();
+        return savings.Count == 0 || savings.Max() == 0 ? null
+            : savings.Distinct().Count() == 1 ? $"save {savings[0]}%"
+            : $"save up to {savings.Max()}%";
     }
 
-    private RenderFragment Card(Plan plan) =>
-        @<PlanCard Plan="plan" ByTerm="@(ByTerm && !IsFreeOfCharge(plan))" ShowStorageLine="@(!plan.IsGroup && IsFreeOfCharge(plan))"
-                   IsCurrent="IsCurrent(plan)" Fit="@(Now == null ? null : PlanFit.Of(plan, Now))"
-                   IsRecommended="UpgradePage.SamePlan(plan.Id, Recommended?.Id)">
-            <Action>
-                @* One button for each term, so the one chosen above is still chosen on the confirm page *@
-                @if (ByTerm && HasBothTerms(plan) && !IsFreeOfCharge(plan))
+    private RenderFragment Offers(List<Plan> plans) =>
+        @<div data-plan-now="@State">
+            <ul class="plans offers">
+                @foreach (var plan in plans)
                 {
-                    <a class="button" data-for="1" href="@ChooseUrl(plan, 1)">@ChooseText(plan)</a>
-                    <a class="button" data-for="12" href="@ChooseUrl(plan, 12)">@ChooseText(plan)</a>
+                    <PlanOffer Plan="plan" ByTerm="ByTerm" SignedIn="@(Identity != null)" IsCurrent="IsCurrent(plan)"
+                               Fit="@FitOf(plan)" IsRecommended="IsRecommended(plan)" />
                 }
-                else
-                {
-                    <a class="button" href="@ChooseUrl(plan, null)">@ChooseText(plan)</a>
-                }
-            </Action>
-        </PlanCard>;
-
-    private string ChooseUrl(Plan plan, int? months) =>
-        Identity == null ? SitePages.SignInFor(plan.Id, months) : UpgradePage.ConfirmUrl(plan.Id, months);
-
-    private string ChooseText(Plan plan) => Identity == null ? "Sign in to choose" : $"Choose {plan.Name}";
+            </ul>
+        </div>;
 
     private readonly RenderFragment FreeAction = @<a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>;
 }

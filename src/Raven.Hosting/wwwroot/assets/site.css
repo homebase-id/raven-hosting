@@ -1134,7 +1134,7 @@ main.frame {
 }
 
 /*
- * Monthly or yearly, above the plan cards: two radio buttons as one pill, the chosen half in Ember Tint. Each price on
+ * Monthly or yearly, above the paid plans: two radio buttons as one pill, the chosen half in Ember Tint. Each price on
  * a card, and each button, says which choices it shows under (data-for); the other term's are hidden. A browser without
  * :has() shows every price.
  */
@@ -1190,9 +1190,16 @@ main.frame {
   display: none;
 }
 
-/* Every price shows, so one button is enough: the confirm page has every term */
+/* Personal or family: the plans, and the saving on the yearly choice, of the one not chosen are hidden */
+#plans:has(#who-personal:checked) [data-group="family"],
+#plans:has(#who-family:checked) [data-group="personal"] {
+  display: none;
+}
+
+/* Every plan and price shows, so one button on each is enough: the confirm page has every term */
 @supports not selector(:has(*)) {
-  .choice .button[data-for="12"] {
+  .choice .button[data-for="12"],
+  .term-toggle .save {
     display: none;
   }
 }
@@ -1223,19 +1230,102 @@ main.frame {
   color: var(--muted);
 }
 
-.plan-group {
-  margin-top: 1rem;
+/* Whom the paid plans are for: two big buttons, the chosen one filled, over the smaller monthly or yearly choice */
+.who-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
 }
 
-.plan-group + .plan-group {
-  margin-top: 2rem;
-  padding-top: 2rem;
+.who-toggle label {
+  position: relative;
+  padding: 0.85rem 1.9rem;
+  border: 1px solid var(--ember-deep);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ember-deep);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.who-toggle input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.who-toggle label:has(input:checked) {
+  background: var(--ember-deep);
+  color: var(--paper);
+}
+
+.who-toggle label:has(input:focus-visible) {
+  outline: 2px solid var(--ember);
+  outline-offset: 2px;
+}
+
+/* The paid plans' cards: name, price, what it gives, and a button the width of the card */
+.plans.offers .card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.plans.offers h4 {
+  margin: 0;
+  color: var(--night);
+  font-size: 1.375rem;
+}
+
+.plans.offers .description {
+  margin: 0;
+  color: var(--muted);
+}
+
+.offer-price {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.offer-price .amount {
+  color: var(--night);
+  font: 700 2.75rem / 1.1 var(--heading);
+  letter-spacing: -0.02em;
+}
+
+.terms-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-height: 1.6rem;
+}
+
+.plans.offers .gives {
+  margin: 1rem 0;
+  padding-top: 1rem;
   border-top: 1px solid var(--line);
 }
 
-.plan-group h3 {
-  margin-bottom: 0.25rem;
-  font-size: 1.5rem;
+.plans.offers .choice {
+  margin-top: auto;
+}
+
+.plans.offers .choice .button,
+.plans.offers .choice .badge {
+  box-sizing: border-box;
+  width: 100%;
+  text-align: center;
 }
 
 @media (min-width: 64rem) {
@@ -1273,10 +1363,36 @@ main.frame {
     grid-row: 2 / -1;
     align-self: start;
   }
+}
 
-  /* A few cards stay the size of a card, rather than two filling the page */
-  .plan-group .plans {
-    grid-template-columns: repeat(auto-fill, 22rem);
+/* Side by side as soon as there is room, their five parts lined up; a few cards stay the size of a card */
+@media (min-width: 48rem) {
+  .plans.offers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 22rem));
+    gap: 1.25rem;
+  }
+
+  .plans.offers .card {
+    display: grid;
+    grid-template-columns: none;
+    grid-template-rows: subgrid;
+    grid-row: span 5;
+    row-gap: 0.25rem;
+    margin: 0;
+  }
+
+  .plans.offers .card > * {
+    grid-column: 1;
+  }
+
+  .plans.offers .card > .gives {
+    margin: 1rem 0;
+  }
+
+  .plans.offers .card > .choice {
+    align-self: end;
+    margin: 0;
   }
 }
 

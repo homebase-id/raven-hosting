@@ -21,18 +21,7 @@
         }
         @foreach (var price in Plan.Prices)
         {
-            @if (ByTerm)
-            {
-                @* Marked with the choices it shows for, so the page's monthly or yearly choice hides the rest (site.css) *@
-                <li data-for="@ShownFor(price)"><PriceLabel Plan="Plan" Price="price" />@if (OnlyTerm(price) is { } only)
-                    {
-                        <span class="only" data-note-for="@only.Other">@only.Text</span>
-                    }</li>
-            }
-            else
-            {
-                <li><PriceLabel Plan="Plan" Price="price" /></li>
-            }
+            <li><PriceLabel Plan="Plan" Price="price" /></li>
         }
     </ul>
     <div class="choice">
@@ -72,29 +61,6 @@
 
     /// <summary>Whether what it gives starts with its storage: for a card on its own, not in a row to compare</summary>
     [Parameter] public bool ShowStorageLine { get; set; }
-
-    /// <summary>
-    /// Whether the page has a monthly or yearly choice above the cards (<see cref="PlanSections"/>): the monthly price is
-    /// then hidden under yearly, and the other way round, when the plan has both. Every other term always shows
-    /// </summary>
-    [Parameter] public bool ByTerm { get; set; }
-
-    /// <summary>The terms the choice offers: monthly and yearly</summary>
-    private static readonly int[] Choices = [1, 12];
-
-    // The choices a price shows under: "1", "12" or "1 12"
-    private string ShownFor(PlanPrice price) => string.Join(" ",
-        Choices.Where(m => price.Months == m || !Choices.Contains(price.Months) || Plan.PriceFor(m) == null));
-
-    // For a plan sold only monthly or only yearly: what to say under the other choice
-    private (int Other, string Text)? OnlyTerm(PlanPrice price) => Plan.Prices.Count > 1 || price.AmountCents == 0
-        ? null
-        : price.Months switch
-        {
-            1 => (12, "Monthly only"),
-            12 => (1, "Yearly only"),
-            _ => null,
-        };
 
     private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
 }
