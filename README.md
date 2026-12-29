@@ -58,7 +58,7 @@ The container listens on 8080 and keeps its database in `/data`: mount a volume 
 | Call | Key | Answer |
 |---|---|---|
 | `POST /validate {code}` | signup | `{valid}`: exists and has a use left |
-| `POST /use {code, identity?}` | signup | `{used, code}`: takes a use, atomically, and returns the code with what its plan gives now, `code.quotaBytes` and `code.publicWebPresence`, which the host stores on the new identity. Both are `null` for a code whose plan is not here (made before plans were), and the host uses its defaults; the service logs a warning. A host that says who is signing up (`identity`) starts their [subscription](#subscriptions) here: a free one of the code's plan, with no end, set on the host by the grant worker once the identity is there. odin-core does not send it yet |
+| `POST /use {code, identity?}` | signup | `{used, code}`: takes a use, atomically, and returns the code with what its plan gives now, `code.quotaBytes`, `code.publicWebPresence`, `code.emailEnabled` and `code.emailAliasLimit`, which the host stores on the new identity. They are `null` for a code whose plan is not here (made before plans were), and the host uses its defaults; the service logs a warning. A host that says who is signing up (`identity`) starts their [subscription](#subscriptions) here: a free one of the code's plan, with no end, set on the host by the grant worker once the identity is there. odin-core does not send it yet |
 | `POST /undo-use {code}` | signup | 204: gives the latest use back |
 | `POST / {owner?, maxUses, source, planId, enablePublicWebPresence?}` | create | the new code |
 | `GET /?owner=<odinId>` | create | the codes, all of them without `owner` |
@@ -76,10 +76,10 @@ curl -X POST https://<service>/api/v1/invitation-codes/ \
 
 ## Plans
 
-A plan is what an identity gets. The identity hosts store each identity's `planId`, `quotaBytes` and
-`publicWebPresence` on its registration and enforce them; they do not know what a plan Id means. This service
-keeps the plans, and sends all three whenever it gives an identity a plan: with a code at signup, and with every
-grant.
+A plan is what an identity gets. The identity hosts store each identity's `planId`, `quotaBytes`,
+`publicWebPresence` and, from odin-core #2427, `emailEnabled` and `emailAliasLimit` on its registration, and enforce the
+quota and public home page; they do not know what a plan Id means. This service keeps the plans, and sends all of them
+whenever it gives an identity a plan: with a code at signup, and with every grant.
 
 | Field | |
 |---|---|
@@ -87,8 +87,8 @@ grant.
 | `name`, `description` | what owners see; the name is required |
 | `quotaBytes` | bytes an identity on it may store; more than 0, there is no unlimited. `storage` in answers is the same, as people read it (`1 TB`) |
 | `publicWebPresence` | whether an identity on it has a public home page |
-| `publicEmail` | whether it offers a public email address; `false` by default. Advertised only: shown on its card, not sent to the hosts or enforced |
-| `emailAliases` | how many email aliases it offers, 0 or more; `0` by default. Advertised only, like `publicEmail` |
+| `publicEmail` | whether an identity on it may have a public email address; `false` by default. The hosts are sent it as `emailEnabled` |
+| `emailAliases` | how many email aliases an identity on it may have, 0 or more; `0` by default. The hosts are sent it as `emailAliasLimit` |
 | `seats` | how many identities it covers, 1 to 50; `1` by default. More than 1 makes it a **group plan**: its `quotaBytes` is a pool the one who pays shares out between the people on it, at least 1 GB each, so it must be at least 1 GB per seat ([Subscriptions](#subscriptions)) |
 | `forSale` | whether owners can buy it on the upgrade page; `false` by default. A plan for sale has at least one price |
 | `prices` | what it costs, one price per billing term, shortest first: `{months, amountCents}` in US cents, `months` from 1 to 120 (1 monthly, 12 yearly, 24 two-yearly...), `amountCents` 0 or more (0 is free). Answers add `amount` (`$50`), `per` (`year`) and `text` (`$50 / year`). Nothing charges them yet: the upgrade page's checkout is a test |
@@ -221,10 +221,10 @@ hosts are told. Where an identity's plan came from:
   storing more than the free plan allows is over quota, and its host refuses new files until it upgrades. Admins can
   **extend** one by months (from when it runs out, or from now if that passed), which voids an open invoice.
 - **Add-ons** (`plan_add_ons`) are on top of the plan, whatever plan the identity is on, given by admins: more
-  storage, a public home page on or off (off is a safety tool), and a public email address and more email aliases,
-  which are only recorded until email is offered. Each can end on a date (removed hourly once it passed). The host
-  is given the plan's quota (a member's share, on a group plan) plus every storage add-on, and the latest public home
-  page add-on in place of the plan's (`Entitlement`); a change is set on the host straight away
+  storage, a public home page on or off (off is a safety tool), a public email address and more email aliases.
+  Each can end on a date (removed hourly once it passed). The host is given the plan's quota (a member's share, on a group plan) plus every storage add-on, the plan's email aliases
+  plus every alias add-on, and the latest public home page and public email add-ons in place of the plan's
+  (`Entitlement`); a change is set on the host straight away
   (`PlanService.ReapplyAsync`), and the daily reconcile compares the host with plan plus add-ons. The upgrade page
   compares plans without storage add-ons, which stay.
 - **History:** every grant keeps `note` (why), `madeBy` (the admin, on the admin pages), and `reappliedAt` (when it
@@ -237,8 +237,8 @@ hosts are told. Where an identity's plan came from:
 ## Plan grants
 
 The service also gives identities plans: a **grant** says identity X is owed plan P, and the service sets it on
-the identity host that serves X, with what P gives: its quota and public web presence, as they were when the grant
-was made (or, on a group plan, the member's share). P must be one of the [plans](#plans) (400 otherwise). Admins make
+the identity host that serves X, with what P gives: its quota, public web presence, email and aliases, as they were when
+the grant was made (or, on a group plan, the member's share of the quota). P must be one of the [plans](#plans) (400 otherwise). Admins make
 grants (`./raven.sh grant`); [subscriptions](#subscriptions) make `purchase`, `group` and `expiry` grants. A plan is
 set only through a grant, never by a link.
 
@@ -252,11 +252,12 @@ first to answer `200` has it; `404` means not there. The host API (odin-core, on
 
 | Call | Answer |
 |---|---|
-| `GET /api/plans/v1/identities/<identity>` | `{domain, planId, quotaBytes, publicWebPresence}`, the quota being the one in effect; 404 if the host does not serve it |
-| `PUT /api/plans/v1/identities/<identity>/plan {planId, quotaBytes, publicWebPresence, reference}` | the same, after setting them; values left out stay as they are. 400 for an empty plan Id or a quota that is not more than 0; 404 as above. Setting what it already has changes nothing |
+| `GET /api/plans/v1/identities/<identity>` | `{domain, planId, quotaBytes, publicWebPresence, emailEnabled, emailAliasLimit}`, the quota being the one in effect; 404 if the host does not serve it |
+| `PUT /api/plans/v1/identities/<identity>/plan {planId, quotaBytes, publicWebPresence, emailEnabled, emailAliasLimit, reference}` | the same, after setting them; values left out stay as they are. 400 for an empty plan Id or a quota that is not more than 0; 404 as above. Setting what it already has changes nothing |
 
 A grant made before plans were kept here has no quota or public web presence, and sends `planId` and `reference`
-alone: the host keeps the identity's own.
+alone: the host keeps the identity's own. Grants made before the email values were kept get them from their plan when
+the service starts, once; one whose plan is gone stays without, and does not send them.
 
 ### Statuses
 
@@ -268,10 +269,11 @@ alone: the host keeps the identity's own.
 | `superseded` | a newer grant for the same identity was made before the host had this one: never set, so it cannot land over the newer plan or share |
 
 A background task tries due grants every minute (`RavenHosting__GrantRetryIntervalSeconds`) and, ten
-minutes after starting and then once a day (`RavenHosting__ReconcileIntervalHours`), reconciles: for each identity it asks the host for the plan Id, quota and
-public web presence it has, and if any differs from its latest applied grant, sets the grant again. Only what both
+minutes after starting and then once a day (`RavenHosting__ReconcileIntervalHours`), reconciles: for each identity it asks the host for the plan Id, quota,
+public web presence, email and alias limit it has, and if any differs from its latest applied grant, sets the grant again. Only what both
 sides have is compared: a grant from before plans were kept here by its plan Id alone, and a host from before
-odin-core #1994, which does not say its quota or public web presence, not on those. So a plan changed by hand on
+odin-core #1994, which does not say its quota or public web presence, not on those, nor one from before
+odin-core #2427 on email and aliases. So a plan changed by hand on
 a host with `odin-admin tenant set-plan` is undone within a day for an identity that has a grant; give such an
 identity a new grant instead.
 
@@ -698,7 +700,7 @@ To send alerts anywhere else, register another `IGuardAlertRecipient` in `Progra
 | `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Gives no pass, and counts only that someone was turned away. `codeRequired`: as `POST /invitation-code` says |
 | `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
 | `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
-| `POST /use` | `passId`, `domain`, `server`, optional `withoutCode` | `used`. In Watch only, and for a test server, always true. With `withoutCode`, also the free plan they start on: `plan` with `planId`, `quotaBytes` and `publicWebPresence` |
+| `POST /use` | `passId`, `domain`, `server`, optional `withoutCode` | `used`. In Watch only, and for a test server, always true. With `withoutCode`, also the free plan they start on: `plan` with `planId`, `quotaBytes`, `publicWebPresence`, `emailEnabled` and `emailAliasLimit` |
 | `POST /undo-use` | `passId`, `domain`, `server`, and `withoutCode` as sent to `/use` | 204; the pass can be used again, up to 15 minutes past its usual time, and the plan `/use` started them on is taken back |
 | `POST /invitation-code` | `server` | `required`: whether signing up on that host takes an invitation code |
 

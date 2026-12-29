@@ -689,7 +689,7 @@ public static class AdminPages
                         ? Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description}, set on {current.Host}.")
                         : Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} added; its host gets it with the plan.");
                 }
-                return Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} recorded; email is not offered yet.");
+                return Back(SubscriptionUrl(found, "addons"), done: $"{addOn.Description} recorded.");
             }
             catch (InvalidInvitationCodeRequestException e)
             {

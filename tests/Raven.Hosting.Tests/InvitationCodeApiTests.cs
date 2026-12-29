@@ -133,7 +133,7 @@ public class InvitationCodeApiTests
         Assert.That(await ValidateAsync(code.Code.ToLowerInvariant().Replace("-", "")), Is.True);
         Assert.That(await UseAsync(code.Code), Is.EqualTo(new UseResponse(true,
             UsedInvitationCode.From(code with { UsesLeft = 0 }, null) with
-                { QuotaBytes = 64424509440, PublicWebPresence = true })));
+                { QuotaBytes = 64424509440, PublicWebPresence = true, EmailEnabled = false, EmailAliasLimit = 0 })));
         Assert.That(await ValidateAsync(code.Code), Is.False);
         Assert.That(await UseAsync(code.Code), Is.EqualTo(new UseResponse(false, null)));
     }
@@ -160,11 +160,13 @@ public class InvitationCodeApiTests
     public async Task AUseCarriesWhatThePlanGivesNow()
     {
         var code = await _server.CreateCodeAsync(planId: "tiny-test");
-        await _admin.PatchAsJsonAsync("/api/v1/plans/tiny-test", new { quotaBytes = 2097152, publicWebPresence = true });
+        await _admin.PatchAsJsonAsync("/api/v1/plans/tiny-test",
+            new { quotaBytes = 2097152, publicWebPresence = true, publicEmail = true, emailAliases = 3 });
 
         var used = (await UseAsync(code.Code)).Code!;
 
-        Assert.That((used.QuotaBytes, used.PublicWebPresence), Is.EqualTo((2097152L, true)));
+        Assert.That((used.QuotaBytes, used.PublicWebPresence, used.EmailEnabled, used.EmailAliasLimit),
+            Is.EqualTo((2097152L, true, true, 3)));
     }
 
     [TestCase("retired-plan", TestName = "a code whose plan is not here")]
@@ -185,6 +187,7 @@ public class InvitationCodeApiTests
 
         Assert.That((used.PlanId, used.QuotaBytes, used.PublicWebPresence), Is.EqualTo((planId, (long?)null, (bool?)null)),
             "the identity host uses its defaults");
+        Assert.That((used.EmailEnabled, used.EmailAliasLimit), Is.EqualTo(((bool?)null, (int?)null)));
     }
 
     [Test]
