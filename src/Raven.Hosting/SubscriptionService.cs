@@ -22,6 +22,9 @@ public record SubscriptionView(Subscription Subscription, List<SubscriptionMembe
 
     public int SeatsLeft => Math.Max(0, Subscription.Seats - Holding.Count);
 
+    /// <summary>When a member leaving loses its share: after its own grace, or with the whole subscription's when it ran out</summary>
+    public long KeepsUntil(SubscriptionMember leaving) => Math.Min(leaving.KeepsUntil!.Value, Subscription.GraceEndsAt);
+
     public Invoice? OpenInvoice => Invoices.FirstOrDefault(i => i.Status == InvoiceStatus.Open);
 }
 

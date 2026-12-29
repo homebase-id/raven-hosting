@@ -93,7 +93,7 @@ grant.
 | `forSale` | whether owners can buy it on the upgrade page; `false` by default. A plan for sale has at least one price |
 | `prices` | what it costs, one price per billing term, shortest first: `{months, amountCents}` in US cents, `months` from 1 to 120 (1 monthly, 12 yearly, 24 two-yearly...), `amountCents` 0 or more (0 is free). Answers add `amount` (`$50`), `per` (`year`) and `text` (`$50 / year`). Nothing charges them yet: the upgrade page's checkout is a test |
 | `recommended` | whether its card is marked "Recommended" for visitors; `false` by default. When more than one is, the first listed is. Someone signed in whose host says their quota is recommended the next size up instead: the smallest plan for sale with more room than they have, or none when no plan has more |
-| `sortOrder` | plans are listed, and the upgrade page's cards shown, by this, then by `id`; `0` by default |
+| `sortOrder` | plans are listed by this, then by `id`; `0` by default. The home page and `/upgrade` show them smallest first |
 | `createdAt`, `updatedAt` | unix ms |
 
 Each plan is kept as one row: its `id`, and a JSON document with everything else, prices included. A new field is
@@ -293,14 +293,17 @@ curl -X POST https://<service>/api/v1/plans/grants/ \
 
 The public pages, in `SitePages.cs`, on the same Razor components and stylesheet as the upgrade page:
 
-- **`/`**: what hosting costs. The free plan (Id `free`, `SitePages.FreePlanId`) first, with **Create a free
-  identity**, then the plans for sale with their prices. A visitor gets **Sign in to choose** on each; someone
-  signed in gets **Choose** and sees their own plan marked, as on `/upgrade`. If their host cannot be asked just
-  then, the page shows without it.
-- **`/pricing`**: the plans and prices on a page of their own, linked as **Pricing** in every header.
-  No sign-in needed; `/upgrade` sends a visitor here. Free is beside the plans for sale at $0 (free with a card), then the paid ones,
-  either personal or family (`?for=family` opens on those), with a monthly or yearly choice that goes along to the confirm
-  page (`months`). Each group has its own recommended plan: the first marked so, or for an owner the next size up in their own group.
+- **`/`**: what hosting costs, and the only page with the prices for a visitor. First Free (Id `free`,
+  `SitePages.FreePlanId`), with **Create a free identity**, beside the plans for sale at $0 (free with a card); then the
+  paid ones, either personal or family (`?for=family` opens on those, and so does managing one), with a monthly or yearly choice that goes along to
+  the confirm page (`months`). Choosing one asks a visitor to sign in. Someone signed in has started already, so instead of the free plans they
+  see what they have now, and, when they have less than the plan that is free with a card, why to register for it
+  (`RegisterOffer`; not while buying is closed to them, their verification is revoked, they pay for a plan, or they have a
+  share of someone else's, unless they are leaving it); then the paid plans, their own marked. `/upgrade` shows the same (`PlanSections`). If their host cannot be asked just then, the page shows
+  without it. Each group has its own recommended plan: the first marked so, or for an owner the next size up in their own
+  group. Someone on a family plan is told whether they manage it (they bought it) or who does (`GroupPlace`); one who does
+  not is recommended nothing, and the confirm page says that buying a plan of their own takes them off the family's. **Pricing** in every header goes to the plans here (`/#plans`), and so do `/pricing`, once a page of its own, and
+  `/upgrade` for a visitor.
 - **`/sign-in?plan=<id>`**: a box for the identity, sent to `/upgrade?id=<identity>&plan=<id>`, which signs them in
   (below) and then goes straight to confirming that plan. The plan, and the term chosen with it
   (`months`), ride along in a short cookie on `/upgrade`, as they do when verifying with a card comes first.
@@ -453,14 +456,14 @@ An owner whose plan gives no public home page can have one by verifying with a c
   on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
   card fingerprint.
 - **A plan at $0** (free with a card), or the $0 term of one, is only given once they are verified, or have a public page
-  already: they are sent to verify first, then back to the plan. A cookie on `/account` keeps the plan for the two hours a check may
+  of their own (`VerifyState.SharedPage`: one from someone else's group plan does not count): they are sent to verify first, then back to the plan. A cookie on `/account` keeps the plan for the two hours a check may
   take; **Not now**, or coming to verify for a public page, forgets it.
   Such a plan renews by itself, with no saved card, unless their verification was revoked. The last page tells them to pick a theme.
 - **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an
   admin gives, and the other people on a group plan do not count.
 - **Verified**, the identity gets the public home page [add-on](#admin-pages) (`added_by` `verification`), which outlives
   its plan. It does not override an admin's "off". The page shows once the owner picks a theme in their Homebase.
-- **The offer** is a banner on `/`, `/pricing`, `/upgrade` and `/account`, and a page of its own after signing in, unless
+- **The offer** is a banner on `/`, `/upgrade` and `/account`, and a page of its own after signing in, unless
   they came to buy, join or administer, or said **Not now** in the last 30 days.
 - **Coming to verify** (the banner's button, or the public page button in the Homebase app, which adds `&next=verify`
   to its upgrade link) lands on that page after signing in, so they see why: a public profile, a blog and email, with
@@ -496,10 +499,9 @@ Where an owner gets a bigger plan. Their owner console sends them to
    here and best effort: none when the card has no name of its own, there is no card, or it cannot be reached. The
    header shows the owner as their public photo (`https://<identity>/pub/image`, loaded by the browser; the identity
    serves a placeholder when there is none) beside that name, with the identity under it, or the identity alone.
-3. **Choose** (`/upgrade`): the plans marked for sale as cards, by `sortOrder`: name, description, storage
-   (`1 TB of storage`), then each feature, ticked with a line on what it is when the plan has it and dashed and
-   faded when not (a public home page, a public email address, email aliases), and its prices, each term with what it saves on paying
-   monthly when it does (`$50 / year save 17%`, against 12 times the monthly price). Above them, **Your plan now**:
+3. **Choose** (`/upgrade`): the paid plans, as on the home page, smallest first: name,
+   description, prices (each term by the month, what is billed, and what it saves on paying monthly when it does), and what
+   the plan gives. Above them, **Your plan now**:
    what the identity's host says it has (`GET /api/plans/v1/identities/{identity}`, asked as grants find it), which
    may differ from what this service last set: the plan's name, how full it is ("12% of 60 GB used", then "7.2 GB
    used · 52.8 GB free", by `StorageUse`, the owner console's rules), its public home page and whether it is full.

@@ -7,7 +7,11 @@
         <img class="hero-mark" src="/assets/brand/icon.svg" alt="" width="192" height="192">
         <p class="intro">
             Your photos, chat and feed on your own Homebase identity, encrypted so only you can read them.
-            @if (View.Free != null)
+            @if (View.Identity != null)
+            {
+                <text>Move to a bigger plan whenever you need the room.</text>
+            }
+            else if (View.Free != null)
             {
                 <text>Start free with @View.Free.Storage, and move to a bigger plan when you need the room.</text>
             }
@@ -17,12 +21,19 @@
             }
         </p>
         <div class="actions">
-            <SignupButton />
-            <a class="button secondary" href="https://homebase.id">What is Homebase?</a>
+            @if (View.Identity != null)
+            {
+                <a class="button" href="@AccountPages.Root">Your plan</a>
+            }
+            else
+            {
+                <SignupButton />
+                <a class="button secondary" href="https://homebase.id">What is Homebase?</a>
+            }
         </div>
     </Lead>
     <ChildContent>
-        <PlanList View="View" />
+        <PlanSections View="View" />
 
         <section class="faq" aria-labelledby="faq-heading">
             <h2 id="faq-heading" class="section-heading">Questions</h2>
@@ -31,7 +42,15 @@
                 <dd>An identity of your own on the internet: your own domain, with your photos, chat and feed in it, encrypted so only you can read them. <a href="https://homebase.id">More at homebase.id</a>.</dd>
                 <dt>Where are my things kept?</dt>
                 <dd>In the region you choose when you create your identity: Europe or North America.</dd>
-                <RoomAnswers />
+                <dt>What if I run out of room?</dt>
+                <dd>Nothing is deleted. New uploads wait until there is room again; move to a bigger plan whenever you like.</dd>
+                <dt>What happens when a paid plan ends?</dt>
+                <dd>You keep it for 14 days, then go back to Free. Your files stay; if you keep more than Free allows, new uploads wait for room.</dd>
+                @if (View.Plans.Any(p => p.IsFreeWithCard))
+                {
+                    <dt>Why do you need my card for a free plan?</dt>
+                    <dd>It keeps spammers out. We check that the card works, and charge nothing. Our payment provider, Mollie, handles the card; we never see its number.</dd>
+                }
                 <dt>Can I buy a plan today?</dt>
                 <dd>Not yet for everyone: buying opens soon. Until then, everyone can start on Free.</dd>
                 <dt>Something here breaks the rules?</dt>
@@ -39,15 +58,15 @@
             </dl>
         </section>
 
-        @* The close: the one thing to do, again *@
-        <section class="closing" aria-labelledby="closing-heading">
-            <h2 id="closing-heading">@(View.Identity == null ? $"Start free with {View.Free?.Storage ?? "5 GB"}" : "Need more room?")</h2>
-            <p>@(View.Identity == null ? "Create your Homebase identity in a minute, and move to a bigger plan when you need the room." : "Choose a bigger plan above whenever you need it.")</p>
-            @if (View.Identity == null)
-            {
+        @* The close, for a visitor: the one thing to do, again *@
+        @if (View.Identity == null)
+        {
+            <section class="closing" aria-labelledby="closing-heading">
+                <h2 id="closing-heading">Start free with @(View.Free?.Storage ?? "5 GB")</h2>
+                <p>Create your Homebase identity in a minute, and move to a bigger plan when you need the room.</p>
                 <SignupButton />
-            }
-        </section>
+            </section>
+        }
     </ChildContent>
 </SitePage>
 

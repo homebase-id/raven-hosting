@@ -1,28 +1,27 @@
 @* The plans in the order someone moves up through them: free; free after checking a card; then the paid ones, personal
-   and family apart. Which section a plan is in comes from the plan itself: its seats and its prices *@
+   and family apart. The free ones are for a visitor: someone signed in has started, so they see what they have, are asked
+   to register when they have not, and then the paid plans. Which section a plan is in comes from the plan itself: its seats and its prices *@
 <div id="plans" class="plan-sections">
     <div data-plan-now="@State">
-        <OwnerNow Identity="@Identity" Now="Now" PlanName="@View.CurrentPlanName" OfferVerify="View.OfferVerify" Verified="View.Verified" />
+        <OwnerNow View="View" />
     </div>
 
-    @if (View.Free != null || Registered.Count > 0)
+    @if (Identity == null && (View.Free != null || Registered.Count > 0))
     {
         <section aria-labelledby="free-heading">
             <h2 id="free-heading" class="section-heading">Start free</h2>
             <p class="section-note">@(View.Free != null && Registered.Count > 0 ? "Free as it is, or with more when you verify with a card. Neither costs anything." : "It costs nothing.")</p>
-            <div data-plan-now="@State">
-                <ul class="plans offers" style="--columns: @Math.Min(Registered.Count + (View.Free == null ? 0 : 1), MostColumns)">
-                    @if (View.Free is { } free)
-                    {
-                        <PlanOffer Plan="free" IsCurrent="IsCurrent(free)" Action="@(Identity == null ? Signup : null)" Note="No card needed." />
-                    }
-                    @foreach (var plan in Registered)
-                    {
-                        <PlanOffer Plan="plan" IsCurrent="IsCurrent(plan)" Fit="PlanFit.Of(plan, Now)" IsRecommended="IsRecommended(plan)"
-                                   Action="Choose(plan)" Note="We check your card but don't charge it. Mollie handles it, and we never see the number." />
-                    }
-                </ul>
-            </div>
+            <ul class="plans offers" style="--columns: @Math.Min(Registered.Count + (View.Free == null ? 0 : 1), MostColumns)">
+                @if (View.Free is { } free)
+                {
+                    <PlanOffer Plan="free" Action="Signup" Note="No card needed." />
+                }
+                @foreach (var plan in Registered)
+                {
+                    <PlanOffer Plan="plan" IsRecommended="IsRecommended(plan)" Action="Choose(plan)"
+                               Note="We check your card but don't charge it. Mollie handles it, and we never see the number." />
+                }
+            </ul>
         </section>
     }
 
@@ -33,7 +32,7 @@
             <p class="section-note">Paid plans, for one person or for the whole family. Prices are in US dollars.</p>
 
             @* Who it is for, then monthly or yearly: radio buttons, and site.css hides the other plans, prices and buttons,
-               so it works without JavaScript. ?for=family opens on the family plans; yearly is first chosen *@
+               so it works without JavaScript. ?for=family opens on the family plans, and so does managing one; yearly is first chosen *@
             @if (ByGroup)
             {
                 <fieldset class="who-toggle">
@@ -82,6 +81,10 @@
             <p class="offer-small">Photos counted at @StorageSize.Format(StorageSize.PhotoBytes) each. Videos take more room.</p>
         </section>
     }
+    else if (Identity != null || Registered.Count == 0)
+    {
+        <p class="section-note">There are no paid plans for sale right now.</p>
+    }
 </div>
 
 @code {
@@ -109,7 +112,7 @@
         Registered = plans.Where(p => p.IsFreeWithCard).ToList();
         Personal = plans.Where(p => !p.IsGroup && !p.IsFreeWithCard).ToList();
         Paid = [.. Personal, .. Family];
-        Recommended = PlanRecommendation.PerGroup(View.Plans, Now, View.CurrentPlan);
+        Recommended = PlanRecommendation.PerGroup(Identity == null ? View.Plans : Paid, Now, View.CurrentPlan, View.Group);
     }
 
     private bool IsCurrent(Plan plan) => UpgradePage.SamePlan(plan.Id, Now?.PlanId);
@@ -124,7 +127,10 @@
     // On a wide screen; with as many in both groups, their cards can be the same height
     private static int RowsOf(List<Plan> plans) => (plans.Count + MostColumns - 1) / MostColumns;
 
-    private bool ForFamily => HttpContext?.Request.Query["for"].ToString() == "family";
+    // Which plans show first: those the address asks for, or else the family ones for someone who manages one
+    private bool ForFamily => HttpContext?.Request.Query["for"].ToString() is { Length: > 0 } asked
+        ? asked == "family"
+        : View.Group?.IsManager ?? View.CurrentPlan?.IsGroup == true;
 
     private bool IsRecommended(Plan plan) => Recommended.Contains(plan);
 
@@ -142,7 +148,7 @@
             <ul class="plans offers" style="--columns: @Math.Min(plans.Count, MostColumns)">
                 @foreach (var plan in plans)
                 {
-                    <PlanOffer Plan="plan" ByTerm="ByTerm" IsCurrent="IsCurrent(plan)" Fit="PlanFit.Of(plan, Now)"
+                    <PlanOffer Plan="plan" ByTerm="ByTerm" IsCurrent="IsCurrent(plan)" Fit="PlanFit.Of(plan, Now, View.Group)"
                                IsRecommended="IsRecommended(plan)" Action="Choose(plan)" />
                 }
             </ul>
