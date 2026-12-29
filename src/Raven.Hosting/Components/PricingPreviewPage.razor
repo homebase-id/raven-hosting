@@ -1,0 +1,10 @@
+@* A proposal for the plans and prices page, on the real plans: nothing links here, and search engines are told to leave
+   it out (SitePages.PricingPreview). Once agreed it takes the place of PlanList, and this page goes *@
+<SitePage Title="Plans and prices" Wide="true"
+          Description="What Raven Hosting costs: every plan and its prices, starting free.">
+    <PlanSections View="View" />
+</SitePage>
+
+@code {
+    [Parameter] public PlansView View { get; set; } = null!;
+}

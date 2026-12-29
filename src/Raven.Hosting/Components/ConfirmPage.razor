@@ -31,7 +31,7 @@
             @for (var i = 0; i < Plan.Prices.Count; i++)
             {
                 var price = Plan.Prices[i];
-                <label><input type="radio" name="months" value="@price.Months" checked="@(i == 0)"> <PriceLabel Plan="Plan" Price="price" /></label>
+                <label><input type="radio" name="months" value="@price.Months" checked="@(price == Chosen)"> <PriceLabel Plan="Plan" Price="price" /></label>
             }
         </fieldset>
         <div class="actions">
@@ -54,6 +54,11 @@
 
 @code {
     [Parameter] public Plan Plan { get; set; } = null!;
+
+    /// <summary>The term chosen on the way here; null when none was</summary>
+    [Parameter] public int? Months { get; set; }
+
+    private PlanPrice Chosen => Plan.PriceFor(Months) ?? Plan.Prices[0];
     [Parameter] public string CurrentPlanName { get; set; } = "";
 
     /// <summary>What the owner has now, as their host says</summary>

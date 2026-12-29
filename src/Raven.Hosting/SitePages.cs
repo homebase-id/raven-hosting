@@ -15,6 +15,9 @@ public static class SitePages
     public const string SignIn = "/sign-in";
     public const string Pricing = "/pricing";
 
+    /// <summary>A proposal for <see cref="Pricing"/>, to look at with the real plans; linked from nowhere</summary>
+    public const string PricingPreview = "/pricing-preview";
+
     /// <summary>The plan a new identity starts on, shown first on the landing page as the free one</summary>
     public const string FreePlanId = "free";
 
@@ -27,7 +30,9 @@ public static class SitePages
     // Reports hold a few kilobytes of text; everything else here stays under the service's 4 KB
     private const long ReportBodyLimit = 32 * 1024;
 
-    public static string SignInFor(string planId) => $"{SignIn}?plan={Uri.EscapeDataString(planId)}";
+    /// <param name="months">The term chosen with it, chosen on the confirm page too</param>
+    public static string SignInFor(string planId, int? months = null) =>
+        $"{SignIn}?plan={Uri.EscapeDataString(planId)}{UpgradePage.MonthsQuery(months)}";
 
     /// <summary>Signing in to the admin pages: back to them afterwards</summary>
     public const string SignInForAdmin = SignIn + "?next=admin";
@@ -42,8 +47,15 @@ public static class SitePages
         // The plans and prices alone: an address to link to
         app.MapGet(Pricing, ShowPlansAsync<PricingPage>);
 
+        // Its proposal, kept out of search engines
+        app.MapGet(PricingPreview, ShowPlansAsync<PricingPreviewPage>).AddEndpointFilter(async (context, next) =>
+        {
+            context.HttpContext.Response.Headers["X-Robots-Tag"] = "noindex";
+            return await next(context);
+        });
+
         // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on
-        app.MapGet(SignIn, async (HttpContext context, string? plan, string? next, UpgradeOptions options,
+        app.MapGet(SignIn, async (HttpContext context, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, PlanStore planStore) =>
         {
             if (!options.Enabled)
@@ -56,10 +68,10 @@ public static class SitePages
             if (session.Read(context) != null)
             {
                 return Results.Redirect(nextPath
-                    ?? (chosen == null ? UpgradePage.Root : UpgradePage.ConfirmUrl(chosen.Id)));
+                    ?? (chosen == null ? UpgradePage.Root : UpgradePage.ConfirmUrl(chosen.Id, months)));
             }
 
-            return UpgradePage.Show<SignInPage>(new { Plan = nextPath != null ? null : chosen, Next = nextPath != null ? next : null });
+            return UpgradePage.Show<SignInPage>(new { Plan = nextPath != null ? null : chosen, Months = months, Next = nextPath != null ? next : null });
         });
 
         app.MapGet("/terms-and-conditions", (UpgradeOptions options) =>

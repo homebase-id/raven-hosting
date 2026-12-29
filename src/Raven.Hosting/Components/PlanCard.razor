@@ -13,7 +13,7 @@
         <h2>@Plan.Name</h2>
     }
     <p class="description">@Plan.Description</p>
-    <PlanDetails Plan="Plan" ShowDescription="false" ShowStorage="false" ShowPrices="false" ShowExplain="false" />
+    <PlanDetails Plan="Plan" ShowDescription="false" ShowStorage="ShowStorageLine" ShowPrices="false" ShowExplain="false" />
     <ul class="prices">
         @if (Plan.Prices.Count == 0 && IsFree)
         {
@@ -23,11 +23,10 @@
         {
             @if (ByTerm)
             {
-                @* Marked with the choices it shows for, so the page's monthly or yearly choice hides the rest (site.css);
-                   a price standing in for a term the plan lacks says so, under that choice only *@
-                <li data-for="@ShownFor(price)"><PriceLabel Plan="Plan" Price="price" />@foreach (var months in StandsInFor(price))
+                @* Marked with the choices it shows for, so the page's monthly or yearly choice hides the rest (site.css) *@
+                <li data-for="@ShownFor(price)"><PriceLabel Plan="Plan" Price="price" />@if (OnlyTerm(price) is { } only)
                     {
-                        <span class="only" data-note-for="@months">@OnlyText(price)</span>
+                        <span class="only" data-note-for="@only.Other">@only.Text</span>
                     }</li>
             }
             else
@@ -71,32 +70,31 @@
     /// <summary>The button, when it is not the owner's plan and they can choose it; none leaves the place empty</summary>
     [Parameter] public RenderFragment? Action { get; set; }
 
+    /// <summary>Whether what it gives starts with its storage: for a card on its own, not in a row to compare</summary>
+    [Parameter] public bool ShowStorageLine { get; set; }
+
     /// <summary>
-    /// Whether the page has a monthly or yearly choice above the cards (<see cref="PlanList"/>): each price is then
-    /// shown under one choice or both, or neither for a term that is not monthly or yearly when the plan has those
+    /// Whether the page has a monthly or yearly choice above the cards (<see cref="PlanSections"/>): the monthly price is
+    /// then hidden under yearly, and the other way round, when the plan has both. Every other term always shows
     /// </summary>
     [Parameter] public bool ByTerm { get; set; }
 
     /// <summary>The terms the choice offers: monthly and yearly</summary>
     private static readonly int[] Choices = [1, 12];
 
-    // The price shown under a choice: the plan's price for that term, or else the one nearest it, shorter first
-    private PlanPrice? ShownUnder(int months) => Plan.PriceFor(months) ??
-        Plan.Prices.OrderBy(p => Math.Abs(p.Months - months)).ThenBy(p => p.Months).FirstOrDefault();
+    // The choices a price shows under: "1", "12" or "1 12"
+    private string ShownFor(PlanPrice price) => string.Join(" ",
+        Choices.Where(m => price.Months == m || !Choices.Contains(price.Months) || Plan.PriceFor(m) == null));
 
-    // "1 12", "1", "12", or "" for a price shown under neither choice
-    private string ShownFor(PlanPrice price) => string.Join(" ", Choices.Where(m => ShownUnder(m) == price));
-
-    // The choices this price is shown under though it is not that term
-    private IEnumerable<int> StandsInFor(PlanPrice price) =>
-        Choices.Where(m => price.Months != m && ShownUnder(m) == price);
-
-    private static string OnlyText(PlanPrice price) => price.Months switch
-    {
-        1 => "Monthly only",
-        12 => "Yearly only",
-        _ => $"Every {price.Per} only",
-    };
+    // For a plan sold only monthly or only yearly: what to say under the other choice
+    private (int Other, string Text)? OnlyTerm(PlanPrice price) => Plan.Prices.Count > 1 || price.AmountCents == 0
+        ? null
+        : price.Months switch
+        {
+            1 => (12, "Monthly only"),
+            12 => (1, "Yearly only"),
+            _ => null,
+        };
 
     private string Classes => "card" + (IsCurrent ? " current" : "") + (IsRecommended ? " recommended" : "");
 }

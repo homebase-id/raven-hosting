@@ -154,7 +154,22 @@ public static class UpgradePage
     /// <summary>Whether owners can buy it: marked for sale, with a price</summary>
     public static bool IsForSale(Plan plan) => plan.ForSale && plan.Prices.Count > 0;
 
-    public static string ConfirmUrl(string planId) => $"{Root}/confirm?plan={Uri.EscapeDataString(planId)}";
+    /// <param name="months">The term to have chosen there; the plan's shortest when none is given</param>
+    public static string ConfirmUrl(string planId, int? months = null) =>
+        $"{Root}/confirm?plan={Uri.EscapeDataString(planId)}{MonthsQuery(months)}";
+
+    internal static string MonthsQuery(int? months) => months == null ? "" : $"&months={months}";
+
+    // The plan chosen before signing in, and its term if one was, as NextPlanCookie keeps them: "1tb" or "1tb:12"
+    private static string NextPlan(string planId, int? months) => months == null ? planId : $"{planId}:{months}";
+
+    private static string? NextPlanUrl(string? next)
+    {
+        var parts = next?.Split(':') ?? [];
+        return parts.Length is 1 or 2 && PlanIds.IsValid(parts[0])
+            ? ConfirmUrl(parts[0], parts.Length == 2 && int.TryParse(parts[1], out var months) ? months : null)
+            : null;
+    }
 
     public static void Map(WebApplication app)
     {
@@ -169,7 +184,7 @@ public static class UpgradePage
 
         // Step 1, choose. id and host are hints anyone can write into a link: id only says whom to sign in, host is
         // used only if it is a host this service knows. plan, from the landing page, goes straight to confirming it
-        page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, string? next, UpgradeOptions options,
+        page.MapGet("", async (HttpContext context, string? id, string? host, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, YouAuthLogin login, PlanService plans, PlanStore planStore, PlanHosts hosts,
             VerificationService verifications, IdentityPing ping) =>
         {
@@ -185,6 +200,7 @@ public static class UpgradePage
                 return Show<SignInPage>(new
                 {
                     Plan = chosen,
+                    Months = months,
                     Identity = id,
                     Problem = $"'{id}' is not a Homebase identity. Type its domain, like frodo.homebase.id.",
                 }, StatusCodes.Status400BadRequest);
@@ -206,7 +222,7 @@ public static class UpgradePage
                 }
                 if (chosen != null)
                 {
-                    return Results.Redirect(ConfirmUrl(chosen.Id));
+                    return Results.Redirect(ConfirmUrl(chosen.Id, months));
                 }
 
                 // The plans show at once; what the host says comes after (plan-now.js)
@@ -235,7 +251,7 @@ public static class UpgradePage
             if (requested == null)
             {
                 // The plans and prices are for anyone; choosing one is not
-                return Results.Redirect(chosen != null ? SitePages.SignInFor(chosen.Id)
+                return Results.Redirect(chosen != null ? SitePages.SignInFor(chosen.Id, months)
                     : nextPath != null ? SitePages.SignInThen(next!)
                     : SitePages.Pricing);
             }
@@ -243,7 +259,7 @@ public static class UpgradePage
             // Sent there only if it answers as a Homebase identity, rather than to an error page of someone else's
             if (await ping.ProblemAsync(requested, context.RequestAborted) is { } problem)
             {
-                return Show<SignInPage>(new { Plan = chosen, Identity = requested, Problem = problem },
+                return Show<SignInPage>(new { Plan = chosen, Months = months, Identity = requested, Problem = problem },
                     StatusCodes.Status400BadRequest);
             }
 
@@ -253,7 +269,7 @@ public static class UpgradePage
             }
             else if (chosen != null)
             {
-                context.Response.Cookies.Append(NextPlanCookie, chosen.Id, NextPlanCookieOptions());
+                context.Response.Cookies.Append(NextPlanCookie, NextPlan(chosen.Id, months), NextPlanCookieOptions());
             }
             else
             {
@@ -283,7 +299,7 @@ public static class UpgradePage
                 await profiles.NameAsync(result.Identity)));
             var next = context.Request.Cookies[NextPlanCookie];
             context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
-            var target = NextPath(next) ?? (PlanIds.IsValid(next) ? ConfirmUrl(next!) : Root);
+            var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;
 
             // Someone not verified, who could have a public page, is told so first; not on the way to something else: a
             // plan, a join link, or the upgrade link on their Homebase (the only one with a host)
@@ -296,7 +312,7 @@ public static class UpgradePage
         });
 
         // Step 2, confirm
-        page.MapGet("/confirm", async (HttpContext context, string? plan, UpgradeOptions options,
+        page.MapGet("/confirm", async (HttpContext context, string? plan, int? months, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess,
             SubscriptionService subscriptions) =>
         {
@@ -334,6 +350,7 @@ public static class UpgradePage
             return Show<ConfirmPage>(new
             {
                 Plan = chosen,
+                Months = months,
                 Now = located.Now,
                 CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                 CanBuy = await purchaseAccess.CanBuyAsync(signedIn.Identity),

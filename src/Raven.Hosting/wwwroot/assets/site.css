@@ -1135,8 +1135,8 @@ main.frame {
 
 /*
  * Monthly or yearly, above the plan cards: two radio buttons as one pill, the chosen half in Ember Tint. Each price on
- * a card says which choices it shows under (data-for); the other term's prices are hidden. A browser without :has()
- * shows every price, as before there was a choice.
+ * a card, and each button, says which choices it shows under (data-for); the other term's are hidden. A browser without
+ * :has() shows every price.
  */
 .term-toggle {
   display: inline-flex;
@@ -1185,12 +1185,19 @@ main.frame {
   background: var(--paper);
 }
 
-#plans:has(#term-1:checked) .prices li[data-for]:not([data-for~="1"]),
-#plans:has(#term-12:checked) .prices li[data-for]:not([data-for~="12"]) {
+#plans:has(#term-1:checked) [data-for]:not([data-for~="1"]),
+#plans:has(#term-12:checked) [data-for]:not([data-for~="12"]) {
   display: none;
 }
 
-/* "Yearly only" under a price standing in for the term chosen, which its plan does not have */
+/* Every price shows, so one button is enough: the confirm page has every term */
+@supports not selector(:has(*)) {
+  .choice .button[data-for="12"] {
+    display: none;
+  }
+}
+
+/* "Yearly only" on a plan not sold for the term chosen */
 .only {
   display: none;
   color: var(--muted);
@@ -1201,6 +1208,76 @@ main.frame {
 #plans:has(#term-1:checked) .only[data-note-for="1"],
 #plans:has(#term-12:checked) .only[data-note-for="12"] {
   display: block;
+}
+
+/*
+ * The plans in sections (PlanSections): free, free with a card, then the paid ones, personal and family apart. The free
+ * two are a band each, the width of the page: the storage figure, what it gives, then the price and the button.
+ */
+.plan-sections > section {
+  margin-top: 2.5rem;
+}
+
+.section-note {
+  margin-bottom: 1rem;
+  color: var(--muted);
+}
+
+.plan-group {
+  margin-top: 1rem;
+}
+
+.plan-group + .plan-group {
+  margin-top: 2rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--line);
+}
+
+.plan-group h3 {
+  margin-bottom: 0.25rem;
+  font-size: 1.5rem;
+}
+
+@media (min-width: 64rem) {
+  .plans.band {
+    display: block;
+  }
+
+  .plans.band .card {
+    grid-template-columns: 11rem 1fr 15rem;
+    grid-template-rows: auto auto 1fr;
+    column-gap: 2rem;
+  }
+
+  .plans.band .card + .card {
+    margin-top: 1rem;
+  }
+
+  .plans.band .card > * {
+    grid-column: 2;
+  }
+
+  .plans.band .card > .storage {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+
+  .plans.band .card > .prices {
+    grid-column: 3;
+    grid-row: 1;
+    font-size: 1.25rem;
+  }
+
+  .plans.band .card > .choice {
+    grid-column: 3;
+    grid-row: 2 / -1;
+    align-self: start;
+  }
+
+  /* A few cards stay the size of a card, rather than two filling the page */
+  .plan-group .plans {
+    grid-template-columns: repeat(auto-fill, 22rem);
+  }
 }
 
 /* How to pay: each term a white choice; the chosen one in Ember Tint with an Ember Deep border */

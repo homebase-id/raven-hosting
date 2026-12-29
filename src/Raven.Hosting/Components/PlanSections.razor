@@ -1,0 +1,181 @@
+@* The plans in the order someone moves up through them: free; free after checking a card; then the paid ones, personal
+   and family apart. Which section a plan is in comes from the plan itself: its seats and its prices *@
+<div id="plans" class="plan-sections">
+    @if (Identity == null)
+    {
+        <p class="who">Prices are in US dollars. <a href="@SitePages.SignIn">Sign in</a> with your Homebase identity to choose a plan.</p>
+    }
+    else
+    {
+        <p class="who">Prices are in US dollars.</p>
+    }
+
+    <div data-plan-now="@State">
+        @if (View.OfferVerify && Identity != null)
+        {
+            <VerifyOffer Identity="@Identity" />
+        }
+        @if (Now != null)
+        {
+            <YourPlanNow Now="Now" PlanName="@(View.CurrentPlanName ?? "")" Verified="View.Verified" />
+        }
+    </div>
+
+    @if (View.Free is { } free)
+    {
+        <section aria-labelledby="free-heading">
+            <h2 id="free-heading" class="section-heading">Start free</h2>
+            <p class="section-note">What every Homebase identity gets. No card needed.</p>
+            <div data-plan-now="@State">
+                <ul class="plans band">
+                    <PlanCard Plan="free" IsFree="true" ShowStorageLine="true" IsCurrent="IsCurrent(free)" Action="@(Identity == null ? FreeAction : null)" />
+                </ul>
+            </div>
+        </section>
+    }
+
+    @if (Registered.Count > 0)
+    {
+        <section aria-labelledby="registered-heading">
+            <h2 id="registered-heading" class="section-heading">Verify with a card, still free</h2>
+            <p class="section-note">Identify yourself with a credit card and you get more. The plan costs nothing.</p>
+            <div data-plan-now="@State">
+                <ul class="plans band">
+                    @foreach (var plan in Registered)
+                    {
+                        @Card(plan)
+                    }
+                </ul>
+            </div>
+        </section>
+    }
+
+    @if (Paid.Count > 0)
+    {
+        <section aria-labelledby="paid-heading">
+            <h2 id="paid-heading" class="section-heading">Need more room?</h2>
+            <p class="section-note">Paid plans, for one person or for the whole family.</p>
+
+            @* Monthly or yearly, for both groups below: two radio buttons, and site.css hides the other term's prices and
+               buttons, so it works without JavaScript. Only when some plan has both terms; yearly first chosen *@
+            @if (ByTerm)
+            {
+                <fieldset class="term-toggle">
+                    <legend class="visually-hidden">Show prices paid</legend>
+                    <label><input type="radio" name="term" id="term-1" value="1"> Monthly</label>
+                    <label>
+                        <input type="radio" name="term" id="term-12" value="12" checked> Yearly
+                        @if (YearlySaving is { } saving)
+                        {
+                            <span class="save">@saving</span>
+                        }
+                    </label>
+                </fieldset>
+            }
+
+            @if (Personal.Count > 0)
+            {
+                <section class="plan-group" aria-labelledby="personal-heading">
+                    <h3 id="personal-heading">Personal</h3>
+                    <p class="section-note">For one person: all the storage is yours.</p>
+                    <div data-plan-now="@State">
+                        <ul class="plans">
+                            @foreach (var plan in Personal)
+                            {
+                                @Card(plan)
+                            }
+                        </ul>
+                    </div>
+                </section>
+            }
+            @if (Family.Count > 0)
+            {
+                <section class="plan-group" aria-labelledby="family-heading">
+                    <h3 id="family-heading">Family</h3>
+                    <p class="section-note">One plan for several people. Each has their own identity, and you choose how the storage is shared.</p>
+                    <div data-plan-now="@State">
+                        <ul class="plans">
+                            @foreach (var plan in Family)
+                            {
+                                @Card(plan)
+                            }
+                        </ul>
+                    </div>
+                </section>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PlansView View { get; set; } = null!;
+
+    private string? Identity => View.Identity;
+    private IdentityOnHost? Now => View.Now;
+
+    // plan-now.js swaps each of these for the same one with what the host says
+    private string State => View.PlanNowPending ? "pending" : "ready";
+
+    private List<Plan> Registered { get; set; } = [];
+    private List<Plan> Personal { get; set; } = [];
+    private List<Plan> Family { get; set; } = [];
+    private List<Plan> Paid { get; set; } = [];
+    private Plan? Recommended { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        // Smallest first in each section, whatever their sort order
+        var plans = View.Plans.OrderBy(p => p.QuotaBytes).ToList();
+        Family = plans.Where(p => p.IsGroup).ToList();
+        Registered = plans.Where(p => !p.IsGroup && IsFreeOfCharge(p)).ToList();
+        Personal = plans.Where(p => !p.IsGroup && !IsFreeOfCharge(p)).ToList();
+        Paid = [.. Personal, .. Family];
+        Recommended = PlanRecommendation.For(View.Plans, Now);
+    }
+
+    // For sale at $0: the plan given for checking a card
+    private static bool IsFreeOfCharge(Plan plan) => plan.Prices.All(p => p.AmountCents == 0);
+
+    private bool IsCurrent(Plan plan) => UpgradePage.SamePlan(plan.Id, Now?.PlanId);
+
+    private static bool HasBothTerms(Plan plan) => plan.PriceFor(1) != null && plan.PriceFor(12) != null;
+
+    private bool ByTerm => Paid.Any(HasBothTerms);
+
+    // What paying yearly saves on the plans sold both ways: "save 14%", or "save up to 25%" when it differs
+    private string? YearlySaving
+    {
+        get
+        {
+            var savings = Paid.Where(HasBothTerms).Select(p => p.Saving(p.PriceFor(12)!) ?? 0).ToList();
+            return savings.Count == 0 || savings.Max() == 0 ? null
+                : savings.Distinct().Count() == 1 ? $"save {savings[0]}%"
+                : $"save up to {savings.Max()}%";
+        }
+    }
+
+    private RenderFragment Card(Plan plan) =>
+        @<PlanCard Plan="plan" ByTerm="@(ByTerm && !IsFreeOfCharge(plan))" ShowStorageLine="@(!plan.IsGroup && IsFreeOfCharge(plan))"
+                   IsCurrent="IsCurrent(plan)" Fit="@(Now == null ? null : PlanFit.Of(plan, Now))"
+                   IsRecommended="UpgradePage.SamePlan(plan.Id, Recommended?.Id)">
+            <Action>
+                @* One button for each term, so the one chosen above is still chosen on the confirm page *@
+                @if (ByTerm && HasBothTerms(plan) && !IsFreeOfCharge(plan))
+                {
+                    <a class="button" data-for="1" href="@ChooseUrl(plan, 1)">@ChooseText(plan)</a>
+                    <a class="button" data-for="12" href="@ChooseUrl(plan, 12)">@ChooseText(plan)</a>
+                }
+                else
+                {
+                    <a class="button" href="@ChooseUrl(plan, null)">@ChooseText(plan)</a>
+                }
+            </Action>
+        </PlanCard>;
+
+    private string ChooseUrl(Plan plan, int? months) =>
+        Identity == null ? SitePages.SignInFor(plan.Id, months) : UpgradePage.ConfirmUrl(plan.Id, months);
+
+    private string ChooseText(Plan plan) => Identity == null ? "Sign in to choose" : $"Choose {plan.Name}";
+
+    private readonly RenderFragment FreeAction = @<a class="button" href="@SitePages.DefaultSignupUrl" data-signup>Create a free identity</a>;
+}
