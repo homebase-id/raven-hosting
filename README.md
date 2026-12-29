@@ -297,10 +297,8 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   identity**, then the plans for sale with their prices. A visitor gets **Sign in to choose** on each; someone
   signed in gets **Choose** and sees their own plan marked, as on `/upgrade`. If their host cannot be asked just
   then, the page shows without it.
-- **`/pricing`**: the same plans, prices and comparison on a page of their own, linked as **Pricing** in every header.
-  No sign-in needed; `/upgrade` sends a visitor here.
-- **`/pricing-preview`**: a proposal for `/pricing`, on the real plans. Nothing links to it, and it is kept out of search
-  engines, but anyone with the address can open it. Free beside the plans for sale at $0 (free with a card), then the paid ones,
+- **`/pricing`**: the plans and prices on a page of their own, linked as **Pricing** in every header.
+  No sign-in needed; `/upgrade` sends a visitor here. Free is beside the plans for sale at $0 (free with a card), then the paid ones,
   either personal or family (`?for=family` opens on those), with a monthly or yearly choice that goes along to the confirm
   page (`months`). Each group has its own recommended plan: the first marked so, or for an owner the next size up in their own group.
 - **`/sign-in?plan=<id>`**: a box for the identity, sent to `/upgrade?id=<identity>&plan=<id>`, which signs them in

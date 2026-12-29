@@ -15,9 +15,6 @@ public static class SitePages
     public const string SignIn = "/sign-in";
     public const string Pricing = "/pricing";
 
-    /// <summary>A proposal for <see cref="Pricing"/>, to look at with the real plans; linked from nowhere</summary>
-    public const string PricingPreview = "/pricing-preview";
-
     /// <summary>The plan a new identity starts on, shown first on the landing page as the free one</summary>
     public const string FreePlanId = "free";
 
@@ -46,13 +43,6 @@ public static class SitePages
 
         // The plans and prices alone: an address to link to
         app.MapGet(Pricing, ShowPlansAsync<PricingPage>);
-
-        // Its proposal, kept out of search engines
-        app.MapGet(PricingPreview, ShowPlansAsync<PricingPreviewPage>).AddEndpointFilter(async (context, next) =>
-        {
-            context.HttpContext.Response.Headers["X-Robots-Tag"] = "noindex";
-            return await next(context);
-        });
 
         // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on
         app.MapGet(SignIn, async (HttpContext context, string? plan, int? months, string? next, UpgradeOptions options,
