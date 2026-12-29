@@ -1,5 +1,8 @@
 using System.Globalization;
+using Homebase.SignupGuard;
+using Homebase.SignupGuard.Chat;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Mvc;
 using Raven.Hosting.Components;
 using Raven.Hosting.Components.Admin;
 using static Raven.Hosting.Input;
@@ -59,6 +62,7 @@ public record SubscriptionRow(PlanGrant Grant, string PlanName, Entitlement Enti
         PlanGrantSource.Purchase => Paid != null ? $"Paid {Paid.Price.Text}" : "Paid",
         PlanGrantSource.Group => Paid != null ? $"On {Paid.Owner}'s plan" : "On a group plan",
         PlanGrantSource.Code => "Free, from a code",
+        PlanGrantSource.Signup => "Free, signed up without a code",
         PlanGrantSource.Expiry => "Free, after a paid plan ran out",
         _ => "Free, from an admin",
     };
@@ -125,6 +129,53 @@ public record RenewalRow(SubscriptionView View, long Now, SavedCardRecord? Card 
     }
 }
 
+/// <summary>The sign-up guard's limits form as it was sent: a refused one comes back with what was typed</summary>
+/// <param name="Limits">By field name, as <see cref="GuardLimits"/>' limits are named</param>
+/// <param name="Was">What the page showed before anything was typed</param>
+public record SignupGuardForm(IReadOnlyDictionary<string, string> Limits, string Trusted, string Uncounted,
+    SignupGuardForm? Was = null)
+{
+    /// <summary>Before the name of a field, the hidden one with what the page showed in it</summary>
+    public const string WasPrefix = "was_";
+
+    /// <summary>The form as the page first shows it</summary>
+    public static SignupGuardForm Of(GuardSettings settings) => new(
+        settings.Limits.All.ToDictionary(l => l.Name, l => l.Value?.ToString(CultureInfo.InvariantCulture) ?? ""),
+        string.Join('\n', settings.TrustedIps), string.Join('\n', settings.UncountedServers));
+
+    public static SignupGuardForm From(IFormCollection form) => Read(form, "") with { Was = Read(form, WasPrefix) };
+
+    private static SignupGuardForm Read(IFormCollection form, string prefix) => new(
+        new GuardLimits().All.ToDictionary(l => l.Name, l => form[prefix + l.Name].ToString().Trim()),
+        form[prefix + "trusted_ips"].ToString(), form[prefix + "uncounted_servers"].ToString());
+
+    /// <summary>
+    /// The settings with what was changed in the form; the mode stays as it is, and so does what another admin changed
+    /// since the page was opened
+    /// </summary>
+    public GuardSettings Apply(GuardSettings settings)
+    {
+        var now = settings.Limits.All.ToDictionary(l => l.Name, l => l.Value);
+        return settings with
+        {
+            Limits = GuardLimits.From(name => Limits[name] == Was?.Limits[name] ? now[name] : Limit(name)),
+            TrustedIps = Changed(Trusted, Was?.Trusted) ?? settings.TrustedIps,
+            UncountedServers = Changed(Uncounted, Was?.Uncounted) ?? settings.UncountedServers,
+        };
+    }
+
+    private static string[]? Changed(string typed, string? was) =>
+        Lines(typed) is var lines && was != null && lines.SequenceEqual(Lines(was)) ? null : lines;
+
+    private int? Limit(string name) =>
+        Limits[name] is not { Length: > 0 } text ? null
+        : int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) ? limit
+        : throw new InvalidGuardInputException($"'{text}' is not a limit: a whole number, 1 or more");
+
+    private static string[] Lines(string text) =>
+        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}
+
 /// <summary>
 /// The admin pages (/admin): everything raven.sh does with the create key, for admins signed in with their Homebase
 /// identity (README, "Admin pages"). Who is an admin is in <see cref="AdminStore"/>, managed with raven.sh admins.
@@ -138,6 +189,9 @@ public static class AdminPages
 
     private const string AdminItem = "raven-admin";
 
+    // The guard's form has its lists of addresses and servers in it, twice; every other form fits the usual limit
+    private const int GuardFormLimit = 256 * 1024;
+
     public static void Map(WebApplication app)
     {
         var admin = app.MapGroup(Root).AddEndpointFilter(GuardAsync);
@@ -148,7 +202,7 @@ public static class AdminPages
 
         admin.MapGet("", async (HttpContext context, PlanStore plans, PlanGrantStore grants, AddOnStore addOns,
             SubscriptionService subscriptions, InvitationCodeStore codes, ReportStore reports, AdminStore admins,
-            TimeProvider time) =>
+            PaymentAttempts attempts, TimeProvider time) =>
         {
             // Read side by side: none waits on another
             var rowsRead = SubscriptionRowsAsync(grants, addOns, plans, subscriptions, time);
@@ -157,7 +211,8 @@ public static class AdminPages
             var weekRead = codes.StatsAsync(DaysAgo(time, 7));
             var reportsRead = reports.ListAsync(DaysAgo(time, 7));
             var adminsRead = admins.ListAsync();
-            await Task.WhenAll(rowsRead, plansRead, statsRead, weekRead, reportsRead, adminsRead);
+            var attemptsRead = attempts.LatestAsync(7);
+            await Task.WhenAll(rowsRead, plansRead, statsRead, weekRead, reportsRead, adminsRead, attemptsRead);
             var rows = rowsRead.Result;
             return await Show<AdminHome>(context, new
             {
@@ -167,6 +222,7 @@ public static class AdminPages
                 Stats = statsRead.Result,
                 WeekStats = weekRead.Result,
                 RecentReports = reportsRead.Result.Count,
+                FailedPayments = attemptsRead.Result.Count(a => a.IsProblem),
                 Admins = adminsRead.Result,
             });
         });
@@ -370,7 +426,7 @@ public static class AdminPages
         admin.MapGet("/subscriptions/{identity}", async (HttpContext context, string identity, PlanGrantStore grants,
             AddOnStore addOns, PlanStore plans, SubscriptionService subscriptions, VerificationService verifications,
             PlanHosts hosts, TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments,
-            BillingStore billing, string? tab, string? all) =>
+            BillingStore billing, PaymentAttempts attempts, string? tab, string? all) =>
         {
             if (DomainNames.Normalize(identity) is not { } found)
             {
@@ -378,7 +434,7 @@ public static class AdminPages
             }
             return await Show<AdminSubscription>(context,
                 await SubscriptionPageAsync(found, grants, addOns, plans, subscriptions, verifications, hosts, time,
-                    planService, savedCards, payments, billing, AdminSubscriptionTabs.Of(tab), all));
+                    planService, savedCards, payments, billing, attempts, AdminSubscriptionTabs.Of(tab), all));
         });
 
         // End the subscription it pays for now, as if its grace were over: its members go to the free plan
@@ -478,10 +534,15 @@ public static class AdminPages
         // Payments: what needs a person (paid but not applied, paid twice), and refunds
         //
 
-        admin.MapGet("/payments", async (HttpContext context, PaymentStore payments) =>
+        admin.MapGet("/payments", async (HttpContext context, PaymentStore payments, PaymentAttempts attempts, string? show, int? days) =>
         {
             var (open, resolved) = await payments.AlertsAsync(20);
-            return await Show<AdminPayments>(context, new { Open = open, Resolved = resolved });
+            var period = days is 7 or 90 ? days.Value : 30;
+            return await Show<AdminPayments>(context, new
+            {
+                Open = open, Resolved = resolved, Show = show is "failed" or "nowhere" ? show : "all", Days = period,
+                Attempts = await attempts.LatestAsync(period),
+            });
         });
 
         // Give a payment's money back in full; the plan it paid for stays as it is
@@ -977,7 +1038,224 @@ public static class AdminPages
                 Days = days,
             });
         });
+
+        admin.MapPost("/reports/{id:long}/delete", async (HttpContext context, long id, IFormCollection form, ReportStore reports) =>
+        {
+            // Back to the period they were looking at
+            var list = int.TryParse(form["days"], out var days) && days > 0 ? $"{Root}/reports?days={days}" : $"{Root}/reports";
+            if (!await reports.DeleteAsync(id))
+            {
+                return Back(list, error: $"There is no report #{id} any more.");
+            }
+            Log(context, "deleted report {Id}", id);
+            return Back(list, done: $"Report #{id} is deleted.");
+        });
+
+        //
+        // Sign-up guard
+        //
+
+        admin.MapGet("/signup-guard", async (HttpContext context, SignupGuardService guard) =>
+            await ShowGuardAsync(context, guard));
+
+        admin.MapPost("/signup-guard", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            var typed = SignupGuardForm.From(form);
+            try
+            {
+                var changes = await guard.ChangeSettingsAsync(typed.Apply, Who(context));
+                return Back($"{Root}/signup-guard", done: changes.Count == 0 ? "Nothing changed." : "Limits saved.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return await ShowGuardAsync(context, guard, typed, e.Message);
+            }
+        }).WithMetadata(new RequestSizeLimitAttribute(GuardFormLimit));
+
+        admin.MapPost("/signup-guard/mode", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            var on = form["mode"] == "on";
+            try
+            {
+                await guard.ChangeSettingsAsync(s => s with { Mode = on ? GuardMode.On : GuardMode.WatchOnly }, Who(context));
+                return Back($"{Root}/signup-guard", done: GuardSettingNames.Refusing(on));
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
+        admin.MapPost("/signup-guard/code", async (HttpContext context, IFormCollection form, SignupGuardService guard,
+            PlanStore plans) =>
+        {
+            var required = form["required"] != "false";
+            if (!required && await plans.GetAsync(SitePages.FreePlanId) == null)
+            {
+                return Back($"{Root}/signup-guard",
+                    error: $"Make a plan with the Id '{SitePages.FreePlanId}' first: it is what people without a code start on.");
+            }
+            try
+            {
+                await guard.SetCodeRequiredAsync(form["server"], required, Who(context));
+                return Back($"{Root}/signup-guard", done: required
+                    ? "Signing up there takes an invitation code."
+                    : "People can sign up there without an invitation code.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
+        admin.MapPost("/signup-guard/reset", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            try
+            {
+                await guard.ResetLimitAsync(form["limit"], Who(context));
+                return Back($"{Root}/signup-guard", done: "That limit counts from zero again.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
+        admin.MapPost("/signup-guard/clear", async (HttpContext context, IFormCollection form, SignupGuardService guard) =>
+        {
+            try
+            {
+                var cleared = await guard.ClearAddressesAsync(form["addresses"], Who(context));
+                return Back($"{Root}/signup-guard", done: cleared == 0
+                    ? "Nothing was counted from there."
+                    : $"Cleared: {cleared} sign-up{(cleared == 1 ? "" : "s")} from there no longer count{(cleared == 1 ? "s" : "")}.");
+            }
+            catch (InvalidGuardInputException e)
+            {
+                return Back($"{Root}/signup-guard", error: e.Message);
+            }
+        });
+
+        //
+        // Chat alerts: the sign-up guard's alerts and the news, in a chat group
+        //
+
+        // Where the page was, under the sign-up guard: bookmarks, and a sign-in begun before the move
+        admin.MapGet("/signup-guard/chat", (HttpContext context) =>
+            Results.Redirect(ChatAlertsApp.Path + context.Request.QueryString));
+        admin.MapGet("/signup-guard/chat/callback", (HttpContext context) =>
+            Results.Redirect($"{ChatAlertsApp.Path}/callback{context.Request.QueryString}"));
+
+        admin.MapGet("/chat", async (HttpContext context, ChatAlerts chat, bool? choose) =>
+        {
+            var status = await chat.StatusAsync();
+            List<ChatGroup>? groups = null;
+            string? error = null;
+            if (status != null && (status.GroupId == null || choose == true))
+            {
+                try
+                {
+                    groups = await chat.GroupsAsync(context.RequestAborted);
+                }
+                catch (ChatException e)
+                {
+                    error = e.Message;
+                }
+            }
+            return await Show<AdminChatAlerts>(context, new { Status = status, Groups = groups, Hidden = await chat.HiddenAsync() }, error);
+        });
+
+        admin.MapPost("/chat/connect", async (HttpContext context, IFormCollection form, YouAuthLogin login,
+            UpgradeOptions options, IdentityPing ping) =>
+        {
+            if (DomainNames.Normalize(form["identity"]) is not { } identity)
+            {
+                return Back(ChatAlertsApp.Path, error: $"'{form["identity"]}' is not a Homebase identity.");
+            }
+            if (await ping.ProblemAsync(identity, context.RequestAborted) is { } problem)
+            {
+                return Back(ChatAlertsApp.Path, error: problem);
+            }
+            return Results.Redirect(await login.BeginAppAsync(identity, ChatAlertsApp.For(options)));
+        });
+
+        // Only for an admin, as every page here, and only for a login one of them began
+        admin.MapGet("/chat/callback", async (HttpContext context, string? state,
+            [FromQuery(Name = "public_key")] string? publicKey, string? salt, string? error,
+            [FromQuery(Name = "error_description")] string? errorDescription, YouAuthLogin login, ChatAlerts chat) =>
+        {
+            var result = await login.CompleteAppAsync(state, publicKey, salt, error, errorDescription);
+            if (result.Error != null)
+            {
+                return Back(ChatAlertsApp.Path, error: result.Error);
+            }
+            await chat.ConnectAsync(new ChatCredentials(result.Identity!, result.Token!, result.SharedSecret!), Who(context));
+            Log(context, "connected {Identity} for the sign-up guard's chat alerts", result.Identity);
+            return Back(ChatAlertsApp.Path, done: $"{result.Identity} is connected.");
+        });
+
+        MapChat("group", async (context, form, chat) =>
+        {
+            if (!Guid.TryParse(form["group"], out var id))
+            {
+                throw new ChatException("Choose a chat group.");
+            }
+            var group = await chat.ChooseGroupAsync(id, context.RequestAborted);
+            Log(context, "chose the chat group {Group} for the sign-up guard's alerts", group.Id);
+            return $"Alerts go to {group.Name}.";
+        });
+        MapChat("choices", async (context, form, chat) =>
+        {
+            await chat.ShowOnlyAsync([.. form["show"].OfType<string>()]);
+            Log(context, "changed what is posted to the chat group");
+            return "Saved.";
+        });
+        MapChat("test", async (context, _, chat) =>
+        {
+            var refused = await chat.SendTestAsync(context.RequestAborted);
+            Log(context, "sent a test message to the sign-up guard's chat group");
+            return refused.Length == 0 ? "Test message sent." : $"Test message sent, but not to {string.Join(", ", refused)}.";
+        });
+        MapChat("enabled", async (context, form, chat) =>
+        {
+            var on = form["enabled"] == "true";
+            await chat.SetEnabledAsync(on);
+            Log(context, "turned the sign-up guard's chat alerts {On}", on ? "on" : "off");
+            return on ? "Alerts are posted to the chat group." : "Alerts go to the log only.";
+        });
+        MapChat("disconnect", async (context, _, chat) =>
+        {
+            await chat.DisconnectAsync();
+            Log(context, "disconnected the sign-up guard's chat alerts");
+            return $"Disconnected. Its owner can now remove {ChatAlertsApp.Name} at the identity.";
+        });
+
+        // A change to the chat alerts, which says what it did
+        void MapChat(string path, Func<HttpContext, IFormCollection, ChatAlerts, Task<string>> change) =>
+            admin.MapPost($"/chat/{path}", async (HttpContext context, IFormCollection form, ChatAlerts chat) =>
+            {
+                try
+                {
+                    return Back(ChatAlertsApp.Path, done: await change(context, form, chat));
+                }
+                catch (ChatException e)
+                {
+                    return Back(ChatAlertsApp.Path, error: e.Message);
+                }
+            });
     }
+
+    private static async Task<IResult> ShowGuardAsync(HttpContext context, SignupGuardService guard,
+        SignupGuardForm? typed = null, string? error = null) =>
+        await Show<AdminSignupGuard>(context, new
+        {
+            Settings = await guard.GetSettingsAsync(),
+            Use = await guard.UseOfLimitsAsync(),
+            Changes = await guard.ChangesAsync(),
+            Servers = context.RequestServices.GetRequiredService<PlanHosts>().Hosts.Union(await guard.ServersAsync()).Order().ToList(),
+            Chat = await context.RequestServices.GetRequiredService<ChatAlerts>().StatusAsync(),
+            Typed = typed,
+        }, error, error == null ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest);
 
     //
 
@@ -991,6 +1269,11 @@ public static class AdminPages
         if (await plans.GetAsync(id) is not { } plan)
         {
             return (false, null);
+        }
+        if (plan.IsTheFreePlan)
+        {
+            return (true, $"Plan {plan.Id} is what people without an invitation code start on, and go back to when a paid " +
+                          "plan runs out. Change what it offers instead");
         }
 
         var codesUsing = await codes.CountWithPlanAsync(plan.Id);
@@ -1051,13 +1334,14 @@ public static class AdminPages
     private static async Task<object> SubscriptionPageAsync(string identity, PlanGrantStore grants, AddOnStore addOns,
         PlanStore plans, SubscriptionService subscriptions, VerificationService verifications, PlanHosts hosts,
         TimeProvider time, PlanService planService, SavedCards savedCards, PaymentStore payments, BillingStore billing,
-        string tab, string? showAll)
+        PaymentAttempts attempts, string tab, string? showAll)
     {
         // Asked of Mollie while the rest is gathered, and so are its payments and billing details
         var savedCard = savedCards.LookUpAsync(identity, HostPatience);
         var alertsTask = payments.AlertsAsync(0);
         var paymentsTask = payments.OfIdentityAsync(identity);
         var refundsTask = payments.RefundsAsync(identity);
+        var checksTask = attempts.ChecksOfAsync(identity);
         var billingTask = billing.ForAsync(identity);
         var history = await grants.ListAsync(identity, null);
         var all = await addOns.ListAsync(identity);
@@ -1095,6 +1379,7 @@ public static class AdminPages
             Verification = await verifications.ForAsync(identity),
             SavedCard = await savedCard,
             Payments = await paymentsTask,
+            CardChecks = await checksTask,
             Refunds = await refundsTask,
             Billing = await billingTask,
             // Payments of its that need a person, for the attention box

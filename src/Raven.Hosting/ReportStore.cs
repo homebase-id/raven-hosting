@@ -102,6 +102,16 @@ public class ReportStore
         return reports;
     }
 
+    /// <summary>Deletes the report for good; false when there is none by that number</summary>
+    public async Task<bool> DeleteAsync(long id)
+    {
+        await using var connection = Open();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM content_reports WHERE id = @id;";
+        command.Parameters.AddWithValue("@id", id);
+        return await command.ExecuteNonQueryAsync() == 1;
+    }
+
     //
 
     private SqliteConnection Open()

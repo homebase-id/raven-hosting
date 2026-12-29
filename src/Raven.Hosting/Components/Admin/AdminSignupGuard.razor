@@ -1,0 +1,193 @@
+@using Homebase.SignupGuard
+@using Homebase.SignupGuard.Chat
+@* The sign-up guard: whether it refuses anyone, its limits and how near each is, and who changed what *@
+<AdminLayout Admin="Admin" Title="Sign-up guard" Section="signup-guard">
+    <p class="mb-6 text-sm text-muted">Limits how many identities can be created, so nobody can mass-create junk ones. The two caps count everyone; the others stop one person from using up the caps.</p>
+    <section class="panel">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <p class="font-heading text-xl font-bold">Refusing sign-ups: <span class="@(On ? "text-green" : "text-amber-700")">@(On ? "on" : "off")</span></p>
+                <p class="mt-1 text-sm text-muted">
+                    @(On
+                        ? "Anyone over a limit below is turned away."
+                        : "Nobody is turned away. Sign-ups are still counted against the limits, and the alerts still go out, so you can see what it would refuse.")
+                </p>
+                @if (!On && !Settings.Limits.AllSet)
+                {
+                    <p class="mt-1 text-sm text-muted">To turn it on, first set and save every limit below.</p>
+                }
+            </div>
+            <form method="post" action="@($"{AdminPages.Root}/signup-guard/mode")" onsubmit="@Confirm">
+                <Csrf Admin="Admin" />
+                <input type="hidden" name="mode" value="@(On ? "watch" : "on")">
+                <button type="submit" role="switch" aria-checked="@(On ? "true" : "false")" aria-label="Refuse sign-ups over a limit"
+                        class="flex h-8 w-14 cursor-pointer items-center rounded-full p-1 @(On ? "justify-end bg-green" : "justify-start bg-muted")">
+                    <span class="size-6 rounded-full bg-white"></span>
+                </button>
+            </form>
+        </div>
+    </section>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">Invitation code required</h2>
+        <p class="mb-4 text-sm text-muted">Where this is off, people can sign up without a code. They start on the <a class="link" href="@AdminPages.PlanUrl(SitePages.FreePlanId)">free plan</a>, with what it offers then. A code they do enter must still be valid.</p>
+        @if (!On && Settings.CodeOptionalServers.Count > 0)
+        {
+            <p class="mb-4 text-sm text-amber-700">Refusing sign-ups is off (at the top of this page), so where the code is optional nothing stops someone creating identities in bulk.</p>
+        }
+        @foreach (var server in Servers)
+        {
+            var required = !Settings.CodeOptionalServers.Contains(server);
+            <div class="flex flex-wrap items-center justify-between gap-4 border-t border-line py-3">
+                <p>@server <span class="block text-sm text-muted">@(required ? "Code required" : "Code optional")</span></p>
+                <form method="post" action="@($"{AdminPages.Root}/signup-guard/code")" onsubmit="@(required ? ConfirmOptional : null)">
+                    <Csrf Admin="Admin" />
+                    <input type="hidden" name="server" value="@server">
+                    <input type="hidden" name="required" value="@(required ? "false" : "true")">
+                    <button type="submit" role="switch" aria-checked="@(required ? "true" : "false")" aria-label="Invitation code required on @server"
+                            class="flex h-8 w-14 cursor-pointer items-center rounded-full p-1 @(required ? "justify-end bg-green" : "justify-start bg-muted")">
+                        <span class="size-6 rounded-full bg-white"></span>
+                    </button>
+                </form>
+            </div>
+        }
+    </section>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">Limits</h2>
+        <form method="post" action="@($"{AdminPages.Root}/signup-guard")">
+            <Csrf Admin="Admin" />
+            @foreach (var (name, value) in Was.Limits)
+            {
+                <input type="hidden" name="@(SignupGuardForm.WasPrefix + name)" value="@value">
+            }
+            <input type="hidden" name="@(SignupGuardForm.WasPrefix + "trusted_ips")" value="@Was.Trusted">
+            <input type="hidden" name="@(SignupGuardForm.WasPrefix + "uncounted_servers")" value="@Was.Uncounted">
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr><th>Limit</th><th>Most</th><th>Now</th><th>@(On ? "Refused" : "Would have refused") in 24 hours</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var (field, value) in Fields)
+                        {
+                            var use = Use.FirstOrDefault(u => u.Name == field);
+                            <tr>
+                                <td><label for="@field" class="font-semibold">@GuardSettingNames.Name(field)</label>
+                                    <span class="block text-xs text-muted">@GuardSettingNames.Description(field)</span></td>
+                                <td><input class="input" id="@field" name="@field" type="number" min="1" inputmode="numeric" required="@On" value="@value"></td>
+                                <td>@(use?.Used ?? 0)@if (use?.Busiest != null) {<span class="text-xs text-muted"> busiest: @use.Busiest</span>}</td>
+                                <td>@(use?.OverInLastDay ?? 0)</td>
+                                <td><button type="submit" form="resets" name="limit" value="@field" class="btn btn-secondary"
+                                            aria-label="Reset the count of @GuardSettingNames.Name(field)" onclick="return confirm('Count from zero again, for everyone? As many can sign up again as this limit allows.')">Reset</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <label class="field mt-6">
+                Trusted IP addresses
+                <textarea class="input" name="trusted_ips" rows="3" spellcheck="false" placeholder="203.0.113.0/24">@Shown.Trusted</textarea>
+                <span class="field-hint">One address or range a line, for events and offices. They skip the per-address, subnet and provider limits, never the two caps.</span>
+            </label>
+            <label class="field mt-4">
+                Test servers
+                <textarea class="input" name="uncounted_servers" rows="2" spellcheck="false" placeholder="provisioning.example.com">@Shown.Uncounted</textarea>
+                <span class="field-hint">Provisioning domains, one a line. Their sign-ups are never refused or counted.</span>
+            </label>
+            <button type="submit" class="btn mt-4">Save</button>
+        </form>
+        @* The reset buttons' own form: in the one above, Enter in a field would press the first of them *@
+        <form id="resets" method="post" action="@($"{AdminPages.Root}/signup-guard/reset")">
+            <Csrf Admin="Admin" />
+        </form>
+    </section>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">Clear an address</h2>
+        <form method="post" action="@($"{AdminPages.Root}/signup-guard/clear")">
+            <Csrf Admin="Admin" />
+            <label class="field">
+                IP address or range
+                <input class="input" name="addresses" required spellcheck="false" autocomplete="off" placeholder="203.0.113.0/24">
+                <span class="field-hint">Its sign-ups so far stop counting towards the per-address, subnet and provider limits. They still count towards the two caps, and new ones count again.</span>
+            </label>
+            <button type="submit" class="btn mt-4">Clear</button>
+        </form>
+    </section>
+
+    <section class="panel mt-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <h2 class="panel-title">Chat alerts</h2>
+                <p class="text-sm text-muted">
+                    @(Chat is not { Enabled: true }
+                        ? "Off: alerts go to the log only."
+                        : (Chat.LastError ?? Chat.CheckError) is { } error
+                            ? $"The last alert or check failed: {error}"
+                            : $"Posted to {Chat.GroupName} by {Chat.Identity}.")
+                </p>
+            </div>
+            <a class="btn btn-secondary" href="@ChatAlertsApp.Path">@(Chat == null ? "Set up" : "Manage")</a>
+        </div>
+    </section>
+
+    <section class="panel mt-6">
+        <h2 class="panel-title">Changes</h2>
+        @if (Changes.Count == 0)
+        {
+            <p class="text-sm text-muted">None yet.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th>When</th><th>Who</th><th>What</th><th>From</th><th>To</th></tr></thead>
+                    <tbody>
+                        @foreach (var change in Changes)
+                        {
+                            <tr>
+                                <td>@AdminForm.When(change.ChangedAt)</td>
+                                <td>@change.ChangedBy</td>
+                                <td>@GuardSettingNames.Change(change.Setting)</td>
+                                <td class="whitespace-pre-line">@change.OldValue</td>
+                                <td class="whitespace-pre-line">@change.NewValue</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</AdminLayout>
+
+@code {
+    [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
+    [Parameter, EditorRequired] public GuardSettings Settings { get; set; } = null!;
+    [Parameter] public List<LimitUse> Use { get; set; } = [];
+    [Parameter] public List<SettingChange> Changes { get; set; } = [];
+
+    [Parameter] public IReadOnlyList<string> Servers { get; set; } = [];
+
+    /// <summary>Where alerts are posted; null when no identity is connected</summary>
+    [Parameter] public ChatStatus? Chat { get; set; }
+
+    /// <summary>A refused form, to come back as it was sent; null shows the settings</summary>
+    [Parameter] public SignupGuardForm? Typed { get; set; }
+
+    private bool On => Settings.Mode == GuardMode.On;
+
+    // With a limit missing nothing is asked: it is refused, saying which
+    private string? Confirm =>
+        On ? "return confirm('Stop refusing sign-ups? Nothing will hold back junk ones.')"
+        : Settings.Limits.AllSet ? "return confirm('Start refusing sign-ups over a limit? The sign-up page must send passes already: without one, every sign-up is refused.')"
+        : null;
+    private string ConfirmOptional => On
+        ? "return confirm('Let people sign up there without an invitation code?')"
+        : "return confirm('Let people sign up there without an invitation code? Refusing sign-ups is off, so nothing will stop someone creating identities in bulk.')";
+    private SignupGuardForm Shown => Typed ?? SignupGuardForm.Of(Settings);
+    private SignupGuardForm Was => Typed?.Was ?? SignupGuardForm.Of(Settings);
+
+    private IEnumerable<(string Field, string? Value)> Fields =>
+        new GuardLimits().All.Select(l => (l.Name, Shown.Limits.GetValueOrDefault(l.Name)));
+}

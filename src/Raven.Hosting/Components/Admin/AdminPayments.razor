@@ -1,7 +1,7 @@
 @* Payments that need a person: Mollie took the money, but it was not applied, or it was paid twice. Refund one here
    (in full; the plan stays as it is), or mark it resolved once dealt with some other way *@
 <AdminLayout Admin="Admin" Title="Payments" Section="payments">
-    <p class="mb-6 text-sm text-muted">A payment lands here when Mollie took the money and the site could not use it: paid but not applied to a plan, or a second payment on the same checkout. Refunding gives it back in full and leaves the plan as it is.</p>
+    <p class="mb-6 text-sm text-muted">Under "Needs a person" are payments where Mollie took the money and the site could not use it: paid but not applied to a plan, or a second payment on the same checkout. Refunding gives it back in full and leaves the plan as it is.</p>
 
     <section class="panel">
         <h2 class="panel-title">Needs a person</h2>
@@ -45,6 +45,34 @@
         }
     </section>
 
+    <section class="panel mt-6" id="attempts">
+        <h2 class="panel-title">Recent attempts</h2>
+        <p class="mb-3 text-sm text-muted">Every try at paying by card, renewals and $0 card checks too. "Got nowhere" is a card form that was sent, but that Mollie made no payment for: give Mollie the Id under "At Mollie".</p>
+        <nav aria-label="Which attempts" class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            @foreach (var (key, label, count) in new[] { ("all", "All", Attempts.Count), ("failed", "Failed", Attempts.Count(a => a.IsProblem)), ("nowhere", "Got nowhere", Attempts.Count(IsNowhere)) })
+            {
+                <a class="@(key == Show ? "font-semibold text-ink" : "link")" aria-current="@(key == Show ? "page" : null)" href="@Url(key, Days)">@label (@count)</a>
+            }
+            <span class="text-muted">in the last</span>
+            @foreach (var days in new[] { 7, 30, 90 })
+            {
+                <a class="@(days == Days ? "font-semibold text-ink" : "link")" aria-current="@(days == Days ? "true" : null)" href="@Url(Show, days)">@days days</a>
+            }
+        </nav>
+        @if (Shown.Count == 0)
+        {
+            <p class="text-sm text-muted">None.</p>
+        }
+        else
+        {
+            <PaymentAttemptsTable Attempts="Shown.Take(Most)" />
+            @if (Shown.Count > Most)
+            {
+                <p class="mt-3 text-sm text-muted">The latest @Most of @Shown.Count.</p>
+            }
+        }
+    </section>
+
     @if (Resolved.Count > 0)
     {
         <section class="panel mt-6">
@@ -75,4 +103,16 @@
     [Parameter, EditorRequired] public AdminContext Admin { get; set; } = null!;
     [Parameter] public List<PaymentAlert> Open { get; set; } = [];
     [Parameter] public List<PaymentAlert> Resolved { get; set; } = [];
+    [Parameter] public List<PaymentAttempt> Attempts { get; set; } = [];
+
+    /// <summary>Which attempts: all, failed (those that got nowhere too) or nowhere</summary>
+    [Parameter] public string Show { get; set; } = "all";
+    [Parameter] public int Days { get; set; } = 30;
+
+    private const int Most = 200;
+
+    private List<PaymentAttempt> Shown => [.. Attempts.Where(a => Show == "all" || (Show == "failed" ? a.IsProblem : IsNowhere(a)))];
+
+    private static bool IsNowhere(PaymentAttempt attempt) => attempt.Result == AttemptResult.GotNowhere;
+    private static string Url(string show, int days) => $"{AdminPages.Root}/payments?show={show}&days={days}#attempts";
 }

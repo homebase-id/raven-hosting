@@ -108,6 +108,21 @@ public class UpgradePageTests
     }
 
     [Test]
+    public async Task TheCardFormTellsHowItFares()
+    {
+        await SignInAsync();
+        var page = await _browser.GetStringAsync("/upgrade/checkout?plan=veterans&months=12");
+        async Task<HttpStatusCode> TellAsync(string from, string what) =>
+            (await PostFormAsync(CardFormEvents.Path, page, ("page", from), ("event", what), ("problem", "4242 4242 4242 4242\nx"))).StatusCode;
+        Assert.That(await TellAsync("/upgrade/checkout/session", "submitted"), Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That(await TellAsync("/account/verify/session", "not-loaded"), Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That(await TellAsync("/account/verify/session", "other"), Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That(await TellAsync("/other", "submitted"), Is.EqualTo(HttpStatusCode.BadRequest));
+        Assert.That((await _browser.PostAsync(CardFormEvents.Path, new FormUrlEncodedContent([]))).StatusCode,
+            Is.EqualTo(HttpStatusCode.BadRequest), "not from one of our pages");
+    }
+
+    [Test]
     public async Task APlanTakenOffSaleLeavesTheCards()
     {
         await SetForSaleAsync("registered", false);
@@ -447,14 +462,8 @@ public class UpgradePageTests
         return html;
     }
 
-    private async Task<HttpResponseMessage> PostFormAsync(string path, string page, params (string Name, string Value)[] fields)
-    {
-        var token = Regex.Match(page, "name=\"(?<name>__RequestVerificationToken)\" value=\"(?<value>[^\"]+)\"");
-        Assert.That(token.Success, Is.True, "the page has an antiforgery token");
-        var form = fields.Select(f => new KeyValuePair<string, string>(f.Name, f.Value))
-            .Append(new(token.Groups["name"].Value, HttpUtility.HtmlDecode(token.Groups["value"].Value)));
-        return await _browser.PostAsync(path, new FormUrlEncodedContent(form));
-    }
+    private Task<HttpResponseMessage> PostFormAsync(string path, string page, params (string Name, string Value)[] fields) =>
+        _browser.PostFormAsync(path, page, fields);
 
     // The callback URL is on the service's own domain; the browser client is too
     private static string PathOf(string url) => new Uri(url).PathAndQuery;

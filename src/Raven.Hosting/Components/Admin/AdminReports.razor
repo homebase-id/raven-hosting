@@ -34,6 +34,12 @@
                         <dt class="font-semibold text-muted">Also</dt><dd class="whitespace-pre-line">@report.Additional</dd>
                     }
                 </dl>
+                <form method="post" action="@($"{AdminPages.Root}/reports/{report.Id}/delete")" class="mt-4 flex justify-end"
+                      onsubmit="return confirm('Delete report #@report.Id for good?')">
+                    <Csrf Admin="Admin" />
+                    <input type="hidden" name="days" value="@Days">
+                    <button type="submit" class="btn btn-small btn-danger" aria-label="Delete report #@report.Id">Delete</button>
+                </form>
             </article>
         }
     </div>

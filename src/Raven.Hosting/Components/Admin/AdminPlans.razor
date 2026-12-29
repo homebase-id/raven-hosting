@@ -11,6 +11,7 @@
             }
             else
             {
+                <FreePlanNote />
                 <div class="table-wrap">
                     <table class="table">
                         <thead>
@@ -26,6 +27,10 @@
                                     <td class="tabular-nums text-muted">@plan.SortOrder</td>
                                     <td>
                                         <a class="link" href="@AdminPages.PlanUrl(plan.Id)">@plan.Name</a>
+                                        @if (plan.IsTheFreePlan)
+                                        {
+                                            <StatusTag Text="Every free identity" Tone="warn" />
+                                        }
                                         <span class="block text-xs text-muted">@plan.Id</span>
                                     </td>
                                     <td class="whitespace-nowrap">@plan.Storage</td>

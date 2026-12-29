@@ -187,6 +187,7 @@ hosts are told. Where an identity's plan came from:
 | Grant source | | Until |
 |---|---|---|
 | `code` | signed up with an invitation code (when the host says who, on `/use`) | no end |
+| `signup` | signed up without a code: the free plan (Id `free`), with what it offers then | no end |
 | `admin` | an admin changed its plan; it comes off any subscription it was on | no end |
 | `purchase` | the owner, on a subscription they pay for | its term, then its grace |
 | `group` | a member of someone else's subscription, who joined it | its term, then its grace; or leaving's grace |
@@ -319,8 +320,10 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
   privacy policy also says what the [traffic](#traffic) counts keep.
 - **`/report`**: the report form for content that breaks the terms; `/report/content`, where identity hosts link
   (`Host:ReportContentUrl`), redirects to it. Reports are kept in the database (`content_reports`) and read with
-  `./raven.sh reports` (`GET /api/v1/reports?sinceDays=<n>`, create key) or on the admin pages' `/admin/reports`.
-  Each new one is mailed as a bare notice, if [report mail](#report-mail) is set up.
+  `./raven.sh reports` (`GET /api/v1/reports?sinceDays=<n>`, create key) or on the admin pages' `/admin/reports`,
+  where one can also be deleted for good.
+  New ones raise the [alert](#alerts) `abuse_report`, in the log and the chat group, and each is mailed as a bare notice, if
+  [report mail](#report-mail) is set up.
 
 **Create a free identity** goes to the visitor's region's sign-up host: the page carries the EU host and
 `wwwroot/assets/signup.js` picks by time zone, then language, in step with odin-js `detectRegion`. Every header
@@ -358,6 +361,19 @@ If Mollie refuses the session or its form cannot load, the page says so ("We cou
 no other card form. Not yet known: whether accounts may use it live, and whether its first payments save the card in
 USD. Mollie says its test mode is limited: there every card shows as Mastercard (its docs say so), and the expiry
 shown has not matched the one entered.
+
+**What went wrong is in the log:**
+
+- why Mollie says a card did not work (`insufficient_funds (...)`), with Mollie's payment and checkout session;
+- that the card form did not load, or was sent, as the page tells (`POST /upgrade/card-form-event`), never with anything of
+  the card. Mollie's form shows its own errors in its own frame, and tells the page none of them;
+- `got nowhere`: the form was sent, but two minutes later Mollie had made no payment at all. Usually the Mollie account
+  or its form is the cause: look the session up with Mollie. The chat group is told too (`payment_stuck`), once for
+  each payment and once an hour for each identity. One sent again after a payment on the same session failed is not noticed.
+
+**Admins see it** on **Payments** (`/admin/payments`), under Recent attempts: every purchase, renewal, card saved and $0 card
+check of the last 7, 30 or 90 days, how it came out and why not, with Mollie's Ids; all, those that failed, or those that got
+nowhere. Overview counts the failed ones of the last 7 days, and an identity's Billing tab lists its card checks.
 
 Renewals: once an invoice is due, the worker charges it to the saved card (a **recurring** payment), up to 3 times,
 a day apart; owners can also pay an open invoice on Billing (`/account/billing`), which charges the saved card the same way, or pay it
@@ -552,7 +568,8 @@ three groups:
   the subscription each has now; **Renewals**, paid subscriptions running out in 7, 30
   or 90 days or in their grace, with their owner, seats, auto-renew and any open invoice, and those moved back to
   free, with a CSV export; **Traffic**, the site's own page counts ([Traffic](#traffic)).
-- **Safety:** **Abuse reports**, filed on the site's `/report` page ("Report abuse").
+- **Safety:** **Abuse reports**, filed on the site's `/report` page ("Report abuse"); **Sign-up guard**, its limits and
+  whether it refuses anyone ([Sign-up guard](#sign-up-guard)).
 
 The overview shows how each group stands and the subscriptions that need a look. With Mollie on, a badge in the bar
 says **Mollie test mode** (no money moves) or **Mollie live**. **Checkout** (who may buy) is a
@@ -571,6 +588,120 @@ beta switch, not a tab: while it is closed, a strip under the menu says so and l
   an admin page's classes, run `./build-admin-css.sh` (it fetches Tailwind's standalone CLI, pinned and checksummed,
   into `.tools/`; no Node). CI fails when the committed stylesheet is not what the sources build
   (`./build-admin-css.sh --check`).
+
+## Sign-up guard
+
+Limits how many identities can be created, so nobody can mass-create junk ones. Its own library,
+`src/Homebase.SignupGuard`, which knows nothing of this service or the web. Creating an identity takes a **pass**, and
+only so many are given:
+
+| Limit | Counts | Over it |
+|---|---|---|
+| Daily and hourly cap | everyone, on every identity host | `busy` |
+| Address, in a day and in 30 days | one IP address; for IPv6 its /64 | `later` |
+| Subnet, in a day | `a.b.c.*`; for IPv6 the /48 | `busy` |
+| Network, in a day | one internet or hosting provider (AS number) | `busy` |
+
+- **Admins** set the limits on **Safety -> Sign-up guard** (`/admin/signup-guard`). There are no defaults. A new guard is
+  in **Watch only**: it counts and alerts but refuses nobody. It can be turned **On** once every limit is set. Trusted IP
+  addresses skip all but the caps; test servers' sign-ups are never refused or counted. Every change is kept with who
+  made it.
+- **Invitation codes** are required on every identity host until an admin turns that off for one, on the same page. Someone
+  without a code gets no plan, and no public page until they verify a card or have a plan with one; a code they do enter must
+  be valid. Turn the guard on first: without codes it is what holds back junk sign-ups.
+- **Windows roll:** the last 24 hours, not the calendar day. A pass counts from when it is given, used or not. It works
+  once, for one name, for an hour (7 days for someone's own domain).
+- **Networks** come from [iptoasn.com](https://iptoasn.com)'s list (public domain), fetched weekly and searched here: no
+  visitor's address is sent anywhere. Without the list that one limit is skipped.
+- **Where:** its own SQLite file, `RavenHosting__SignupGuardDatabasePath`, by default `signup-guard.db` beside the main
+  database. **Back it up too:** it holds the limits. If it is lost, the guard starts again in Watch only, with no chat connected. Its tables are
+  made and changed by the numbered list in `GuardDatabase.Migrations`; add to it, never edit one that has shipped.
+- **How long:** sign-up records, which hold IP addresses and emails, are deleted after 90 days, as are the names of new identities; only how
+  many there were is kept.
+
+### Resetting
+
+On the same page. **Reset** beside a limit starts its count again for everyone. **Clear an address** makes the sign-ups so far
+from one address or range stop counting towards the address, subnet and network limits, though not the two caps. Both are in
+the list of changes, the address for 90 days, and raise the alert `limit_reset`.
+
+### Alerts
+
+Each is a log line starting `SIGNUP_GUARD_ALERT`, whose event and field names do not change:
+
+`SIGNUP_GUARD_ALERT event=daily_cap_half count=250 cap=500 region=createme.eu.example:200,createme.na.example:50 top_network=AS64500:180`
+
+Events: `daily_cap_half`, `daily_cap_full`, `hourly_cap_half`, `hourly_cap_full`, `network_list_stale` (the list is over 90 days old, by its source), `not_configured`,
+`visitor_ip_private` (an identity host is sending its load balancer's address, not the visitor's), each at most once a day, the list's once a week
+(once an hour for the hourly cap; again after the cap is changed); and `mode_changed`, `limit_changed` and `limit_reset`,
+every time. `abuse_report` is for each report filed on `/report`: its number and where to read it, never what they wrote. After five
+in an hour comes an `abuse_reports_many`, at most once an hour, then nothing until some of them are an hour old.
+
+### Reports
+
+How it is going, for the same places as the alerts, but with the marker `SIGNUP_GUARD_REPORT`:
+
+- **`daily_summary`**, at 13:00 UTC: yesterday's new identities, the day before's, how many sign-ups were over a limit, and
+  whether all is well (`status=ok`, or `check` with the `problems`). **It is sent every day, so a day without one means
+  something is wrong.**
+- **`weekly_summary`**, on Mondays: the same for last week, with its busiest day.
+- **`milestone`:** 10, 25, 50, 100, 250, 500, 1000 and so on.
+
+Days are UTC days. An identity counts when `/use` answers `used`, with or without a pass, unless its server is a test server.
+
+### Chat alerts
+
+They can also be posted to a Homebase chat group, by an identity that is a member of it. An admin sets this up on
+**Safety -> Chat alerts** (`/admin/chat`):
+
+1. **Connect** the identity: its owner signs in there and allows the app **Raven Alerts**.
+2. Choose one of its groups, send a test message, and turn it on.
+
+- **What is posted** is chosen on that page, by kind and, for these three, by detail:
+  - **Each new identity** (`new_identity`): its name, plan, invitation code, who the code is from, and the server. It is told
+    five minutes after its invitation code or pass was used, so one that fails and is given back within that time is not. After 30 in
+    an hour comes a message that there are more, at most once an hour. The same goes for plans
+    and for cards.
+  - **Each plan bought** (`purchase`): who, the plan and the one before, the price and how it was paid. Renewals are not.
+  - **Each card verified** (`card_verified`): who a $0 card check verified. Never anything of the card. A buyer, who is
+    verified too, is told only as a plan bought.
+
+  These three name people, so they are not in the log like the alerts. When the chat identity cannot be reached they wait, and
+  are tried every 15 minutes for 6 hours.
+- **Use an identity made only for this.** The app can read all of that identity's chats, which it needs to see who is in
+  the group. Every other member has to be connected to it.
+- **It ends after a year**, however much it is used. From 30 days before, an alert (`chat_connection_ending`, weekly)
+  says to connect it again; that keeps the group.
+- **The log has every other alert too.** One that cannot be posted is tried three times, then logged as `event=chat_failed`
+  and shown on the page. It is not posted later. When an answer is lost it may be posted twice, rather than not at all.
+  Members the identity cannot send to are named on the page. While alerts are on, the connection is checked once a day.
+- **What is stored**, in the guard's database: the identity, the group's id and name, and the token and secret the
+  identity is called with, encrypted with this service's own keys. Removing Raven Alerts at the identity makes them
+  useless.
+- **Code:** `src/Homebase.SignupGuard/Chat`, which follows chat-kmp's message format and odin-core's V2 drive API; the
+  sign-in is `ChatAlertsApp` and `YouAuthLogin`. It works while the Chat drive is a Server Share drive, and has to change
+  with it when it becomes Private.
+
+To send alerts anywhere else, register another `IGuardAlertRecipient` in `Program.cs`.
+
+### API (`/api/v1/signup-guard`, signup key)
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /check` | `ip`, `server`, optional `passId` | `answer`: `pass`, `busy` or `later`; `pass` while they hold a good pass. Gives no pass, and counts only that someone was turned away. `codeRequired`: as `POST /invitation-code` says |
+| `POST /request` | `domain`, `ip`, `server`, optional `ownDomain`, `passId`, `cookieId`, `email`, `invitationCode` | `answer`, and with `pass` its `passId` and `expiresAt`. Sent again with a pass still good for the name, or from the same `ip` for the same name, gives the same one |
+| `POST /validate` | `passId`, `domain`, `server` | `valid`: the pass is good for that name. Uses nothing; asked before any DNS is made. In Watch only, and for a test server, always true |
+| `POST /use` | `passId`, `domain`, `server`, optional `withoutCode` | `used`. In Watch only, and for a test server, always true. With `withoutCode`, also the free plan they start on: `plan` with `planId`, `quotaBytes` and `publicWebPresence` |
+| `POST /undo-use` | `passId`, `domain`, `server`, and `withoutCode` as sent to `/use` | 204; the pass can be used again, up to 15 minutes past its usual time, and the plan `/use` started them on is taken back |
+| `POST /invitation-code` | `server` | `required`: whether signing up on that host takes an invitation code |
+
+A pass is good only for the `server` it was given for. One given over a limit while in Watch only stops working when the
+guard is turned on. Then the passes already given are judged again by the settings as they are now; when the trusted
+addresses or test servers change, only those of what joined or left the list. A pass used while the guard was
+on stays counted.
+
+`ip` is the visitor's address and `server` the identity host's provisioning domain. A `passId` is a secret: whoever has it
+can use the pass.
 
 ## Traffic
 
@@ -596,6 +727,8 @@ more than 10,000 waiting, new ones are dropped and logged; a failed write is log
 
 | Key | Value |
 |---|---|
+| `RavenHosting__SignupGuardDatabasePath` | optional; the [sign-up guard](#sign-up-guard). Defaults to `signup-guard.db` beside the database |
+| `RavenHosting__NetworkListUrl` | optional; the sign-up guard's network list. Defaults to iptoasn.com's; empty: none, and no network limit |
 | `RavenHosting__DatabasePath` | required; e.g. `/data/invitation-codes.db`, on a persistent volume |
 | `RavenHosting__AnalyticsDatabasePath` | optional; the [traffic](#traffic) counts. Defaults to `analytics.db` beside the database |
 | `RavenHosting__SignupApiKey` | required; the signup key, for the identity hosts |
@@ -613,7 +746,8 @@ more than 10,000 waiting, new ones are dropped and logged; a failed write is log
 | `RavenHosting__Mollie__ApiKey` | optional, secret; a Mollie `test_` or `live_` API key. Neither Mollie setting: [payments](#payments) are off and the checkout is a test one; only one: startup fails |
 | `RavenHosting__Mollie__ProfileId` | required with the key; the website profile's `pfl_` Id, public |
 
-SQLite means **one instance**, and the database file should be backed up (the analytics file need not be).
+SQLite means **one instance**, and the database file and the sign-up guard's should be backed up (the analytics file need
+not be).
 
 Against junk traffic: a request without the right key is refused before its body is read, a body over 4 KB
 is a 413, and each client IP gets `RequestsPerMinutePerIp`. The client IP comes from Caddy's `X-Forwarded-For`,

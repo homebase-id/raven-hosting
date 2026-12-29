@@ -2,6 +2,8 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
+using Homebase.SignupGuard;
+using Homebase.SignupGuard.Chat;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -55,6 +57,34 @@ var analyticsDatabasePath = builder.Configuration["RavenHosting:AnalyticsDatabas
 builder.Services.AddSingleton(new AnalyticsStore(analyticsDatabasePath));
 builder.Services.AddSingleton<Analytics>();
 builder.Services.AddHostedService<AnalyticsWorker>();
+// The sign-up guard, in its own file beside the main one unless said otherwise (README, "Sign-up guard")
+var signupGuardDatabasePath = builder.Configuration["RavenHosting:SignupGuardDatabasePath"] is { Length: > 0 } guardPath
+    ? guardPath
+    : Path.Combine(Path.GetDirectoryName(databasePath) ?? "", "signup-guard.db");
+// Its alerts always go to the log, and to every IGuardAlertRecipient: the chat group an admin connected, if any
+builder.Services.AddSingleton<IChatSecrets, ChatSecrets>();
+builder.Services.AddSingleton(services => new ChatAlerts(signupGuardDatabasePath,
+    services.GetRequiredService<IHttpClientFactory>().CreateClient(ChatSecrets.HttpClientName),
+    services.GetRequiredService<IChatSecrets>(), services.GetRequiredService<TimeProvider>(),
+    services.GetRequiredService<ILogger<ChatAlerts>>()));
+builder.Services.AddSingleton<IGuardAlertRecipient>(services => services.GetRequiredService<ChatAlerts>());
+builder.Services.AddHttpClient(ChatSecrets.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15))
+    // Kept for as long as the service runs, so it looks the identity's address up again by itself
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        AllowAutoRedirect = false,
+    })
+    .SetHandlerLifetime(Timeout.InfiniteTimeSpan);
+builder.Services.AddSingleton(services => new SignupGuardService(signupGuardDatabasePath,
+    services.GetRequiredService<TimeProvider>(), services.GetRequiredService<ILogger<SignupGuardService>>(),
+    services.GetServices<IGuardAlertRecipient>()));
+var networkListUrl = builder.Configuration["RavenHosting:NetworkListUrl"] ?? NetworkListOptions.DefaultUrl;
+builder.Services.AddSingleton(new NetworkListOptions(
+    Path.Combine(Path.GetDirectoryName(signupGuardDatabasePath) ?? "", "ip2asn-combined.tsv.gz"),
+    networkListUrl == "" ? null : new Uri(networkListUrl)));
+builder.Services.AddHostedService<SignupGuardWorker>();
+builder.Services.AddHttpClient(SignupGuardWorker.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(5));
 builder.Services.AddHttpClient(PlanService.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
 
 // The upgrade page: YouAuth logins in progress and the keys sealing them and its session cookie, in the database
@@ -68,10 +98,17 @@ builder.Services.AddSingleton<YouAuthLogin>();
 builder.Services.AddSingleton<UpgradeSession>();
 builder.Services.AddSingleton<PublicProfiles>();
 builder.Services.AddHttpClient(YouAuthLogin.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddSingleton<IdentityPing>();
+IdentityPing.AddHttpClient(builder.Services);
 // A notice of each new report, by SMTP2GO; off without RavenHosting:ReportMail (README, "Report mail")
 var reportMailOptions = ReportMailOptions.FromConfiguration(builder.Configuration, upgradeOptions);
 builder.Services.AddSingleton(reportMailOptions);
 builder.Services.AddSingleton<ReportMailer>();
+builder.Services.AddSingleton<ReportAlerts>();
+builder.Services.AddSingleton<PerIdentity>();
+builder.Services.AddSingleton<ChatNews>();
+builder.Services.AddSingleton<PaymentAttempts>();
+builder.Services.AddHostedService<ChatNewsWorker>();
 builder.Services.AddHttpClient(ReportMailer.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
 // Card payments by Mollie; off without RavenHosting:Mollie, and the checkout is the test one (README, "Payments")
 var mollieOptions = MollieOptions.FromConfiguration(builder.Configuration);
@@ -107,9 +144,15 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, IPAddress>(context =>
-        RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress ?? IPAddress.None,
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = requestsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    // The sign-up guard's calls with their key are not held to it: every visitor comes from their identity host's address,
+    // so one busy visitor would stop everyone's sign-ups there
+    var signupKey = new ApiKey(signupApiKey);
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        context.Request.Path.StartsWithSegments(SignupGuardApi.Root) &&
+        signupKey.Matches(context.Request.Headers[InvitationCodeApi.ApiKeyHeader].ToString())
+            ? RateLimitPartition.GetNoLimiter("identity hosts")
+            : RateLimitPartition.GetFixedWindowLimiter($"{context.Connection.RemoteIpAddress}",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = requestsPerMinute, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();
@@ -157,7 +200,9 @@ UpgradePage.Map(app);
 SitePages.Map(app);
 AccountPages.Map(app);
 VerifyPages.Map(app);
+CardFormEvents.Map(app);
 AdminPages.Map(app);
+SignupGuardApi.Map(app, new ApiKey(signupApiKey));
 
 // The reports filed on the site's report page, newest first
 app.MapGet(ReportApi.Root, async (int? sinceDays) =>
@@ -185,7 +230,8 @@ signup.MapPost("/validate", async (CodeRequest request) =>
 // says who is signing up (identity) has them kept on the use, for the channel pages, and starts their subscription
 // here: a free one of the code's plan, with no end, set on the host by the grant worker once the identity is there.
 // Hosts that do not say leave it to the host alone.
-signup.MapPost("/use", async (CodeRequest request, ILogger<Program> logger, TimeProvider time) =>
+signup.MapPost("/use", async (CodeRequest request, ChatNews news, ILogger<Program> logger, TimeProvider time,
+    CancellationToken aborted) =>
 {
     var identity = DomainNames.Normalize(request.Identity);
     var code = await store.TryUseAsync(request.Code, identity);
@@ -203,23 +249,29 @@ signup.MapPost("/use", async (CodeRequest request, ILogger<Program> logger, Time
 
     if (plan != null && identity != null)
     {
-        // Never in the way of the signup: the use is taken whatever happens here
-        try
-        {
-            await grantStore.CreateAsync(identity, plan, PlanGrantSource.Code, $"code:{code.Code}:{Guid.NewGuid():N}",
-                null, time.GetUtcNow().ToUnixTimeMilliseconds(), note: $"Signed up with code {code.Code}");
-        }
-        catch (Exception e) when (e is InvalidInvitationCodeRequestException or Microsoft.Data.Sqlite.SqliteException)
-        {
-            logger.LogWarning(e, "Could not start {identity}'s subscription from code {code}", identity, code.Code);
-        }
+        await grantStore.TryStartSignupAsync(identity, plan, code.Code, time.GetUtcNow().ToUnixTimeMilliseconds(), logger);
+    }
+    // A host that stopped waiting has refused the sign-up
+    if (identity != null && !aborted.IsCancellationRequested)
+    {
+        await news.SignedUpAsync(identity, code, plan);
     }
     return new UseResponse(true, UsedInvitationCode.From(code, plan));
 });
 
-signup.MapPost("/undo-use", async (CodeRequest request) =>
+signup.MapPost("/undo-use", async (CodeRequest request, ChatNews news) =>
 {
-    await store.UndoUseAsync(request.Code);
+    var named = DomainNames.Normalize(request.Identity);
+    var usedBy = await store.UndoUseAsync(request.Code, named);
+    if ((named ?? usedBy) is { } identity && InvitationCodeFormat.Normalize(request.Code) is { } code)
+    {
+        // Only when the host says whose signup failed: the latest use can be someone else's, who keeps their plan
+        if (named != null)
+        {
+            await grantStore.UndoSignupAsync(named, InvitationCodeFormat.Display(code));
+        }
+        await news.SignupFailedAsync(code, identity);
+    }
     return Results.NoContent();
 });
 
@@ -400,7 +452,8 @@ string Required(string key)
     return string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException($"{key} is not configured") : value;
 }
 
-/// <param name="Identity">On /use, who is signing up with it, if the host says: starts their subscription here</param>
+/// <param name="Identity">Who is signing up with it, if the host says: on /use it starts their subscription here, on
+/// /undo-use it says whose sign-up failed</param>
 public record CodeRequest(string? Code, string? Identity = null);
 // EnablePublicWebPresence is optional and on by default: identity hosts from odin-core #1974 ignore it and take
 // public web presence from the plan. It is still stored and sent for hosts from before that.
@@ -503,7 +556,7 @@ internal static class InvitationCodeApi
         {
             return await next(context);
         }
-        catch (InvalidInvitationCodeRequestException e)
+        catch (Exception e) when (e is InvalidInvitationCodeRequestException or InvalidGuardInputException)
         {
             return Results.BadRequest(e.Message);
         }
