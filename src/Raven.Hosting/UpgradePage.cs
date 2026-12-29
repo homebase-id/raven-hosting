@@ -355,6 +355,7 @@ public static class UpgradePage
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
             }
 
+            var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
             return Show<ConfirmPage>(new
             {
                 Plan = chosen,
@@ -362,8 +363,8 @@ public static class UpgradePage
                 Now = located.Now,
                 CurrentPlanName = await PlanNameAsync(planStore, located.PlanId),
                 CanBuy = await purchaseAccess.CanBuyAsync(signedIn.Identity),
-                Owned = await subscriptions.OwnedByAsync(signedIn.Identity),
-                Group = await GroupPlace.OfAsync(subscriptions, signedIn.Identity),
+                Owned = owned,
+                Group = await GroupPlace.OfAsync(subscriptions, signedIn.Identity, owned),
             });
         });
 
@@ -965,11 +966,11 @@ public static class PlanRecommendation
             return [];
         }
         // Someone leaving a group plan has only their own share to replace
-        var onGroup = current?.IsGroup == true && group is not { IsLeaving: true };
+        var onGroup = group is { IsManager: true } || current?.IsGroup == true && group is not { IsLeaving: true };
         if (onGroup && now != null)
         {
             // Their host says only their own share of it: the next size up is from all of it
-            now = now with { QuotaBytes = current!.QuotaBytes + now.ExtraBytes };
+            now = now with { QuotaBytes = (group?.View.Subscription.PoolBytes ?? current!.QuotaBytes) + now.ExtraBytes };
         }
         return new[] { false, true }
             .Select(isGroup => (Plans: plans.Where(p => p.IsGroup == isGroup), IsTheirs: now != null && onGroup == isGroup))

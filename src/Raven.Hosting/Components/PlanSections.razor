@@ -83,7 +83,7 @@
     }
     else if (Identity != null || Registered.Count == 0)
     {
-        <p class="section-note">There are no plans for sale right now.</p>
+        <p class="section-note">There are no paid plans for sale right now.</p>
     }
 </div>
 
@@ -130,7 +130,7 @@
     // Which plans show first: those the address asks for, or else the family ones for someone who manages one
     private bool ForFamily => HttpContext?.Request.Query["for"].ToString() is { Length: > 0 } asked
         ? asked == "family"
-        : View.CurrentPlan?.IsGroup == true && View.Group is not { IsManager: false };
+        : View.Group?.IsManager ?? View.CurrentPlan?.IsGroup == true;
 
     private bool IsRecommended(Plan plan) => Recommended.Contains(plan);
 

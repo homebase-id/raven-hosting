@@ -179,8 +179,10 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
     {
         var current = all.FirstOrDefault(p => UpgradePage.SamePlan(p.Id, located.PlanId));
         var verify = await verifications.StateAsync(Identity!, located.Now);
-        var group = await GroupPlace.OfAsync(subscriptions, Identity!);
-        var pays = await subscriptions.OwnedByAsync(Identity!) is { Subscription.PriceCents: > 0 };
+        var owned = await subscriptions.OwnedByAsync(Identity!);
+        var group = await GroupPlace.OfAsync(subscriptions, Identity!, owned);
+        var pays = owned is { Subscription.PriceCents: > 0 };
+        var needsCard = verify is VerifyState.Offered or VerifyState.SharedPage;
         return this with
         {
             Now = located.Now,
@@ -189,9 +191,9 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
             Verified = await verifications.VerifiedAsync(Identity!, located.Now),
             // Someone who can take it: not while buying is closed to them, or once their verification was revoked. Nor someone
             // who pays for a plan, which it would replace, or has a share of someone else's
-            Register = verify is (VerifyState.Offered or VerifyState.HasPage or VerifyState.Verified) && !pays &&
+            Register = (needsCard || verify is VerifyState.HasPage or VerifyState.Verified) && !pays &&
                        group is not { IsLeaving: false }
-                ? WhyRegister(located.Now, current, group, needsCard: verify == VerifyState.Offered)
+                ? WhyRegister(located.Now, current, group, needsCard)
                 : null,
             Group = group,
         };
@@ -207,7 +209,8 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
             return null;
         }
         var bytes = leaving ? Free!.QuotaBytes : now.PlanQuotaBytes;
-        var plan = Plans.Where(p => p.IsFreeWithCard && p.QuotaBytes > bytes && PlanFit.Of(p, now).CanChoose)
+        var plan = Plans.Where(p => p.IsFreeWithCard && p.QuotaBytes > bytes && !UpgradePage.SamePlan(p.Id, now.PlanId) &&
+                                    PlanFit.Of(p, now).CanChoose)
             .MinBy(p => p.QuotaBytes);
         return plan == null ? null : new RegisterReason(plan, bytes!.Value,
             AddsPage: plan.PublicWebPresence && !(leaving ? Free!.PublicWebPresence : now.PublicWebPresence == true),
@@ -226,19 +229,23 @@ public record RegisterReason(Plan Plan, long FromBytes, bool AddsPage, bool Adds
 /// Someone's place on a group plan. The one who bought it manages it: they alone change it, pay for it, and name the people
 /// on it. Anyone else on it has a share, and buys only a plan of their own, which takes them off this one at once
 /// </summary>
-public record GroupPlace(SubscriptionView View, SubscriptionMember Member)
+/// <param name="Member">Their seat; null for a manager an admin moved to another plan, who manages it all the same</param>
+public record GroupPlace(SubscriptionView View, SubscriptionMember? Member)
 {
     public string Manager => View.Subscription.Owner;
-    public bool IsManager => Member.Identity == Manager;
+    public bool IsManager => Member == null || Member.Identity == Manager;
 
     /// <summary>Whether they are off it, and keep their share only for its grace</summary>
-    public bool IsLeaving => Member.IsLeaving;
+    public bool IsLeaving => !IsManager && Member!.IsLeaving;
 
     /// <summary>Whether they have a share of someone else's plan, and are staying on it</summary>
     public bool IsGuest => !IsManager && !IsLeaving;
 
-    public static async Task<GroupPlace?> OfAsync(SubscriptionService subscriptions, string identity) =>
-        await subscriptions.CoveringAsync(identity) is { View.Subscription.IsGroup: true } place
+    /// <param name="owned">The subscription they pay for, if any</param>
+    public static async Task<GroupPlace?> OfAsync(SubscriptionService subscriptions, string identity, SubscriptionView? owned) =>
+        owned is { Subscription.IsGroup: true }
+            ? new GroupPlace(owned, owned.Holding.FirstOrDefault(m => m.Identity == identity))
+            : await subscriptions.CoveringAsync(identity) is { View.Subscription.IsGroup: true } place
             ? new GroupPlace(place.View, place.Member)
             : null;
 }

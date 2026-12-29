@@ -13,6 +13,10 @@ public enum VerifyState
     /// <summary>They have a public page already, from their plan</summary>
     HasPage,
 
+    /// <summary>They have a public page, but only as long as they share someone else's group plan: nobody checked a card of
+    /// theirs, so they can verify, and must before a plan at $0</summary>
+    SharedPage,
+
     /// <summary>Their host has not said whether they have a public page</summary>
     Unknown,
     Offered,
@@ -50,6 +54,7 @@ public class VerificationService(
     PlanService plans,
     PlanGrantStore grants,
     PurchaseAccessStore access,
+    SubscriptionStore subscriptions,
     SavedCards savedCards,
     UpgradeOptions site,
     ChatNews news,
@@ -112,10 +117,24 @@ public class VerificationService(
         return now?.PublicWebPresence switch
         {
             null => VerifyState.Unknown,
-            true => VerifyState.HasPage,
+            true => addOn == null && await SharesPlanAsync(identity) ? VerifyState.SharedPage : VerifyState.HasPage,
             // Verified, but an admin took the page away
             false => verification != null ? VerifyState.Blocked : VerifyState.Offered,
         };
+    }
+
+    // Whether the plan they are on, or are leaving, is one someone else pays for
+    private async Task<bool> SharesPlanAsync(string identity)
+    {
+        foreach (var member in await subscriptions.MembershipsOfAsync(identity))
+        {
+            if ((member.Status == MemberStatus.Active || member.IsLeaving) &&
+                await subscriptions.GetAsync(member.SubscriptionId) is { IsActive: true } subscription)
+            {
+                return subscription.Owner != identity;
+            }
+        }
+        return false;
     }
 
     /// <summary>Whether they can get a public page by verifying</summary>
@@ -124,13 +143,13 @@ public class VerificationService(
 
     /// <summary>
     /// Whether they must verify before taking a plan at this price: one at $0, which would otherwise give a public page
-    /// with no card checked, even when the plan's other terms are paid. Not someone who has a page already; and one blocked, or whose
+    /// with no card checked, even when the plan's other terms are paid. Not someone who has a page already, of their own; and one blocked, or whose
     /// host does not say, does not get the plan either: the verify page tells them why
     /// </summary>
     /// <param name="now">What their host says they have; null when it was not asked or could not say</param>
     public async Task<bool> MustVerifyForAsync(PlanPrice price, string identity, IdentityOnHost? now) =>
         price.AmountCents == 0 &&
-        await StateAsync(identity, now) is (VerifyState.Offered or VerifyState.Blocked or VerifyState.Unknown);
+        await StateAsync(identity, now) is (VerifyState.Offered or VerifyState.SharedPage or VerifyState.Blocked or VerifyState.Unknown);
 
     /// <summary>
     /// How someone verified stands; null when they are not. Buying being closed to them does not hide it: they were
