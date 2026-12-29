@@ -1139,10 +1139,11 @@ main.frame {
  * :has() shows every price.
  */
 .term-toggle {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
   gap: 0.25rem;
   min-width: 0;
-  margin: 0 0 1.5rem;
+  margin: 0 auto 1.5rem;
   padding: 0.25rem;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -1234,6 +1235,7 @@ main.frame {
 .who-toggle {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 0.75rem;
   min-width: 0;
   margin: 0 0 1rem;
@@ -1243,12 +1245,12 @@ main.frame {
 
 .who-toggle label {
   position: relative;
-  padding: 0.85rem 1.9rem;
+  padding: 1.05rem 2.4rem;
   border: 1px solid var(--ember-deep);
   border-radius: 999px;
   background: var(--paper);
   color: var(--ember-deep);
-  font-size: 1.125rem;
+  font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
