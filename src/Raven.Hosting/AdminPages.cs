@@ -1269,7 +1269,7 @@ public static class AdminPages
                           "plan runs out. Change what it offers instead");
         }
 
-        if (plan.IsRegistered)
+        if (plan.HasRegisteredId)
         {
             return (true, $"Plan {plan.Id} is what people get when they verify. Change what it offers instead");
         }

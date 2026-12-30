@@ -54,7 +54,10 @@ public record Plan(
     public bool IsTheFreePlan => UpgradePage.SamePlan(Id, SitePages.FreePlanId);
 
     /// <summary>Whether it is what verifying gives; not while it costs anything</summary>
-    public bool IsRegistered => IsFreeWithCard && UpgradePage.SamePlan(Id, SitePages.RegisteredPlanId);
+    public bool IsRegistered => IsFreeWithCard && HasRegisteredId;
+
+    /// <summary>Whether it is the one meant for verifying, in order (<see cref="IsRegistered"/>) or not</summary>
+    public bool HasRegisteredId => UpgradePage.SamePlan(Id, SitePages.RegisteredPlanId);
 
     /// <summary>Whether nobody pays for it: at $0, or with no price, as one only codes and admins give</summary>
     public bool CostsNothing => Prices.All(p => p.AmountCents == 0);
@@ -597,10 +600,11 @@ public class PlanStore
         return new PlanPrice(months, amountCents);
     }
 
-    // One that is not in order yet can be changed freely, to put it in order
+    // One that is not in order yet can be changed to put it in order, but not given another price above $0
     private static void CheckStaysRegistered(Plan plan, Plan changed)
     {
-        if (plan.IsRegistered && (!changed.IsRegistered || plan.ForSale && !changed.ForSale))
+        if (plan.IsRegistered && (!changed.IsRegistered || plan.ForSale && !changed.ForSale) ||
+            plan.HasRegisteredId && changed.Prices.Any(p => p.AmountCents > 0 && !plan.Prices.Contains(p)))
         {
             throw new InvalidPlanRequestException(
                 $"{plan.Name} is what people get when they verify, so it has to stay for sale, at $0, for one person. " +

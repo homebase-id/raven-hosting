@@ -138,10 +138,10 @@ public class PlanApiTests
     public async Task APlanInUseCannotBeDeleted()
     {
         await _server.CreateCodeAsync(planId: "pro-100gb");
-        var grant = await _admin.PostAsJsonAsync("/api/v1/plans/grants/", new { identity = "frodo.dotyou.cloud", planId = "Registered" });
+        var grant = await _admin.PostAsJsonAsync("/api/v1/plans/grants/", new { identity = "frodo.dotyou.cloud", planId = "Veterans" });
         Assert.That(grant.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-        foreach (var used in new[] { "pro-100gb", "REGISTERED" })
+        foreach (var used in new[] { "pro-100gb", "VETERANS" })
         {
             var response = await _admin.DeleteAsync(Root + "/" + used);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), used);
@@ -254,6 +254,13 @@ public class PlanApiTests
     public async Task ARegisteredThatCostsSomethingCanBePutInOrder()
     {
         const string Registered = Root + "/registered";
+        Assert.That((await _admin.DeleteAsync(Registered)).StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        foreach (var months in new[] { 1, 12 })
+        {
+            Assert.That((await _admin.PutAsJsonAsync($"{Registered}/prices/{months}", new { amountCents = 500 })).StatusCode,
+                Is.EqualTo(HttpStatusCode.BadRequest), $"a price for {months} months");
+        }
+
         Assert.That((await _admin.PatchAsJsonAsync(Registered, new { forSale = false })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await _admin.PutAsJsonAsync(Registered + "/prices/12", new { amountCents = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That((await _admin.PatchAsJsonAsync(Registered, new { forSale = true })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
