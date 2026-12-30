@@ -54,7 +54,8 @@ public class UpgradeOptions
 /// <summary>
 /// The outcome of a YouAuth login: the identity whose owner signed in, or why nobody did
 /// </summary>
-public record UpgradeLoginResult(string? Identity, string? HostHint, string? Error)
+/// <param name="BegunAt">When they set off to their identity, in unix ms; null when nobody signed in</param>
+public record UpgradeLoginResult(string? Identity, string? HostHint, string? Error, long? BegunAt = null)
 {
     public static UpgradeLoginResult Failed(string error) => new(null, null, error);
 }
@@ -65,7 +66,7 @@ public record YouAuthApp(Guid Id, string CallbackUrl, string PermissionRequest);
 
 /// <summary>What an app calls the identity with after signing in, or why it did not</summary>
 /// <param name="Token">The client access token, as it is sent: base64</param>
-public record YouAuthAppResult(string? Identity, string? HostHint, string? Token, byte[]? SharedSecret, string? Error)
+public record YouAuthAppResult(string? Identity, string? HostHint, string? Token, byte[]? SharedSecret, string? Error, long? BegunAt = null)
 {
     public static YouAuthAppResult Failed(string error) => new(null, null, null, null, error);
 }
@@ -146,7 +147,7 @@ public class YouAuthLogin(
         string? errorDescription)
     {
         var done = await CompleteAsync(false, state, publicKey, salt, error, errorDescription);
-        return new UpgradeLoginResult(done.Identity, done.HostHint, done.Error);
+        return new UpgradeLoginResult(done.Identity, done.HostHint, done.Error, done.BegunAt);
     }
 
     /// <summary>As <see cref="CompleteAsync(string?, string?, string?, string?, string?)"/>, for a login begun as an app</summary>
@@ -208,7 +209,8 @@ public class YouAuthLogin(
                 Convert.FromBase64String(token.Base64ClientAuthTokenCipher ?? ""));
 
             logger.LogInformation("{identity} signed in{as}", login.Identity, app ? " for the chat alerts" : " to the upgrade page");
-            return new YouAuthAppResult(login.Identity, login.HostHint, Convert.ToBase64String(clientAuthToken), sharedSecret, null);
+            return new YouAuthAppResult(login.Identity, login.HostHint, Convert.ToBase64String(clientAuthToken), sharedSecret, null,
+                login.ExpiresAt - (long)StateLifetime.TotalMilliseconds);
         }
         catch (Exception e) when (e is CryptographicException or FormatException or JsonException or HttpRequestException
                                       or TaskCanceledException or KeyNotFoundException or InvalidOperationException)
@@ -239,7 +241,7 @@ public class YouAuthLogin(
 }
 
 /// <summary>A YouAuth login in progress, under its state</summary>
-public record YouAuthLoginState(string Identity, string? HostHint, string ProtectedPrivateKey);
+public record YouAuthLoginState(string Identity, string? HostHint, string ProtectedPrivateKey, long ExpiresAt);
 
 /// <summary>
 /// YouAuth logins in progress, and the data-protection keys that seal them and the upgrade page's session cookie,
@@ -296,7 +298,8 @@ public class YouAuthLoginStore : IXmlRepository
         {
             return null;
         }
-        return new YouAuthLoginState(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2));
+        return new YouAuthLoginState(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2),
+            reader.GetInt64(3));
     }
 
     //
