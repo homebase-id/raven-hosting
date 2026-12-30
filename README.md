@@ -448,6 +448,19 @@ cards enabled for USD. Who may buy (`/api/v1/purchases`) still applies.
 
 ## Verified identities
 
+What verifying does, in short:
+
+| When | What happens |
+|---|---|
+| Someone verifies | Email and a public web page turn on. They get the bigger storage and the higher number of email aliases of their plan and Registered. |
+| They were on Free | They move to Registered. |
+| They were on any other plan | They stay on it. |
+| Their paid plan ends | They go to Registered, not Free. |
+| An admin revokes or resets them | They lose what verifying gave them. If verifying had put them on Registered, they go back to Free. |
+| An admin turned off their email or web page | It stays off, even if they verify. |
+
+The details:
+
 An owner can have a public home page and email by verifying with a card, which keeps spammers out
 (`VerificationService`, `/account/verify`). Only with Mollie on, and only for those who may buy (`/api/v1/purchases`).
 
