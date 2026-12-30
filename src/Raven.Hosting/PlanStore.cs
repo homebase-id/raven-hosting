@@ -531,6 +531,7 @@ public class PlanStore
         {
             return plan;
         }
+        CheckStaysRegistered(plan, changed);
         changed = changed with { UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
 
         await using var command = connection.CreateCommand();
@@ -594,6 +595,18 @@ public class PlanStore
             throw new InvalidPlanRequestException("amountCents cannot be negative; 0 is free");
         }
         return new PlanPrice(months, amountCents);
+    }
+
+    // Verifying gives nothing of a Registered that costs anything or is for a group, and nobody can choose one not for sale.
+    // One that is not in order yet can be changed freely, to put it in order
+    private static void CheckStaysRegistered(Plan plan, Plan changed)
+    {
+        if (plan.IsRegistered && (!changed.IsRegistered || plan.ForSale && !changed.ForSale))
+        {
+            throw new InvalidPlanRequestException(
+                $"{plan.Name} is what people get when they verify, so it has to stay for sale, at $0, for one person. " +
+                "Everything else about it can change");
+        }
     }
 
     private static void CheckQuota(long quotaBytes)
