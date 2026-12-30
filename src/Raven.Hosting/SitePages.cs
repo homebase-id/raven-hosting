@@ -59,13 +59,20 @@ public static class SitePages
 
             var chosen = await planStore.GetAsync(plan) is { } p && UpgradePage.IsForSale(p) ? p : null;
             var nextPath = UpgradePage.NextPath(next);
-            if (session.Read(context) != null)
+            var signedIn = session.Read(context);
+            if (!session.MustSignInFor(next, signedIn))
             {
                 return Results.Redirect(nextPath
                     ?? (chosen == null ? UpgradePage.Root : UpgradePage.ConfirmUrl(chosen.Id, months)));
             }
 
-            return UpgradePage.Show<SignInPage>(new { Plan = nextPath != null ? null : chosen, Months = months, Next = nextPath != null ? next : null });
+            return UpgradePage.Show<SignInPage>(new
+            {
+                Plan = nextPath != null ? null : chosen,
+                Months = months,
+                Next = nextPath != null ? next : null,
+                Identity = signedIn?.Identity,
+            });
         });
 
         app.MapGet("/terms-and-conditions", (UpgradeOptions options) =>

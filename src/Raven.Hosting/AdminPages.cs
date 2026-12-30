@@ -1442,7 +1442,7 @@ public static class AdminPages
     /// <summary>The terms the new-plan form asks a price for: a month, a year, two years</summary>
     public static readonly int[] NewPlanTerms = [1, 12, 24];
 
-    // Not signed in: to sign in, and back. Signed in, not an admin: nothing here. Otherwise the admin, for the page
+    // Not signed in, or too long ago: to sign in, and back. Signed in, not an admin: nothing here. Otherwise the admin, for the page
     private static async ValueTask<object?> GuardAsync(EndpointFilterInvocationContext invocation,
         EndpointFilterDelegate next)
     {
@@ -1453,8 +1453,9 @@ public static class AdminPages
             return Results.NotFound();
         }
 
-        var signedIn = services.GetRequiredService<UpgradeSession>().Read(context);
-        if (signedIn == null)
+        var session = services.GetRequiredService<UpgradeSession>();
+        var signedIn = session.Read(context);
+        if (signedIn == null || session.IsTooOldForAdmin(signedIn))
         {
             return Results.Redirect(SitePages.SignInForAdmin);
         }
