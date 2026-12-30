@@ -519,9 +519,9 @@ Where an owner gets a bigger plan. Their owner console sends them to
    lasts 10 minutes, kept in the database with the private key sealed by data protection, and sends the browser
    to `https://<identity>/api/owner/v1/youauth/authorize` (`client_id` = the public domain, `client_type=domain`,
    `cipher=aes-gcm`). The owner is usually already signed in to their identity, so there is no password; the
-   first time there is a consent screen naming this service. It starts only from this site's own form: the link from
-   the owner console, or any other from elsewhere (`Sec-Fetch-Site`), shows that form filled in, unless that identity
-   is signed in already.
+   first time there is a consent screen naming this service. The link from the owner console, or any other from
+   elsewhere (`Sec-Fetch-Site`), starts it by itself, or goes straight on when that identity is signed in already.
+   When someone else is signed in, it shows this site's own form, which says who, and asks first.
 2. **Callback** (`/upgrade/youauth-callback`): only the browser the sign-in was begun in can finish it (a cookie named after
    the state). The state is taken once; the service derives the exchange secret,
    trades its digest at `https://<identity>/api/owner/v1/youauth/token`, and opens the token (AES-GCM; an

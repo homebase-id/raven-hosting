@@ -351,8 +351,8 @@ public static class UpgradePage
                     : SitePages.Pricing);
             }
 
-            // Signing in is started here, by them: a link elsewhere says whom to sign in, and must not do it by itself
-            if (!IsFromThisSite(context))
+            // A link from elsewhere signs them in by itself, but must not replace someone else who is signed in: that asks first
+            if (signedIn != null && signedIn.Identity != requested && !IsFromThisSite(context))
             {
                 return Show<SignInPage>(new
                 {
@@ -361,7 +361,7 @@ public static class UpgradePage
                     Next = nextPath != null ? next : null,
                     Identity = requested,
                     Host = hint,
-                    SignedInAs = signedIn?.Identity == requested ? null : signedIn?.Identity,
+                    SignedInAs = signedIn.Identity,
                 });
             }
 
