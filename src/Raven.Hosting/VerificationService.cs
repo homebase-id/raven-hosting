@@ -581,8 +581,9 @@ public class VerificationService(
         await _lock.WaitAsync();
         try
         {
-            await store.SetRevokedAsync(verification.Id, Now, by);
+            // In this order, so one that stops half way can be done again
             await TakeBackAsync(identity, by);
+            await store.SetRevokedAsync(verification.Id, Now, by);
         }
         finally
         {

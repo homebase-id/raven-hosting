@@ -468,6 +468,22 @@ public class VerifyingGivesTests
     }
 
     [Test]
+    public async Task ARevokeThatOnlyTookTheAddOnsCanBeDoneAgain()
+    {
+        await OnPlanAsync("invited-20");
+        await VerifyAsync();
+        foreach (var addOn in await Get<AddOnStore>().ListAsync(Sam))
+        {
+            await Get<AddOnStore>().RemoveAsync(Sam, addOn.Id, "admin", Now);
+        }
+        await Verifications.GiveDueAsync();
+
+        Assert.That(await Verifications.RevokeAsync(Sam, "admin"), Is.True);
+
+        Assert.That((Has.PlanId, Has.QuotaBytes, Has.EmailEnabled), Is.EqualTo(("invited-20", 20 * Gb, false)));
+    }
+
+    [Test]
     public async Task APageAnAdminTookAwayStaysAway()
     {
         await OnPlanAsync("free");
