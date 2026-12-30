@@ -6,7 +6,7 @@
         @if (Now?.PublicWebPresence == true)
         {
             <h2 id="offer-heading">Get more for free.</h2>
-            <p>Verify <strong>@Identity</strong>, and get @(Now.EmailEnabled == true ? "more storage or email aliases" : "email at your own name"). You keep everything you have.</p>
+            <p>Verify <strong>@Identity</strong>, and get @(Now.EmailEnabled == true || EmailOff ? "more storage or email aliases" : "email at your own name"). You keep everything you have.</p>
             <div class="actions">
                 <a class="button" href="@VerifyPages.Offer">Verify for free</a>
                 <HomebaseLink Path="mail" Text="About Homebase Mail" />
@@ -15,7 +15,7 @@
         else
         {
             <h2 id="offer-heading">Your words, out in the world.</h2>
-            <p>Claim your public profile page and your own blog, at <strong>@Identity</strong>, and email at your own name. Post a quick thought, a photo or a full article. People can follow along, and there are no ads and no algorithm.</p>
+            <p>Claim your public profile page and your own blog, at <strong>@Identity</strong>@(EmailOff ? "" : ", and email at your own name"). Post a quick thought, a photo or a full article. People can follow along, and there are no ads and no algorithm.</p>
             <div class="actions">
                 <a class="button" href="@VerifyPages.Offer">Claim my page and blog</a>
                 <HomebaseLink Path="blog" Text="See what your blog can do" />
@@ -32,4 +32,7 @@
 
     /// <summary>What they have, as their host says: with a public page already, verifying gives them the rest</summary>
     [Parameter] public IdentityOnHost? Now { get; set; }
+
+    /// <summary>Whether an admin turned their email off, so verifying does not give it</summary>
+    [Parameter] public bool EmailOff { get; set; }
 }

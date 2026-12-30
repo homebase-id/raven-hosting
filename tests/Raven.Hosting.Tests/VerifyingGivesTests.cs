@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Hosting;
@@ -292,6 +293,146 @@ public class VerifyingGivesTests
         await Get<SubscriptionService>().LeaveAsync(Sam);
 
         Assert.That(await Verifications.StateAsync(Sam, now), Is.EqualTo(VerifyState.OfferedMore));
+    }
+
+    [TestCase(PlanGrantSource.Code, null)]
+    [TestCase(PlanGrantSource.Admin, "admin")]
+    public async Task RevokingLeavesARegisteredThatVerifyingDidNotGive(string source, string? by)
+    {
+        _inner.IdentityHosts.Serve(Host, Sam);
+        await Get<PlanService>().GrantAsync(Sam, "registered", source, null, Host, madeBy: by);
+        await VerifyAsync();
+
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        Assert.That(Has, Is.EqualTo(Expected("registered", 30, 3)));
+    }
+
+    [Test]
+    public async Task RevokingTakesTheRegisteredAPaidPlanEndedIn()
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        var paid = (await Get<PlanStore>().GetAsync("paid"))!;
+        var bought = await Get<SubscriptionService>().BuyAsync(Sam, paid, paid.Prices[0], Host, InvoicePaidBy.TestCheckout, "test-1");
+        await Get<SubscriptionService>().EndNowAsync(bought.Id, "admin");
+
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        Assert.That((Has.PlanId, Has.EmailEnabled), Is.EqualTo(("free", false)));
+    }
+
+    [Test]
+    public async Task AnOldGrantWhoseHostDidNotAnswerIsTriedAgain()
+    {
+        await OnPlanAsync("invited-20");
+        await ForgetGrantedStorageAsync();
+        foreach (var host in InvitationCodeServer.Hosts.Append(Host))
+        {
+            _inner.IdentityHosts.Broken[host] = HttpStatusCode.ServiceUnavailable;
+        }
+        await VerifyAsync();
+        Assert.That(Has.QuotaBytes, Is.EqualTo(20 * Gb));
+        _inner.IdentityHosts.Broken.Clear();
+
+        await Verifications.GiveDueAsync();
+
+        Assert.That(Has, Is.EqualTo(Expected("invited-20", 30, 3)));
+    }
+
+    [Test]
+    public async Task SomeoneAnAdminPutOnFreeStaysThereWhenRegisteredGivesMore()
+    {
+        await Get<PlanStore>().UpdateAsync("registered", new PlanChange(EmailAliases: 0));
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        await Get<PlanService>().GrantAsync(Sam, "free", PlanGrantSource.Admin, null, Host, madeBy: "admin");
+        await Get<PlanStore>().UpdateAsync("registered", new PlanChange(EmailAliases: 3));
+
+        await Verifications.GiveDueAsync();
+
+        Assert.That((Has.PlanId, Has.EmailAliasLimit), Is.EqualTo(("free", 3)));
+    }
+
+    [Test]
+    public async Task SomeoneWhosePageAnAdminTurnedOffGetsNothingNew()
+    {
+        await OnPlanAsync("free");
+        await Get<VerificationStore>().AddAsync(Sam, VerificationMethod.CardCheck, "tr_old", "card", true, Now);
+        await Get<AddOnStore>().AddAsync(Sam, AddOnKind.PublicWebPresence, 0, null, null, "admin", Now);
+
+        await Verifications.GiveDueAsync();
+
+        Assert.That((await Get<AddOnStore>().ListAsync(Sam)).Select(a => a.AddedBy), Is.EqualTo(new[] { "admin" }));
+        Assert.That(Has.PlanId, Is.EqualTo("free"));
+    }
+
+    [Test]
+    public async Task RestoringWhileTheHourlyCheckRunsGivesItOnce()
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        await Task.WhenAll(Verifications.RestoreAsync(Sam), Verifications.GiveDueAsync(), Verifications.GiveDueAsync());
+
+        Assert.That((await Get<AddOnStore>().ListAsync(Sam)).Where(a => a.IsActive).Select(a => a.Kind), Is.Unique);
+    }
+
+    [Test]
+    public async Task EmailAnAdminTurnedOffIsNotOffered()
+    {
+        await OnPlanAsync("invited-50");
+        await Get<AddOnStore>().AddAsync(Sam, AddOnKind.PublicEmail, 0, null, null, "admin", Now);
+        var now = new IdentityOnHost(Sam, "invited-50", 50 * Gb, true, EmailEnabled: false, EmailAliasLimit: 10);
+
+        Assert.That(await Verifications.StateAsync(Sam, now), Is.EqualTo(VerifyState.HasPage));
+
+        await VerifyAsync();
+        Assert.That(await Verifications.HasEmailAsync(Sam), Is.False);
+    }
+
+    private async Task<string> PlansPageAsync()
+    {
+        using var browser = SignedIn();
+        browser.DefaultRequestHeaders.Add(UpgradePage.PlanNowHeader, "1");
+        return await browser.GetStringAsync("/upgrade");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task MoreStorageIsOfferedToSomeoneVerifiedOnlyWhenTheyCanHaveIt(bool isTakenAway)
+    {
+        await OnPlanAsync("invited-20");
+        await VerifyAsync();
+        if (isTakenAway)
+        {
+            var storage = (await Get<AddOnStore>().ListAsync(Sam)).Single(a => a.Kind == AddOnKind.MinimumStorage);
+            await Get<AddOnStore>().RemoveAsync(Sam, storage.Id, "admin", Now);
+            await Get<PlanService>().ReapplyAsync(Sam);
+        }
+        await Get<PlanStore>().UpdateAsync("registered", new PlanChange(QuotaBytes: 80 * Gb));
+
+        Assert.That((await PlansPageAsync()).Contains("Get Registered"), Is.EqualTo(!isTakenAway));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task SomeoneLeavingAGroupIsToldOfAPageOnlyWithoutOneOfTheirOwn(bool hasOwn)
+    {
+        await OnPlanAsync("free");
+        if (hasOwn)
+        {
+            await Get<AddOnStore>().AddAsync(Sam, AddOnKind.PublicWebPresence, 1, null, null, "admin", Now);
+        }
+        await JoinFamilyAsync();
+        await Get<SubscriptionService>().LeaveAsync(Sam);
+        _inner.IdentityHosts.Serve(Host, Sam, "family", 10 * Gb);
+
+        var page = await PlansPageAsync();
+
+        Assert.That(page, Does.Contain("Before you go to the free plan"));
+        Assert.That(page.Contains("<strong>A public profile and blog</strong>"), Is.EqualTo(!hasOwn));
     }
 
     private async Task ForgetGrantedStorageAsync()

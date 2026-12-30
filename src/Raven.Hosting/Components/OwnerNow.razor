@@ -5,7 +5,7 @@
 }
 else if (View is { OfferVerify: true, Identity: { } owner })
 {
-    <VerifyOffer Identity="@owner" Now="View.Now" />
+    <VerifyOffer Identity="@owner" Now="View.Now" EmailOff="View.EmailOff" />
 }
 @if (View.Now is { } now)
 {

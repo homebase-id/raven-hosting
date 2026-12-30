@@ -91,6 +91,9 @@ public class VerificationService(
     // slip past the limit on one card
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    // Moving to Registered and back, so a move that comes late cannot undo a revoke. Not _lock: hosts may be slow
+    private readonly SemaphoreSlim _moveLock = new(1, 1);
+
     // Starting a check, so two tabs share one
     private readonly SemaphoreSlim _startLock = new(1, 1);
 
@@ -123,7 +126,7 @@ public class VerificationService(
         {
             null => VerifyState.Unknown,
             true when verification == null && addOn == null && await SharesPlanAsync(identity) => VerifyState.SharedPage,
-            true => verification == null && (await AddsToAsync(now) || await IsLeavingPlanAsync(identity))
+            true => verification == null && (await AddsToAsync(identity, now) || await IsLeavingPlanAsync(identity))
                 ? VerifyState.OfferedMore
                 : VerifyState.HasPage,
             // Verified, but an admin took the page away
@@ -133,9 +136,27 @@ public class VerificationService(
 
     // Whether verifying gives someone with a public page anything more. A host that does not say whether they have email is
     // not taken to say no
-    private async Task<bool> AddsToAsync(IdentityOnHost now) =>
-        now.EmailEnabled == false || await planStore.RegisteredAsync() is { } registered &&
+    private async Task<bool> AddsToAsync(string identity, IdentityOnHost now) =>
+        now.EmailEnabled == false && !await IsEmailOffAsync(identity) || await planStore.RegisteredAsync() is { } registered &&
         (registered.QuotaBytes > now.PlanQuotaBytes || registered.EmailAliases > now.EmailAliasLimit);
+
+    /// <summary>Whether an admin turned their email off, which verifying leaves so</summary>
+    public async Task<bool> IsEmailOffAsync(string identity) =>
+        Entitlement.PublicEmail(await addOns.ListAsync(identity)) is { Amount: 0 };
+
+    /// <summary>Whether their plan and add-ons give them email</summary>
+    public async Task<bool> HasEmailAsync(string identity) =>
+        await grants.CurrentForAsync(identity) is { } grant &&
+        Entitlement.Of(grant, await addOns.ListAsync(identity)).EmailEnabled == true;
+
+    /// <summary>Whether choosing Registered would give someone verified more storage: not what an admin took away</summary>
+    public async Task<bool> GivesMoreStorageAsync(string identity)
+    {
+        var all = await addOns.ListAsync(identity);
+        return await planStore.RegisteredAsync() is { } registered &&
+               !HasAtLeast(all, AddOnKind.MinimumStorage, registered.QuotaBytes) &&
+               MayGive(all, AddOnKind.MinimumStorage, Giving.NewAndMore);
+    }
 
     // Whether what they have now ends soon, with someone else's plan
     private async Task<bool> IsLeavingPlanAsync(string identity) =>
@@ -426,33 +447,39 @@ public class VerificationService(
         var hasRegistered = await planStore.RegisteredAsync() != null;
         foreach (var identity in (await store.ActiveAsync(options.TestMode)).Select(v => v.Identity))
         {
-            // Under the lock, and asked again: an admin may have revoked it since the list was read
+            bool isDue;
             await _lock.WaitAsync();
             try
             {
-                if (await ForAsync(identity) is not { RevokedAt: null } verification)
+                // Asked again: an admin may have revoked it since the list was read. One whose page an admin turned off gets
+                // nothing new
+                if (await ForAsync(identity) is not { RevokedAt: null } verification ||
+                    await PageAddOnAsync(identity) is { Amount: 0 })
                 {
                     continue;
                 }
-                var isGiven = await GiveAsync(identity, verification.Method, Giving.New);
+                isDue = await GiveAsync(identity, verification.Method, Giving.New);
                 var current = await grants.CurrentForAsync(identity);
-                if (isGiven || hasRegistered && IsStuckOnFree(current) ||
-                    current == null && (await addOns.ListAsync(identity)).Any(a => a.IsActive && IsOurs(a)))
-                {
-                    await SetRegisteredOnHostAsync(identity);
-                }
+                isDue |= hasRegistered && MovesToRegistered(current, verification) ||
+                         current?.QuotaBytes == null && (await addOns.ListAsync(identity)).Any(a => a.IsActive && IsOurs(a));
             }
             finally
             {
                 _lock.Release();
             }
+            if (isDue)
+            {
+                await SetRegisteredOnHostAsync(identity);
+            }
         }
     }
 
-    // Still on the free plan because moving off it did not get through; not because an admin put them on it
-    private static bool IsStuckOnFree(PlanGrant? current) =>
-        UpgradePage.SamePlan(SitePages.FreePlanId, current?.PlanId) &&
-        current is not { Source: PlanGrantSource.Admin, MadeBy: not AddedBy };
+    // Someone verified on the free plan, unless an admin put them on it since
+    private static bool MovesToRegistered(PlanGrant? current, Verification verification) =>
+        UpgradePage.SamePlan(SitePages.FreePlanId, current?.PlanId) && !IsAdminsChoice(current!, verification);
+
+    private static bool IsAdminsChoice(PlanGrant grant, Verification verification) =>
+        grant is { Source: PlanGrantSource.Admin, MadeBy: not AddedBy } && grant.CreatedAt >= verification.VerifiedAt;
 
     /// <summary>The worker, hourly: cards of checks that are over, yet to be forgotten</summary>
     public async Task ForgetCardsAsync()
@@ -552,12 +579,20 @@ public class VerificationService(
     /// <summary>Undoes <see cref="RevokeAsync"/>; false when it was not revoked</summary>
     public async Task<bool> RestoreAsync(string identity)
     {
-        if (await ForAsync(identity) is not { RevokedAt: not null } verification)
+        await _lock.WaitAsync();
+        try
         {
-            return false;
+            if (await ForAsync(identity) is not { RevokedAt: not null } verification)
+            {
+                return false;
+            }
+            await store.SetRevokedAsync(verification.Id, null, null);
+            await GiveAsync(identity, verification.Method);
         }
-        await store.SetRevokedAsync(verification.Id, null, null);
-        await GiveAsync(identity, verification.Method);
+        finally
+        {
+            _lock.Release();
+        }
         await SetRegisteredOnHostAsync(identity);
         return true;
     }
@@ -742,18 +777,26 @@ public class VerificationService(
             now is not ({ Amount: 0 } or { EndsAt: null }) && await AddAsync(kind, 1);
 
         async Task<bool> GiveAtLeastAsync(string kind, long amount) =>
-            amount > 0 && !all.Any(a => a.IsActive && a.Kind == kind && a.Amount >= amount) && await AddAsync(kind, amount);
+            amount > 0 && !HasAtLeast(all, kind, amount) && await AddAsync(kind, amount);
 
         async Task<bool> AddAsync(string kind, long amount)
         {
-            var before = all.Where(a => a.Kind == kind && IsOurs(a)).ToList();
-            if (before.Count > 0 && (giving == Giving.New || giving == Giving.NewAndMore && !before.Any(a => a.IsActive)))
+            if (!MayGive(all, kind, giving))
             {
                 return false;
             }
             await addOns.AddAsync(identity, kind, amount, $"Verified by {method}", null, AddedBy, Now);
             return true;
         }
+    }
+
+    private static bool HasAtLeast(List<AddOn> all, string kind, long amount) =>
+        all.Any(a => a.IsActive && a.Kind == kind && a.Amount >= amount);
+
+    private static bool MayGive(List<AddOn> all, string kind, Giving giving)
+    {
+        var before = all.Where(a => a.Kind == kind && IsOurs(a)).ToList();
+        return before.Count == 0 || giving == Giving.All || giving == Giving.NewAndMore && before.Any(a => a.IsActive);
     }
 
     private enum Giving
@@ -793,60 +836,86 @@ public class VerificationService(
     private Task<PlanGrant?> GrantPresentAsync(string identity) =>
         plans.GrantPresentAsync(identity, "Kept its plan, to add to it", AddedBy);
 
-    // The same for someone just verified, who moves from the free plan to Registered, keeping what they had more of
+    // The note of the grant that moves someone to Registered, by which revoking knows it
+    private const string MovedNote = "Verified";
+
+    // The same for someone verified, who moves from the free plan to Registered, keeping what they had more of
     private async Task SetRegisteredOnHostAsync(string identity)
     {
-        var before = await grants.CurrentForAsync(identity);
-        var current = before ?? await GrantPresentAsync(identity);
-        if (current == null)
+        await _moveLock.WaitAsync();
+        try
         {
-            return;
+            if (await ForAsync(identity) is not { RevokedAt: null } verification)
+            {
+                return;
+            }
+            var before = await grants.CurrentForAsync(identity);
+            var current = before ?? await GrantPresentAsync(identity);
+            if (current == null)
+            {
+                return;
+            }
+            var moves = MovesToRegistered(current, verification);
+            // An old grant does not say how much storage it gave, which the minimum is compared with and revoking gives back:
+            // its host does
+            if (current.QuotaBytes == null && await planStore.GetAsync(current.PlanId) != null &&
+                (await plans.LookUpAsync(identity, current.Host)).Identity?.QuotaBytes is { } quota)
+            {
+                before = current = await plans.GrantAsync(identity, current.PlanId, PlanGrantSource.Admin, null, current.Host,
+                    "Kept its storage", IsAdminsChoice(current, verification) ? current.MadeBy : AddedBy, quota,
+                    current.SubscriptionId, current.PublicEmail, current.EmailAliases);
+            }
+            if (moves && current.QuotaBytes is { } had && await planStore.RegisteredAsync() is { } registered)
+            {
+                await plans.GrantAsync(identity, registered.Id, PlanGrantSource.Admin, null, current.Host, MovedNote, AddedBy,
+                    Math.Max(registered.QuotaBytes, had),
+                    publicEmail: registered.PublicEmail || current.PublicEmail == true,
+                    emailAliases: Math.Max(registered.EmailAliases, current.EmailAliases ?? 0));
+            }
+            else if (before != null)
+            {
+                await plans.ReapplyAsync(identity);
+            }
         }
-        // An old grant does not say how much storage it gave, which the minimum is compared with and revoking gives back: its
-        // host does
-        if (current.QuotaBytes == null && await planStore.GetAsync(current.PlanId) != null &&
-            (await plans.LookUpAsync(identity, current.Host)).Identity?.QuotaBytes is { } quota)
+        finally
         {
-            before = current = await plans.GrantAsync(identity, current.PlanId, PlanGrantSource.Admin, null, current.Host,
-                "Kept its storage", AddedBy, quota, current.SubscriptionId, current.PublicEmail, current.EmailAliases);
-        }
-        if (UpgradePage.SamePlan(current.PlanId, SitePages.FreePlanId) && current.QuotaBytes is { } had &&
-            await planStore.RegisteredAsync() is { } registered)
-        {
-            await plans.GrantAsync(identity, registered.Id, PlanGrantSource.Admin, null, current.Host, "Verified", AddedBy,
-                Math.Max(registered.QuotaBytes, had),
-                publicEmail: registered.PublicEmail || current.PublicEmail == true,
-                emailAliases: Math.Max(registered.EmailAliases, current.EmailAliases ?? 0));
-        }
-        else if (before != null)
-        {
-            await plans.ReapplyAsync(identity);
+            _moveLock.Release();
         }
     }
 
     // The same for someone no longer verified, who goes from Registered back to the free plan, with what they had on it
     private async Task SetFreeOnHostAsync(string identity, string by)
     {
-        var history = await grants.ListAsync(identity, null);
-        if (history.FirstOrDefault() is not { } current || !UpgradePage.SamePlan(current.PlanId, SitePages.RegisteredPlanId) ||
-            await planStore.GetAsync(SitePages.FreePlanId) is not { } free)
+        await _moveLock.WaitAsync();
+        try
         {
-            await SetOnHostAsync(identity);
-            return;
-        }
-        if (current.SubscriptionId is { } id)
-        {
-            // Registered was bought at $0 once. One that is paid for stays
-            if (await subscriptions.GetAsync(id) is { IsActive: true, PriceCents: 0 })
+            var history = await grants.ListAsync(identity, null);
+            var current = history.FirstOrDefault();
+            if (current == null || !UpgradePage.SamePlan(current.PlanId, SitePages.RegisteredPlanId) ||
+                await planStore.GetAsync(SitePages.FreePlanId) is not { } free)
+            {
+                await SetOnHostAsync(identity);
+                return;
+            }
+            // Registered was bought at $0 once
+            if (current.SubscriptionId is { } id && await subscriptions.GetAsync(id) is { IsActive: true, PriceCents: 0 })
             {
                 await subscriptionService.EndNowAsync(id, by);
                 return;
             }
-            await SetOnHostAsync(identity);
-            return;
+            // One an invitation code or an admin gave is not verifying's to take
+            if (current is not ({ Source: PlanGrantSource.Expiry } or { MadeBy: AddedBy, Note: MovedNote }))
+            {
+                await SetOnHostAsync(identity);
+                return;
+            }
+            var had = history.Skip(1).FirstOrDefault() is { } last && UpgradePage.SamePlan(last.PlanId, free.Id) ? last : null;
+            await plans.GrantAsync(identity, free.Id, PlanGrantSource.Admin, null, current.Host, $"No longer verified, by {by}",
+                AddedBy, had?.QuotaBytes, publicEmail: had?.PublicEmail, emailAliases: had?.EmailAliases);
         }
-        var had = history.Skip(1).FirstOrDefault() is { } last && UpgradePage.SamePlan(last.PlanId, free.Id) ? last : null;
-        await plans.GrantAsync(identity, free.Id, PlanGrantSource.Admin, null, current.Host, "No longer verified", by,
-            had?.QuotaBytes, publicEmail: had?.PublicEmail, emailAliases: had?.EmailAliases);
+        finally
+        {
+            _moveLock.Release();
+        }
     }
 }

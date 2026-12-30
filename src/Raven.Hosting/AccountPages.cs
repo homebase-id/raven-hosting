@@ -64,6 +64,7 @@ public static class AccountPages
                 ["Invitations"] = await subscriptions.InvitationsForAsync(signedIn.Identity),
                 ["OfferVerify"] = located != null &&
                                   await verifications.IsOfferedAsync(signedIn.Identity, located.Now),
+                ["EmailOff"] = await verifications.IsEmailOffAsync(signedIn.Identity),
                 ["Verified"] = located == null
                     ? null
                     : await verifications.VerifiedAsync(signedIn.Identity, located.Now),

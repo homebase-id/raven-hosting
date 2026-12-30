@@ -469,9 +469,10 @@ An owner can have a public home page and email by verifying with a card, which k
 - **Verified**, the identity gets [add-ons](#admin-pages) (`added_by` `verification`), which outlive its plan: the public
   home page, email, and at least Registered's storage (`minimum-storage`) and aliases (`minimum-email-aliases`). So it has the
   more of what its plan and Registered give, and never less than before. From `free` it moves to Registered; on any other
-  plan it stays, and goes to Registered instead of `free` when a paid one runs out, with the more of the two. They do not override an admin's "off",
-  and keep Registered's values from when they verified. Someone verified before verifying gave all this gets it within the
-  hour (`GiveDueAsync`). The page shows once the owner picks a theme in their Homebase.
+  plan it stays, and goes to Registered instead of `free` when a paid one runs out, with the more of the two. They do not override an admin's "off"
+  (the hourly check gives nothing new to someone whose page is off), nor a move to `free` an admin made since, and keep Registered's values from when they verified. Someone verified before verifying gave all this gets it within the
+  hour (`GiveDueAsync`). Revoking and resetting take all this back, and Registered too when verifying gave it: not one an
+  invitation code or an admin gave. The page shows once the owner picks a theme in their Homebase.
 - **Someone who has a public page already** is offered it too, when their host says they have no email, or they have less
   storage than Registered gives. The admin page of every plan nobody pays for says what verifying does to it.
 - **The offer** is a banner on `/`, `/upgrade` and `/account`, and a page of its own after signing in, unless

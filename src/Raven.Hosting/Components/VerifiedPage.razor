@@ -1,9 +1,12 @@
-@* Verified: email is on, and so are the public profile and blog, once they pick its theme *@
+@* Verified: email is on, unless an admin took it away, and so are the public profile and blog, once they pick its theme *@
 <SitePage Title="You're in!">
     <div class="card">
         <h2>Your public profile and blog are almost live.</h2>
         <p>One thing left: pick a theme in your Homebase, and the world can find you at <a href="@($"https://{Identity}")">@Identity</a>. It may take a few minutes to turn on.</p>
-        <p>You have email at your own name too: open Email in the Homebase app to set it up.</p>
+        @if (HasEmail)
+        {
+            <p>You have email at your own name too: open Email in the Homebase app to set it up.</p>
+        }
         <div class="actions">
             <a class="button" href="@VerifyPages.ThemeUrl(Identity)">Pick my theme</a>
             <a class="button secondary" href="@AccountPages.Root">Your plan</a>
@@ -13,4 +16,5 @@
 
 @code {
     [Parameter] public string Identity { get; set; } = "";
+    [Parameter] public bool HasEmail { get; set; }
 }

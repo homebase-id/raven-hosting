@@ -164,9 +164,10 @@ public static class SitePages
 /// <param name="Verified">How they stand when they are verified; null when they are not</param>
 /// <param name="Register">Why to register, when they should be asked to; null when not</param>
 /// <param name="Group">Their place on a group plan, their own or someone else's; null when they are on none</param>
+/// <param name="EmailOff">Whether an admin turned their email off, so verifying does not give it</param>
 public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, bool PlanNowPending = false,
     IdentityOnHost? Now = null, Plan? CurrentPlan = null, bool OfferVerify = false,
-    VerifiedStatus? Verified = null, RegisterReason? Register = null, GroupPlace? Group = null)
+    VerifiedStatus? Verified = null, RegisterReason? Register = null, GroupPlace? Group = null, bool EmailOff = false)
 {
     /// <summary>The name of the owner's plan; its Id when it is not one of ours</summary>
     public string CurrentPlanName => CurrentPlan?.Name ?? Now?.PlanId ?? "none";
@@ -185,6 +186,7 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
         var owned = await subscriptions.OwnedByAsync(Identity!);
         var group = await GroupPlace.OfAsync(subscriptions, Identity!, owned);
         var pays = owned is { Subscription.PriceCents: > 0 };
+        var emailOff = await verifications.IsEmailOffAsync(Identity!);
         var needsCard = verify is VerifyState.Offered or VerifyState.OfferedMore or VerifyState.SharedPage;
         return this with
         {
@@ -196,15 +198,18 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
             // who pays for a plan, which it would replace, or has a share of someone else's
             Register = (needsCard || verify is VerifyState.HasPage or VerifyState.Verified) && !pays &&
                        group is not { IsLeaving: false }
-                ? WhyRegister(located.Now, current, group, needsCard)
+                ? WhyRegister(located.Now, current, group, verify, needsCard, emailOff,
+                    needsCard || await verifications.GivesMoreStorageAsync(Identity!))
                 : null,
             Group = group,
+            EmailOff = emailOff,
         };
     }
 
     // The smallest plan that is free with a card and has more room than they have. Someone leaving a group plan is on their
     // way to Free, so for them it is compared with that
-    private RegisterReason? WhyRegister(IdentityOnHost? now, Plan? current, GroupPlace? group, bool needsCard)
+    private RegisterReason? WhyRegister(IdentityOnHost? now, Plan? current, GroupPlace? group, VerifyState verify,
+        bool needsCard, bool emailOff, bool registeredAdds)
     {
         var leaving = group != null;
         // Verified, they go to Registered by themselves when they leave
@@ -214,12 +219,12 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
         }
         var bytes = leaving ? Free!.QuotaBytes : now.PlanQuotaBytes;
         var plan = Plans.Where(p => p.IsFreeWithCard && p.QuotaBytes > bytes && !UpgradePage.SamePlan(p.Id, now.PlanId) &&
-                                    PlanFit.Of(p, now).CanChoose)
+                                    PlanFit.Of(p, now).CanChoose && (registeredAdds || !p.IsRegistered))
             .MinBy(p => p.QuotaBytes);
         return plan == null ? null : new RegisterReason(plan, bytes!.Value,
-            // Leaving, a page of their own stays (needsCard is then false); one shared with the group does not
-            AddsPage: plan.PublicWebPresence && (leaving ? needsCard && !Free!.PublicWebPresence : now.PublicWebPresence != true),
-            AddsEmail: plan.PublicEmail && (leaving ? Free : current)?.PublicEmail != true,
+            // Leaving, a page of their own stays (OfferedMore); one shared with the group does not
+            AddsPage: plan.PublicWebPresence && (leaving ? verify != VerifyState.OfferedMore && !Free!.PublicWebPresence : now.PublicWebPresence != true),
+            AddsEmail: plan.PublicEmail && !emailOff && (leaving ? Free : current)?.PublicEmail != true,
             needsCard, leaving);
     }
 }
