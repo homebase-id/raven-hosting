@@ -1269,6 +1269,11 @@ public static class AdminPages
                           "plan runs out. Change what it offers instead");
         }
 
+        if (plan.HasRegisteredId)
+        {
+            return (true, $"Plan {plan.Id} is what people get when they verify. Change what it offers instead");
+        }
+
         var codesUsing = await codes.CountWithPlanAsync(plan.Id);
         var grantsUsing = await grants.CountWithPlanAsync(plan.Id);
         if (codesUsing > 0 || grantsUsing > 0)

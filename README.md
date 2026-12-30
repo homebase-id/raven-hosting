@@ -102,7 +102,9 @@ its default. The first plans table, a column per field, is moved into documents 
 
 Editing a plan changes nothing for identities already on it: a grant keeps what the plan gave when it was made,
 and an identity that signed up with a code keeps what it got then. The change applies to the next signup or
-purchase. A plan cannot be deleted while a code or a grant uses it; to retire one, mark it not for sale.
+purchase. A plan cannot be deleted while a code or a grant uses it; to retire one, mark it not for sale. `free`
+and `registered` cannot be deleted. `registered` is what [verifying](#verified-identities) gives, so it cannot be priced above $0
+either, or, once it is for one person at $0, be taken off sale or made a group plan.
 
 ### API (`/api/v1/plans`, create key)
 
@@ -160,7 +162,7 @@ plan. The starting set, today's plans:
 
 # The plans for sale need their prices: --price <months>:<dollars>, once per term
 ./raven.sh plan-create --id registered --name Registered --quota-bytes 10737418240 --public-web-presence true \
-  --price 1:<dollars> --price 12:<dollars> --for-sale true --sort-order 1
+  --price 12:0 --for-sale true --sort-order 1   # what verifying gives, so at $0
 ./raven.sh plan-create --id veterans --name Veterans --quota-bytes 1099511627776 --public-web-presence true \
   --price 1:<dollars> --price 12:<dollars> --price 24:<dollars> --for-sale true --sort-order 2
 ./raven.sh plans
