@@ -13,7 +13,14 @@
             <li>Email and a public home page are turned on.</li>
             @if (_registered != null)
             {
-                <li>Storage: the bigger of this plan's (@Plan.Storage) and <a class="link" href="@AdminPages.PlanUrl(_registered.Id)">@_registered.Name</a>'s (@_registered.Storage), so @StorageSize.Format(Math.Max(Plan.QuotaBytes, _registered.QuotaBytes)).</li>
+                @if (Plan.IsGroup)
+                {
+                    <li>Storage: they keep their share of the plan.</li>
+                }
+                else
+                {
+                    <li>Storage: the bigger of this plan's (@Plan.Storage) and <a class="link" href="@AdminPages.PlanUrl(_registered.Id)">@_registered.Name</a>'s (@_registered.Storage), so @StorageSize.Format(Math.Max(Plan.QuotaBytes, _registered.QuotaBytes)).</li>
+                }
                 <li>Email aliases: the higher of @Plan.EmailAliases and @_registered.EmailAliases, so @Math.Max(Plan.EmailAliases, _registered.EmailAliases).</li>
                 <li>@(Plan.IsTheFreePlan ? $"They move to {_registered.Name}." : "They stay on this plan.")</li>
             }

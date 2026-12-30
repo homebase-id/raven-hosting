@@ -52,7 +52,8 @@ public record PlanGrant(
     string? Note = null,
     string? MadeBy = null,
     [property: JsonIgnore] bool? PublicEmail = null,
-    [property: JsonIgnore] int? EmailAliases = null)
+    [property: JsonIgnore] int? EmailAliases = null,
+    [property: JsonIgnore] bool IsGroupShare = false)
 {
     /// <summary>When the host was last given it; null until it was</summary>
     public long? LastAppliedAt => ReappliedAt ?? AppliedAt;
@@ -491,7 +492,8 @@ public class PlanGrantStore
         """
         SELECT id, identity, plan_id, quota_bytes, public_web_presence, source, reference, status, host, host_hint,
                attempts, last_error, next_attempt_at, created_at, updated_at, applied_at, subscription_id, reapplied_at,
-               note, made_by, public_email, email_aliases
+               note, made_by, public_email, email_aliases,
+               (SELECT seats > 1 FROM subscriptions WHERE subscriptions.id = plan_grants.subscription_id)
         FROM plan_grants
         """;
 
@@ -564,7 +566,8 @@ public class PlanGrantStore
             reader.GetStringOrNull(18),
             reader.GetStringOrNull(19),
             Flag(20),
-            (int?)reader.GetInt64OrNull(21));
+            (int?)reader.GetInt64OrNull(21),
+            Flag(22) == true);
     }
 
     private async Task<SqliteConnection> OpenAsync()

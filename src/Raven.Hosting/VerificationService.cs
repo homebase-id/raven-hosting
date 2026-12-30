@@ -138,7 +138,8 @@ public class VerificationService(
     // not taken to say no
     private async Task<bool> AddsToAsync(string identity, IdentityOnHost now) =>
         now.EmailEnabled == false && !await IsEmailOffAsync(identity) || await planStore.RegisteredAsync() is { } registered &&
-        (registered.QuotaBytes > now.PlanQuotaBytes || registered.EmailAliases > now.EmailAliasLimit);
+        (registered.EmailAliases > now.EmailAliasLimit ||
+         registered.QuotaBytes > now.PlanQuotaBytes && await grants.CurrentForAsync(identity) is not { IsGroupShare: true });
 
     /// <summary>Whether an admin turned their email off, which verifying leaves so</summary>
     public async Task<bool> IsEmailOffAsync(string identity) =>

@@ -69,7 +69,8 @@ public record AddOn(
 /// <summary>
 /// What an identity gets, its plan and add-ons together: what the host is given
 /// </summary>
-/// <param name="QuotaBytes">The plan's quota, or the minimum storage when that is more, and every storage add-on; null
+/// <param name="QuotaBytes">The plan's quota, or the minimum storage when that is more (not on a group plan), and every
+/// storage add-on; null
 /// when the plan's is not known</param>
 /// <param name="PublicWebPresence">The latest public home page add-on's, or else the plan's</param>
 /// <param name="EmailEnabled">The latest public email add-on's, or else the plan's; null when neither is known</param>
@@ -87,8 +88,10 @@ public record Entitlement(long? QuotaBytes, bool? PublicWebPresence, bool? Email
         var extraAliases = Sum(AddOnKind.EmailAliases);
         var page = PublicPage(active);
         var email = PublicEmail(active);
+        // A share of a group plan stays as its owner divided it
+        var minimum = grant.IsGroupShare ? 0 : Most(AddOnKind.MinimumStorage);
         return new Entitlement(
-            grant.QuotaBytes is { } quota ? Math.Max(quota, Most(AddOnKind.MinimumStorage)) + extra : null,
+            grant.QuotaBytes is { } quota ? Math.Max(quota, minimum) + extra : null,
             page != null ? page.Amount == 1 : grant.PublicWebPresence,
             email != null ? email.Amount == 1 : grant.PublicEmail,
             grant.EmailAliases is { } aliases

@@ -513,6 +513,28 @@ public class VerifyingGivesTests
         Assert.That((Has.PlanId, Has.PublicWebPresence), Is.EqualTo(("free", true)));
     }
 
+    [TestCase(false, TestName = "Someone on a family plan keeps just their share")]
+    [TestCase(true, TestName = "So does the one who bought it")]
+    public async Task AFamilyPlansShareStaysAsItIs(bool isOwner)
+    {
+        var family = await Get<PlanStore>().CreateAsync(new PlanRequest("family", "Family", 100 * Gb, true, ForSale: true,
+            Prices: [new(1, 900)], Seats: 5));
+        var owner = isOwner ? Sam : "owner.example";
+        _inner.IdentityHosts.Serve(Host, Sam);
+        _inner.IdentityHosts.Serve(Host, owner);
+        var bought = await Get<SubscriptionService>().BuyAsync(owner, family, family.Prices[0], Host,
+            InvoicePaidBy.TestCheckout, "test-1");
+        await Get<PlanService>().GrantAsync(Sam, "family", isOwner ? PlanGrantSource.Purchase : PlanGrantSource.Group, null, Host,
+            quotaBytes: 10 * Gb, subscriptionId: bought.Id);
+
+        await VerifyAsync();
+        Assert.That(Has, Is.EqualTo(Expected("family", 10, 3)));
+        Assert.That(await Get<PlanService>().ReconcileAsync(), Is.Empty, "and the daily check leaves it so");
+
+        await Get<PlanService>().GrantAsync(Sam, "invited-20", PlanGrantSource.Code, null, Host);
+        Assert.That(Has.QuotaBytes, Is.EqualTo(30 * Gb), "off the family plan, the minimum counts again");
+    }
+
     [Test]
     public async Task ASmallerPlanIsNotTooSmallWithTheMinimum()
     {

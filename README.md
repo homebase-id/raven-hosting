@@ -455,6 +455,7 @@ What verifying does, in short:
 | Someone verifies | Email and a public web page turn on. They get the bigger storage and the higher number of email aliases of their plan and Registered. |
 | They were on Free | They move to Registered. |
 | They were on any other plan | They stay on it. |
+| They are on a family plan | They keep just their share of its storage. Email, the web page and the aliases turn on as for anyone. |
 | Their paid plan ends | They go to Registered, not Free. |
 | An admin revokes or resets them | They lose what verifying gave them. If verifying had put them on Registered, they go back to Free. |
 | An admin turned off their email or web page | It stays off, even if they verify. |
@@ -481,7 +482,7 @@ An owner can have a public home page and email by verifying with a card, which k
   admin gives, and the other people on a group plan do not count.
 - **Verified**, the identity gets [add-ons](#admin-pages) (`added_by` `verification`), which outlive its plan: the public
   home page, email, and at least Registered's storage (`minimum-storage`) and aliases (`minimum-email-aliases`). So it has the
-  more of what its plan and Registered give, and never less than before. From `free` it moves to Registered; on any other
+  more of what its plan and Registered give (but on a group plan only its share of the storage, the buyer too), and never less than before. From `free` it moves to Registered; on any other
   plan it stays, and goes to Registered instead of `free` when a paid one runs out, with the more of the two. They do not override an admin's "off"
   (the hourly check gives nothing new to someone whose page is off), nor a move to `free` an admin made since, and keep Registered's values from when they verified. Someone verified before verifying gave all this gets it within the
   hour (`GiveDueAsync`). Revoking and resetting take all this back, and Registered too when verifying gave it: not one an
