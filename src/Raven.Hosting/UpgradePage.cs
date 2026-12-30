@@ -14,7 +14,7 @@ namespace Raven.Hosting;
 /// Who is signed in to the upgrade page: an identity whose owner proved it with YouAuth, the host it was last seen
 /// on, and the name on its public profile card when it signed in. In a data-protected, time-limited cookie for the whole site, so the landing page knows them too.
 /// </summary>
-public class UpgradeSession(IDataProtectionProvider dataProtection, TimeProvider time)
+public class UpgradeSession(IDataProtectionProvider dataProtection, YouAuthLoginStore store, TimeProvider time)
 {
     public const string CookieName = "raven_upgrade";
 
@@ -41,7 +41,8 @@ public class UpgradeSession(IDataProtectionProvider dataProtection, TimeProvider
     public bool MustSignInFor(string? next, [NotNullWhen(false)] Data? data) =>
         data == null || next == UpgradePage.NextAdmin && IsTooOldForAdmin(data);
 
-    /// <summary>The signed-in identity; null when there is no cookie, or it expired or was tampered with</summary>
+    /// <summary>The signed-in identity; null when there is no cookie, it expired or was tampered with, or they signed
+    /// out since, in any browser</summary>
     public Data? Read(HttpContext context)
     {
         var cookie = context.Request.Cookies[CookieName];
@@ -53,6 +54,10 @@ public class UpgradeSession(IDataProtectionProvider dataProtection, TimeProvider
         try
         {
             var data = JsonSerializer.Deserialize<Data>(_protector.Unprotect(cookie, out var expires));
+            if (data != null && (data.SignedInAt ?? 0) <= store.SignedOutAt(data.Identity))
+            {
+                return null;
+            }
             // Renewed while in use: it runs from the last visit, not from signing in
             if (data != null && expires - DateTimeOffset.UtcNow < Lifetime - RenewAfter && !context.Response.HasStarted)
             {
@@ -69,7 +74,18 @@ public class UpgradeSession(IDataProtectionProvider dataProtection, TimeProvider
     public void Write(HttpContext context, Data data) =>
         context.Response.Cookies.Append(CookieName, _protector.Protect(JsonSerializer.Serialize(data), Lifetime), Options());
 
-    public void Clear(HttpContext context) => context.Response.Cookies.Delete(CookieName, Options());
+    /// <summary>
+    /// Signs them out in every browser: a copy of the cookie is refused from now on, and so is one written by an answer
+    /// that was still on its way
+    /// </summary>
+    public async Task SignOutAsync(HttpContext context)
+    {
+        if (Read(context) is { } data)
+        {
+            await store.SignOutAsync(data.Identity, time.GetUtcNow().ToUnixTimeMilliseconds());
+        }
+        context.Response.Cookies.Delete(CookieName, Options());
+    }
 
     private static CookieOptions Options() => new()
     {
@@ -121,6 +137,9 @@ public static class UpgradePage
 
     // The plan chosen before signing in, kept across the trip to the identity and back
     private const string NextPlanCookie = "raven_next_plan";
+
+    // With a sign-in's state after it: that sign-in was begun in this browser. One each, so two tabs can both sign in
+    private const string BegunCookie = "raven_sign_in_";
 
     // The $0 plan someone verifies with a card for. Apart from the one above, as they may have to sign in again meanwhile
     private const string VerifyForCookie = "raven_verify_for";
@@ -290,7 +309,9 @@ public static class UpgradePage
             {
                 context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
             }
-            return Results.Redirect(await login.BeginAsync(requested, hint));
+            var (url, state) = await login.BeginAsync(requested, hint);
+            context.Response.Cookies.Append(BegunCookie + state, "1", NextPlanCookieOptions());
+            return Results.Redirect(url);
         });
 
         page.MapGet("/youauth-callback", async (HttpContext context, [FromQuery] string? state,
@@ -303,6 +324,13 @@ public static class UpgradePage
             {
                 return Results.NotFound();
             }
+
+            // Only in the browser it was begun in: a link to here must not sign someone in as whoever made it
+            if (context.Request.Cookies[BegunCookie + state] == null)
+            {
+                return Message(StatusCodes.Status400BadRequest, "Not signed in", YouAuthLogin.Expired);
+            }
+            context.Response.Cookies.Delete(BegunCookie + state, NextPlanCookieOptions());
 
             var result = await login.CompleteAsync(state, publicKey, salt, error, errorDescription);
             if (result.Identity == null)
@@ -764,7 +792,7 @@ public static class UpgradePage
         });
 
         // The form is read only so the antiforgery token is checked
-        page.MapPost("/sign-out", (HttpContext context, IFormCollection form, UpgradeOptions options,
+        page.MapPost("/sign-out", async (HttpContext context, IFormCollection form, UpgradeOptions options,
             UpgradeSession session) =>
         {
             if (!options.Enabled)
@@ -772,7 +800,7 @@ public static class UpgradePage
                 return Results.NotFound();
             }
 
-            session.Clear(context);
+            await session.SignOutAsync(context);
             return Results.Redirect("/");
         });
     }

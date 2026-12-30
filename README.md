@@ -337,7 +337,8 @@ The public pages, in `SitePages.cs`, on the same Razor components and stylesheet
 
 **Create a free identity** goes to the visitor's region's sign-up host: the page carries the EU host and
 `wwwroot/assets/signup.js` picks by time zone, then language, in step with odin-js `detectRegion`. Every header
-has **Sign in**, or the identity signed in and **Sign out**, which goes back to `/`.
+has **Sign in**, or the identity signed in and **Sign out**, which goes back to `/` and ends its sign-ins in every
+browser (`sign_outs`: a cookie from before it is refused).
 
 ### Report mail
 
@@ -519,7 +520,8 @@ Where an owner gets a bigger plan. Their owner console sends them to
    to `https://<identity>/api/owner/v1/youauth/authorize` (`client_id` = the public domain, `client_type=domain`,
    `cipher=aes-gcm`). The owner is usually already signed in to their identity, so there is no password; the
    first time there is a consent screen naming this service.
-2. **Callback** (`/upgrade/youauth-callback`): the state is taken once; the service derives the exchange secret,
+2. **Callback** (`/upgrade/youauth-callback`): only the browser the sign-in was begun in can finish it (a cookie named after
+   the state). The state is taken once; the service derives the exchange secret,
    trades its digest at `https://<identity>/api/owner/v1/youauth/token`, and opens the token (AES-GCM; an
    identity answering `aes-cbc` is refused as a downgrade). A token that opens is the proof the owner of that
    identity is here. The session is a data-protected cookie for the whole site, for 30 days from the last visit (renewed while in use). The admin pages want a sign-in from the last 7 days, however often they are used. The cookie also keeps the
