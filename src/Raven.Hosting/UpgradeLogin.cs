@@ -54,7 +54,8 @@ public class UpgradeOptions
 /// <summary>
 /// The outcome of a YouAuth login: the identity whose owner signed in, or why nobody did
 /// </summary>
-public record UpgradeLoginResult(string? Identity, string? HostHint, string? Error)
+/// <param name="BegunAt">When they set off to their identity, in unix ms; null when nobody signed in</param>
+public record UpgradeLoginResult(string? Identity, string? HostHint, string? Error, long? BegunAt = null)
 {
     public static UpgradeLoginResult Failed(string error) => new(null, null, error);
 }
@@ -65,7 +66,7 @@ public record YouAuthApp(Guid Id, string CallbackUrl, string PermissionRequest);
 
 /// <summary>What an app calls the identity with after signing in, or why it did not</summary>
 /// <param name="Token">The client access token, as it is sent: base64</param>
-public record YouAuthAppResult(string? Identity, string? HostHint, string? Token, byte[]? SharedSecret, string? Error)
+public record YouAuthAppResult(string? Identity, string? HostHint, string? Token, byte[]? SharedSecret, string? Error, long? BegunAt = null)
 {
     public static YouAuthAppResult Failed(string error) => new(null, null, null, null, error);
 }
@@ -99,9 +100,9 @@ public class YouAuthLogin(
 
     /// <summary>
     /// Makes a key pair and a single-use state for <paramref name="identity"/>, and returns the identity's authorize
-    /// URL to send the browser to
+    /// URL to send the browser to, and the state: only the browser it was begun in may finish it, which the caller sees to
     /// </summary>
-    public Task<string> BeginAsync(string identity, string? hostHint) =>
+    public Task<(string Url, string State)> BeginAsync(string identity, string? hostHint) =>
         BeginAsync(identity, hostHint, "", "/api/owner/v1/youauth/authorize", new Dictionary<string, string>
         {
             ["client_id"] = options.PublicDomain,
@@ -112,18 +113,18 @@ public class YouAuthLogin(
         });
 
     /// <summary>As <see cref="BeginAsync(string, string?)"/>, for an app: the owner is asked to install it the first time</summary>
-    public Task<string> BeginAppAsync(string identity, YouAuthApp app) =>
-        BeginAsync(identity, null, AppStatePrefix, "/api/v2/youauth/authorize", new Dictionary<string, string>
+    public async Task<string> BeginAppAsync(string identity, YouAuthApp app) =>
+        (await BeginAsync(identity, null, AppStatePrefix, "/api/v2/youauth/authorize", new Dictionary<string, string>
         {
             ["client_id"] = app.Id.ToString(),
             ["client_type"] = "app",
             ["client_info"] = "",
             ["redirect_uri"] = app.CallbackUrl,
             ["permission_request"] = app.PermissionRequest,
-        });
+        })).Url;
 
-    private async Task<string> BeginAsync(string identity, string? hostHint, string statePrefix, string authorizePath,
-        Dictionary<string, string> query)
+    private async Task<(string Url, string State)> BeginAsync(string identity, string? hostHint, string statePrefix,
+        string authorizePath, Dictionary<string, string> query)
     {
         using var key = YouAuthCrypto.NewKey();
         var state = statePrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -134,8 +135,8 @@ public class YouAuthLogin(
         query["public_key"] = YouAuthCrypto.PublicKeyJwkBase64Url(key);
         query["state"] = state;
         query["cipher"] = YouAuthCrypto.CipherAesGcm;
-        return $"https://{identity}{authorizePath}?" +
-               string.Join("&", query.Select(q => $"{q.Key}={Uri.EscapeDataString(q.Value)}"));
+        return ($"https://{identity}{authorizePath}?" +
+                string.Join("&", query.Select(q => $"{q.Key}={Uri.EscapeDataString(q.Value)}")), state);
     }
 
     /// <summary>
@@ -146,7 +147,7 @@ public class YouAuthLogin(
         string? errorDescription)
     {
         var done = await CompleteAsync(false, state, publicKey, salt, error, errorDescription);
-        return new UpgradeLoginResult(done.Identity, done.HostHint, done.Error);
+        return new UpgradeLoginResult(done.Identity, done.HostHint, done.Error, done.BegunAt);
     }
 
     /// <summary>As <see cref="CompleteAsync(string?, string?, string?, string?, string?)"/>, for a login begun as an app</summary>
@@ -208,7 +209,8 @@ public class YouAuthLogin(
                 Convert.FromBase64String(token.Base64ClientAuthTokenCipher ?? ""));
 
             logger.LogInformation("{identity} signed in{as}", login.Identity, app ? " for the chat alerts" : " to the upgrade page");
-            return new YouAuthAppResult(login.Identity, login.HostHint, Convert.ToBase64String(clientAuthToken), sharedSecret, null);
+            return new YouAuthAppResult(login.Identity, login.HostHint, Convert.ToBase64String(clientAuthToken), sharedSecret, null,
+                login.ExpiresAt - (long)StateLifetime.TotalMilliseconds);
         }
         catch (Exception e) when (e is CryptographicException or FormatException or JsonException or HttpRequestException
                                       or TaskCanceledException or KeyNotFoundException or InvalidOperationException)
@@ -239,11 +241,11 @@ public class YouAuthLogin(
 }
 
 /// <summary>A YouAuth login in progress, under its state</summary>
-public record YouAuthLoginState(string Identity, string? HostHint, string ProtectedPrivateKey);
+public record YouAuthLoginState(string Identity, string? HostHint, string ProtectedPrivateKey, long ExpiresAt);
 
 /// <summary>
 /// YouAuth logins in progress, and the data-protection keys that seal them and the upgrade page's session cookie,
-/// in the same SQLite file as the codes, so both survive a restart
+/// in the same SQLite file as the codes, so both survive a restart; and when each identity last signed out
 /// </summary>
 public class YouAuthLoginStore : IXmlRepository
 {
@@ -296,7 +298,37 @@ public class YouAuthLoginStore : IXmlRepository
         {
             return null;
         }
-        return new YouAuthLoginState(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2));
+        return new YouAuthLoginState(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2),
+            reader.GetInt64(3));
+    }
+
+    //
+    // Signing out
+    //
+
+    /// <summary>Ends every sign-in the identity has made until now, in every browser</summary>
+    public async Task SignOutAsync(string identity, long now)
+    {
+        await using var connection = Open();
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO sign_outs (identity, signed_out_at) VALUES (@identity, @now)
+            ON CONFLICT (identity) DO UPDATE SET signed_out_at = MAX(signed_out_at, excluded.signed_out_at);
+            """;
+        command.Parameters.AddWithValue("@identity", identity);
+        command.Parameters.AddWithValue("@now", now);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>When the identity last signed out, in unix ms; null when it never has</summary>
+    public long? SignedOutAt(string identity)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT signed_out_at FROM sign_outs WHERE identity = @identity;";
+        command.Parameters.AddWithValue("@identity", identity);
+        return command.ExecuteScalar() as long?;
     }
 
     //
@@ -374,6 +406,10 @@ public class YouAuthLoginStore : IXmlRepository
                 CREATE TABLE IF NOT EXISTS data_protection_keys (
                     name TEXT PRIMARY KEY,
                     xml TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sign_outs (
+                    identity TEXT PRIMARY KEY,
+                    signed_out_at INTEGER NOT NULL
                 );
                 """;
             command.ExecuteNonQuery();

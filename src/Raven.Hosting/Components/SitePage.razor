@@ -69,6 +69,7 @@
                         }
                         <form method="post" action="@($"{UpgradePage.Root}/sign-out")">
                             <AntiforgeryField Token="_antiforgery!" />
+                            <input type="hidden" name="identity" value="@_signedIn.Identity">
                             <button type="submit">Sign out</button>
                         </form>
                     </div>

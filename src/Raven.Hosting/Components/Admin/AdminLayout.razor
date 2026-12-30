@@ -40,6 +40,7 @@
             <a href="/" class="rounded-[10px] border border-white/50 px-3 py-1 text-xs font-semibold text-white no-underline hover:bg-white/10">Site</a>
             <form method="post" action="@($"{UpgradePage.Root}/sign-out")">
                 <input type="hidden" name="@Admin.Antiforgery.FormFieldName" value="@Admin.Antiforgery.RequestToken">
+                <input type="hidden" name="identity" value="@Admin.Identity">
                 <button type="submit" class="cursor-pointer rounded-[10px] border border-white/50 bg-transparent px-3 py-1 text-xs font-semibold text-white hover:bg-white/10">Sign out</button>
             </form>
         </div>
