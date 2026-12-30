@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
@@ -32,12 +33,12 @@ public class UpgradeSession(IDataProtectionProvider dataProtection, TimeProvider
     /// <param name="SignedInAt">When the owner last proved it is them, in unix ms; renewing the cookie leaves it</param>
     public record Data(string Identity, string? Host, string? Name = null, long? SignedInAt = null);
 
-    /// <summary>Signed in too long ago for the admin pages, which want it done again</summary>
-    public bool IsTooOldForAdmin(Data data) =>
+    // Signed in too long ago for the admin pages, which want it done again
+    private bool IsTooOldForAdmin(Data data) =>
         data.SignedInAt is not { } at || time.GetUtcNow() - DateTimeOffset.FromUnixTimeMilliseconds(at) >= AdminLifetime;
 
     /// <summary>Whether they have to sign in, again too, before going on to the page after (<see cref="UpgradePage.NextPath"/>)</summary>
-    public bool MustSignInFor(string? next, Data? data) =>
+    public bool MustSignInFor(string? next, [NotNullWhen(false)] Data? data) =>
         data == null || next == UpgradePage.NextAdmin && IsTooOldForAdmin(data);
 
     /// <summary>The signed-in identity; null when there is no cookie, or it expired or was tampered with</summary>
@@ -234,8 +235,7 @@ public static class UpgradePage
 
             var nextPath = NextPath(next);
             var signedIn = session.Read(context);
-            if (signedIn != null && !session.MustSignInFor(next, signedIn) &&
-                (requested == null || requested == signedIn.Identity))
+            if (!session.MustSignInFor(next, signedIn) && (requested == null || requested == signedIn.Identity))
             {
                 if (nextPath != null)
                 {

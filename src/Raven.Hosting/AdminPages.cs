@@ -1455,7 +1455,7 @@ public static class AdminPages
 
         var session = services.GetRequiredService<UpgradeSession>();
         var signedIn = session.Read(context);
-        if (signedIn == null || session.IsTooOldForAdmin(signedIn))
+        if (session.MustSignInFor(UpgradePage.NextAdmin, signedIn))
         {
             return Results.Redirect(SitePages.SignInForAdmin);
         }

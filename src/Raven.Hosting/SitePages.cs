@@ -48,7 +48,8 @@ public static class SitePages
         // Once a page of its own, and still linked to
         app.MapGet("/pricing", (HttpContext context) => Results.Redirect($"/{context.Request.QueryString}#plans"));
 
-        // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on
+        // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on,
+        // unless the admin pages want it done again
         app.MapGet(SignIn, async (HttpContext context, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, PlanStore planStore) =>
         {
