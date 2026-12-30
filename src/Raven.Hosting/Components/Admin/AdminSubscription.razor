@@ -319,9 +319,9 @@
                             @if (Row.Entitlement.QuotaBytes is { } quota)
                             {
                                 <span class="font-semibold">@StorageSize.Format(quota)</span>
-                                @if (Row.Entitlement.ExtraBytes > 0 && quota - Row.Entitlement.ExtraBytes is var planQuota)
+                                @if (Row.Entitlement is { ExtraBytes: > 0, BaseBytes: { } baseBytes })
                                 {
-                                    <span class="text-muted"> = @StorageSize.Format(planQuota) plan + @StorageSize.Format(Row.Entitlement.ExtraBytes) add-ons</span>
+                                    <span class="text-muted"> = @StorageSize.Format(baseBytes) @(baseBytes > g.QuotaBytes ? "from verifying" : "plan") + @StorageSize.Format(Row.Entitlement.ExtraBytes) add-ons</span>
                                 }
                             }
                             else

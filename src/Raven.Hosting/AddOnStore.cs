@@ -57,11 +57,13 @@ public record AddOn(
         AddOnKind.Storage => $"+{StorageSize.Format(Amount)} storage",
         AddOnKind.PublicWebPresence => Amount == 1 ? "Public home page on" : "Public home page off",
         AddOnKind.PublicEmail => Amount == 1 ? "Public email address" : "Public email address off",
-        AddOnKind.EmailAliases => $"+{Amount} email alias{(Amount == 1 ? "" : "es")}",
+        AddOnKind.EmailAliases => $"+{Aliases}",
         AddOnKind.MinimumStorage => $"At least {StorageSize.Format(Amount)} storage",
-        AddOnKind.MinimumEmailAliases => $"At least {Amount} email alias{(Amount == 1 ? "" : "es")}",
+        AddOnKind.MinimumEmailAliases => $"At least {Aliases}",
         _ => Kind,
     };
+
+    private string Aliases => $"{Amount} email alias{(Amount == 1 ? "" : "es")}";
 }
 
 /// <summary>
@@ -75,6 +77,9 @@ public record AddOn(
 /// the plan's are not known</param>
 public record Entitlement(long? QuotaBytes, bool? PublicWebPresence, bool? EmailEnabled, int? EmailAliasLimit, long ExtraBytes)
 {
+    /// <summary>The quota without the storage add-ons: the plan's, or the minimum when that is more</summary>
+    public long? BaseBytes => QuotaBytes - ExtraBytes;
+
     public static Entitlement Of(PlanGrant grant, IEnumerable<AddOn> addOns)
     {
         var active = addOns.Where(a => a.IsActive).ToList();

@@ -42,7 +42,7 @@ public record Plan(
     public bool IsGroup => Seats > 1;
 
     /// <summary>For sale at $0, for one person: the plan given for checking a card</summary>
-    public bool IsFreeWithCard => !IsGroup && Prices.Count > 0 && Prices.All(p => p.AmountCents == 0);
+    public bool IsFreeWithCard => !IsGroup && Prices.Count > 0 && CostsNothing;
 
     /// <summary>The quota as people read it, e.g. "1 TB"</summary>
     public string Storage => StorageSize.Format(QuotaBytes);

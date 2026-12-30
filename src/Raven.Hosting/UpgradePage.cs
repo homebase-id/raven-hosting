@@ -349,7 +349,7 @@ public static class UpgradePage
                 return TooSmall(chosen, fit);
             }
             // With a paid term too, the checkout asks once they choose the $0 one
-            if (chosen.Prices.All(p => p.AmountCents == 0) &&
+            if (chosen.CostsNothing &&
                 await verifications.MustVerifyForAsync(chosen.Prices[0], signedIn.Identity, located.Now))
             {
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
@@ -497,7 +497,7 @@ public static class UpgradePage
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, plan, price.Months);
             }
 
-            if (payments.Enabled && IsRegistering(plan, await subscriptions.OwnedByAsync(signedIn.Identity)))
+            if (payments.Enabled && plan.IsRegistered && IsRegistering(plan, await subscriptions.OwnedByAsync(signedIn.Identity)))
             {
                 await verifications.RegisterAsync(signedIn.Identity);
                 return Results.Redirect(VerifyPages.Root);

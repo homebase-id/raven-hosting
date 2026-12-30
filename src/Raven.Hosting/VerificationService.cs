@@ -44,9 +44,7 @@ public class TooManyTriesException : Exception;
 /// <summary>
 /// Verifying owners by a card (README, "Verified identities"): a working card is enough to trust an identity with a
 /// public page and email, as a way to keep spammers out. It is shown by a $0 card payment, which charges nothing, or by
-/// buying a plan. Verified, the identity gets a public home page, email, and at least the storage and aliases of the
-/// Registered plan, as add-ons, which stay whatever plan it is on: nothing it has that is more is taken away. From the free
-/// plan it moves to Registered.
+/// buying a plan. What it gives are add-ons, which stay whatever plan the identity is on.
 /// </summary>
 public class VerificationService(
     MollieOptions options,
@@ -398,9 +396,8 @@ public class VerificationService(
     }
 
     /// <summary>
-    /// The worker, hourly: verified identities yet to get something verifying gives, because an admin's temporary "off" was
-    /// in the way or they verified before it gave that, or yet to have it set on their host, because it could not be
-    /// reached and they have no grant, which would retry
+    /// The worker, hourly: gives verified identities what verifying did not give them yet, and sets it on the host of those
+    /// with no grant to retry it
     /// </summary>
     public async Task GiveDueAsync()
     {
@@ -412,9 +409,9 @@ public class VerificationService(
         foreach (var verification in await store.ActiveAsync(options.TestMode))
         {
             var identity = verification.Identity;
-            // Given once, then taken away by an admin: left so
             if (await GiveAsync(identity, verification.Method, onlyNew: true) ||
-                (await addOns.ListAsync(identity)).Any(a => a.IsActive && IsOurs(a)) && await grants.CurrentForAsync(identity) == null)
+                await grants.CurrentForAsync(identity) == null &&
+                (await addOns.ListAsync(identity)).Any(a => a.IsActive && IsOurs(a)))
             {
                 await SetRegisteredOnHostAsync(identity);
             }
@@ -733,15 +730,18 @@ public class VerificationService(
     {
         if (await plans.ReapplyAsync(identity) == null)
         {
-            await plans.GrantPresentAsync(identity, "Kept its plan, to add to it", AddedBy);
+            await GrantPresentAsync(identity);
         }
     }
+
+    private Task<PlanGrant?> GrantPresentAsync(string identity) =>
+        plans.GrantPresentAsync(identity, "Kept its plan, to add to it", AddedBy);
 
     // The same for someone just verified, who moves from the free plan to Registered, keeping what they had more of
     private async Task SetRegisteredOnHostAsync(string identity)
     {
-        var current = await grants.CurrentForAsync(identity) ??
-                      await plans.GrantPresentAsync(identity, "Kept its plan, to add to it", AddedBy);
+        var before = await grants.CurrentForAsync(identity);
+        var current = before ?? await GrantPresentAsync(identity);
         if (current != null && UpgradePage.SamePlan(current.PlanId, SitePages.FreePlanId) &&
             await planStore.RegisteredAsync() is { } registered &&
             // An old grant does not say how much storage it gave: its host does
@@ -751,9 +751,11 @@ public class VerificationService(
                 Math.Max(registered.QuotaBytes, quota),
                 publicEmail: registered.PublicEmail || current.PublicEmail == true,
                 emailAliases: Math.Max(registered.EmailAliases, current.EmailAliases ?? 0));
-            return;
         }
-        await plans.ReapplyAsync(identity);
+        else if (before != null)
+        {
+            await plans.ReapplyAsync(identity);
+        }
     }
 
     // The same for someone no longer verified, who goes from Registered back to the free plan, unless it is a subscription's

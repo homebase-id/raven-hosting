@@ -1,5 +1,3 @@
-using System.Net;
-using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,34 +14,15 @@ public class VerifyingGivesTests
     private const string Sam = "sam.example";
     private const long Gb = 1073741824;
 
-    /// <summary>Every payment is a card's, paid</summary>
-    private sealed class PaidMollie : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var parts = request.RequestUri!.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var body = request.Method == HttpMethod.Delete ? ""
-                : parts[^1] == "payments" ? $$$"""
-                    {"_embedded":{"payments":[{"id":"tr_{{{parts[^2]}}}","status":"paid","customerId":"{{{parts[^2]}}}",
-                    "mandateId":"mdt_1","amount":{"currency":"USD","value":"0.00"} }]} }
-                    """
-                : """{"id":"mdt_1","status":"valid","method":"creditcard","details":{"cardFingerprint":"card"} }""";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(body, Encoding.UTF8, "application/json"),
-            });
-        }
-    }
-
     private InvitationCodeServer _inner = null!;
     private WebApplicationFactory<Program> _server = null!;
-    private PaidMollie _mollie = null!;
+    private FakeCardChecks _mollie = null!;
 
     [SetUp]
     public async Task SetUp()
     {
         _inner = new InvitationCodeServer(seedPlans: false);
-        _mollie = new PaidMollie();
+        _mollie = new FakeCardChecks();
         _server = _inner.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("RavenHosting:Mollie:ApiKey", "test_key");
