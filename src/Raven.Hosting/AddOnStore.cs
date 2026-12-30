@@ -106,6 +106,10 @@ public record Entitlement(long? QuotaBytes, bool? PublicWebPresence, bool? Email
     /// <summary>The public email add-on in effect, on or off: the latest; null when there is none</summary>
     public static AddOn? PublicEmail(IEnumerable<AddOn> addOns) => Latest(addOns, AddOnKind.PublicEmail);
 
+    /// <summary>Whether an admin took away what verifying gave of this kind, with nothing in its place</summary>
+    public static bool IsTakenAway(IReadOnlyCollection<AddOn> all, string kind) =>
+        all.Any(a => a.Kind == kind && a.AddedBy == VerificationService.AddedBy) && Latest(all, kind) == null;
+
     private static AddOn? Latest(IEnumerable<AddOn> addOns, string kind) =>
         addOns.Where(a => a.IsActive && a.Kind == kind).MaxBy(a => a.Id);
 }

@@ -82,7 +82,7 @@ public class PlanService(
     /// <param name="emailAliases">The email aliases to give, when not the plan's now</param>
     public async Task<PlanGrant> GrantAsync(string? identity, string? planId, string? source, string? reference,
         string? host, string? note = null, string? madeBy = null, long? quotaBytes = null, long? subscriptionId = null,
-        bool? publicEmail = null, int? emailAliases = null)
+        bool? publicEmail = null, int? emailAliases = null, bool? publicWebPresence = null, long? after = null)
     {
         if (string.IsNullOrWhiteSpace(planId))
         {
@@ -92,7 +92,7 @@ public class PlanService(
                    throw new InvalidPlanGrantRequestException($"There is no plan '{planId.Trim()}'");
 
         var (grant, created) = await store.CreateAsync(identity, plan, source, reference, host, Now, note, madeBy,
-            quotaBytes, subscriptionId, publicEmail, emailAliases);
+            quotaBytes, subscriptionId, publicEmail, emailAliases, publicWebPresence, after);
         return created || grant.Status == PlanGrantStatus.Pending ? await ApplyAsync(grant) : grant;
     }
 
@@ -118,7 +118,7 @@ public class PlanService(
         return await GrantAsync(identity, plan.Id, PlanGrantSource.Admin, null, located.Host, note, madeBy,
             located.Identity.QuotaBytes,
             publicEmail: plan.PublicEmail || located.Identity.EmailEnabled == true,
-            emailAliases: Math.Max(plan.EmailAliases, located.Identity.EmailAliasLimit ?? 0));
+            emailAliases: Math.Max(plan.EmailAliases, located.Identity.EmailAliasLimit ?? 0), after: 0);
     }
 
     /// <summary>
@@ -566,6 +566,10 @@ public record IdentityOnHost(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public long ExtraBytes { get; init; }
+
+    /// <summary>The storage it has at least, whatever plan it moves to: set here like <see cref="ExtraBytes"/></summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long MinimumBytes { get; init; }
 
     /// <summary>The quota its plan gives, without its storage add-ons</summary>
     [System.Text.Json.Serialization.JsonIgnore]

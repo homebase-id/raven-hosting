@@ -793,9 +793,15 @@ public static class UpgradePage
         }
 
         // Storage add-ons stay whatever plan they choose: plans are compared with the rest of their quota
-        var extra = (await context.RequestServices.GetRequiredService<AddOnStore>().ListAsync(signedIn.Identity))
-            .Where(a => a.IsActive && a.Kind == AddOnKind.Storage).Sum(a => a.Amount);
-        return new Located(signedIn, located.Identity is { } now ? now with { ExtraBytes = extra } : null, null);
+        var active = (await context.RequestServices.GetRequiredService<AddOnStore>().ListAsync(signedIn.Identity))
+            .Where(a => a.IsActive).ToList();
+        return new Located(signedIn, located.Identity is { } now
+            ? now with
+            {
+                ExtraBytes = active.Where(a => a.Kind == AddOnKind.Storage).Sum(a => a.Amount),
+                MinimumBytes = active.Where(a => a.Kind == AddOnKind.MinimumStorage).Select(a => a.Amount).DefaultIfEmpty().Max(),
+            }
+            : null, null);
     }
 
     private const string ProblemDeclined = "declined";
@@ -943,16 +949,18 @@ public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
         {
             return new PlanFit(null, true);
         }
-        if (now.UsedBytes is { } used && used >= plan.QuotaBytes + now.ExtraBytes)
+        // A group plan's is for everyone on it, a minimum for one
+        var gives = plan.IsGroup ? plan.QuotaBytes : Math.Max(plan.QuotaBytes, now.MinimumBytes);
+        if (now.UsedBytes is { } used && used >= gives + now.ExtraBytes)
         {
             return new PlanFit($"You store {StorageSize.Format(used)}", false);
         }
         return (plan.IsGroup && group is { IsManager: true } ? group.View.Subscription.PoolBytes : now.PlanQuotaBytes) switch
         {
             null => new PlanFit(null, true),
-            var quota when plan.QuotaBytes > quota =>
-                new PlanFit($"{StorageSize.Format(plan.QuotaBytes - quota.Value)} more than now", true, IsMore: true),
-            var quota when plan.QuotaBytes == quota => new PlanFit("The same space as now", true),
+            var quota when gives > quota =>
+                new PlanFit($"{StorageSize.Format(gives - quota.Value)} more than now", true, IsMore: true),
+            var quota when gives == quota => new PlanFit("The same space as now", true),
             var quota => new PlanFit($"Less than you have now ({StorageSize.Format(quota.Value)})", true),
         };
     }

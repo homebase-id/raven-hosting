@@ -435,6 +435,78 @@ public class VerifyingGivesTests
         Assert.That(page.Contains("<strong>A public profile and blog</strong>"), Is.EqualTo(!hasOwn));
     }
 
+    [Test]
+    public async Task APlanBoughtMeanwhileIsNotReplaced()
+    {
+        await OnPlanAsync("free");
+        var read = (await Get<PlanGrantStore>().CurrentForAsync(Sam))!;
+        var bought = await Get<PlanService>().GrantAsync(Sam, "paid", PlanGrantSource.Purchase, null, Host);
+
+        var latest = await Get<PlanService>().GrantAsync(Sam, "registered", PlanGrantSource.Admin, null, Host, after: read.Id);
+
+        Assert.That((latest.Id, Has.PlanId), Is.EqualTo((bought.Id, "paid")));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task TakingItBackIsFinishedWhenItStoppedHalfWay(bool isReset)
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        var verification = (await Verifications.ForAsync(Sam))!;
+        foreach (var addOn in await Get<AddOnStore>().ListAsync(Sam))
+        {
+            await Get<AddOnStore>().RemoveAsync(Sam, addOn.Id, "admin", Now);
+        }
+        await (isReset
+            ? Get<VerificationStore>().DeleteAsync(verification.Id, Sam)
+            : Get<VerificationStore>().SetRevokedAsync(verification.Id, Now, "admin"));
+
+        await Verifications.GiveDueAsync();
+
+        Assert.That((Has.PlanId, Has.QuotaBytes, Has.EmailEnabled), Is.EqualTo(("free", 5 * Gb, false)));
+    }
+
+    [Test]
+    public async Task APageAnAdminTookAwayStaysAway()
+    {
+        await OnPlanAsync("free");
+        var page = await Get<AddOnStore>().AddAsync(Sam, AddOnKind.PublicWebPresence, 1, null, null, VerificationService.AddedBy, Now);
+        await Get<VerificationStore>().AddAsync(Sam, VerificationMethod.CardCheck, "tr_old", "card", true, Now);
+        await Get<AddOnStore>().RemoveAsync(Sam, page.Id, "admin", Now);
+
+        await Verifications.GiveDueAsync();
+        Assert.That((Has.PlanId, Has.PublicWebPresence), Is.EqualTo(("free", false)));
+
+        var paid = (await Get<PlanStore>().GetAsync("paid"))!;
+        var bought = await Get<SubscriptionService>().BuyAsync(Sam, paid, paid.Prices[0], Host, InvoicePaidBy.TestCheckout, "test-1");
+        await Get<SubscriptionService>().EndNowAsync(bought.Id, "admin");
+        Assert.That((Has.PlanId, Has.PublicWebPresence), Is.EqualTo(("registered", false)));
+    }
+
+    [Test]
+    public async Task RevokingLeavesThePageTheirFreePlanGave()
+    {
+        await Get<PlanStore>().UpdateAsync("free", new PlanChange(PublicWebPresence: true));
+        await OnPlanAsync("free");
+        await Get<PlanStore>().UpdateAsync("free", new PlanChange(PublicWebPresence: false));
+        await VerifyAsync();
+
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        Assert.That((Has.PlanId, Has.PublicWebPresence), Is.EqualTo(("free", true)));
+    }
+
+    [Test]
+    public async Task ASmallerPlanIsNotTooSmallWithTheMinimum()
+    {
+        var smaller = (await Get<PlanStore>().GetAsync("invited-20"))!;
+        var now = new IdentityOnHost(Sam, "registered", 30 * Gb, true, UsedBytes: 25 * Gb);
+
+        Assert.That(PlanFit.Of(smaller, now).CanChoose, Is.False);
+        Assert.That(PlanFit.Of(smaller, now with { MinimumBytes = 30 * Gb }), Is.EqualTo(new PlanFit("The same space as now", true)));
+    }
+
     private async Task ForgetGrantedStorageAsync()
     {
         await using var connection = new SqliteConnection($"Data Source={_inner.DatabasePath}");
