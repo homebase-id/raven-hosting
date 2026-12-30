@@ -7,7 +7,7 @@ namespace Raven.Hosting.Tests;
 
 /// <summary>
 /// Identity hosts' plan API (odin-core #1994, /api/plans/v1 on the provisioning domain), faked in memory: which host
-/// serves which identity with which plan, quota and public web presence, what each host answers instead, and every
+/// serves which identity with which plan, quota, public web presence and email, what each host answers instead, and every
 /// request made.
 /// </summary>
 public sealed class FakeIdentityHosts : HttpMessageHandler
@@ -18,7 +18,8 @@ public sealed class FakeIdentityHosts : HttpMessageHandler
     public const long DefaultQuotaBytes = 64424509440;
 
     /// <summary>What a host has for an identity. QuotaBytes is the quota in effect, as the host reports it.</summary>
-    public record Identity(string? PlanId, long QuotaBytes = DefaultQuotaBytes, bool PublicWebPresence = true);
+    public record Identity(string? PlanId, long QuotaBytes = DefaultQuotaBytes, bool PublicWebPresence = true,
+        bool EmailEnabled = false, int EmailAliasLimit = 0);
 
     // host -> identity -> what it has
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, Identity>> _identities = new();
@@ -32,11 +33,15 @@ public sealed class FakeIdentityHosts : HttpMessageHandler
     /// <summary>Hosts from before odin-core #1994: they answer only {domain, planId} and ignore what plans give</summary>
     public HashSet<string> Old { get; } = [];
 
+    /// <summary>Hosts from before odin-core #2427: they ignore the email values, and do not answer them</summary>
+    public HashSet<string> BeforeEmail { get; } = [];
+
     public ConcurrentQueue<(string Method, string Host, string Path, string? Body)> Requests { get; } = new();
 
     public void Serve(string host, string identity, string? planId = "free", long quotaBytes = DefaultQuotaBytes,
-        bool publicWebPresence = true) =>
-        _identities.GetOrAdd(host, _ => new())[identity] = new Identity(planId, quotaBytes, publicWebPresence);
+        bool publicWebPresence = true, bool emailEnabled = false, int emailAliasLimit = 0) =>
+        _identities.GetOrAdd(host, _ => new())[identity] =
+            new Identity(planId, quotaBytes, publicWebPresence, emailEnabled, emailAliasLimit);
 
     public void Forget(string host, string identity) => _identities.GetOrAdd(host, _ => new()).TryRemove(identity, out _);
 
@@ -100,12 +105,31 @@ public sealed class FakeIdentityHosts : HttpMessageHandler
                     has = has with { PublicWebPresence = publicWebPresence.GetBoolean() };
                 }
             }
+            if (!Old.Contains(host) && !BeforeEmail.Contains(host))
+            {
+                if (set.TryGetProperty("emailEnabled", out var emailEnabled))
+                {
+                    has = has with { EmailEnabled = emailEnabled.GetBoolean() };
+                }
+                if (set.TryGetProperty("emailAliasLimit", out var emailAliasLimit))
+                {
+                    has = has with { EmailAliasLimit = emailAliasLimit.GetInt32() };
+                }
+            }
             identities[identity] = has;
         }
 
-        object answer = Old.Contains(host)
-            ? new { domain = identity, planId = has.PlanId }
-            : new { domain = identity, planId = has.PlanId, quotaBytes = has.QuotaBytes, publicWebPresence = has.PublicWebPresence };
+        var answer = new Dictionary<string, object?> { ["domain"] = identity, ["planId"] = has.PlanId };
+        if (!Old.Contains(host))
+        {
+            answer["quotaBytes"] = has.QuotaBytes;
+            answer["publicWebPresence"] = has.PublicWebPresence;
+            if (!BeforeEmail.Contains(host))
+            {
+                answer["emailEnabled"] = has.EmailEnabled;
+                answer["emailAliasLimit"] = has.EmailAliasLimit;
+            }
+        }
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer) };
     }
 }

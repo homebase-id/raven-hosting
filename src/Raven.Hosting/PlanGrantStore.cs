@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
@@ -25,6 +26,9 @@ namespace Raven.Hosting;
 /// host drifted; null until then</param>
 /// <param name="Note">Why it was made, as the admin or the service said: "support goodwill", "expired"</param>
 /// <param name="MadeBy">The admin who made it on the admin pages; null for the API, codes, purchases and the service</param>
+/// <param name="PublicEmail">The plan's public email when the grant was made; null when its plan was already gone
+/// (<see cref="PlanGrantStore.FillEmailAsync"/>)</param>
+/// <param name="EmailAliases">The plan's email aliases when the grant was made; null like PublicEmail</param>
 /// <remarks>Each identity's latest grant is its subscription; the ones before it are its history.</remarks>
 public record PlanGrant(
     long Id,
@@ -46,7 +50,9 @@ public record PlanGrant(
     long? SubscriptionId = null,
     long? ReappliedAt = null,
     string? Note = null,
-    string? MadeBy = null)
+    string? MadeBy = null,
+    [property: JsonIgnore] bool? PublicEmail = null,
+    [property: JsonIgnore] int? EmailAliases = null)
 {
     /// <summary>When the host was last given it; null until it was</summary>
     public long? LastAppliedAt => ReappliedAt ?? AppliedAt;
@@ -116,10 +122,12 @@ public class PlanGrantStore
     /// </summary>
     /// <param name="quotaBytes">The quota to give, when not the plan's: a member's share of a group plan</param>
     /// <param name="subscriptionId">The paid subscription it comes from, if any</param>
+    /// <param name="publicEmail">Whether it gives email, when not as the plan says now</param>
+    /// <param name="emailAliases">The email aliases to give, when not the plan's now</param>
     /// <returns>The grant, and whether this call made it</returns>
     public async Task<(PlanGrant Grant, bool Created)> CreateAsync(string? identity, Plan plan, string? source,
         string? reference, string? hostHint, long now, string? note = null, string? madeBy = null,
-        long? quotaBytes = null, long? subscriptionId = null)
+        long? quotaBytes = null, long? subscriptionId = null, bool? publicEmail = null, int? emailAliases = null)
     {
         var normalizedIdentity = DomainNames.Normalize(identity) ??
                                  throw new InvalidPlanGrantRequestException("Invalid identity");
@@ -147,9 +155,9 @@ public class PlanGrantStore
             """
             INSERT INTO plan_grants (identity, plan_id, quota_bytes, public_web_presence, source, reference, status,
                                      host_hint, attempts, next_attempt_at, created_at, updated_at, subscription_id,
-                                     note, made_by)
+                                     note, made_by, public_email, email_aliases)
             VALUES (@identity, @planId, @quotaBytes, @publicWebPresence, @source, @reference, 'pending', @hostHint, 0,
-                    @now, @now, @now, @subscriptionId, @note, @madeBy)
+                    @now, @now, @now, @subscriptionId, @note, @madeBy, @publicEmail, @emailAliases)
             ON CONFLICT (reference) DO NOTHING;
             SELECT changes();
             """;
@@ -169,6 +177,8 @@ public class PlanGrantStore
         command.Parameters.AddWithValue("@planId", plan.Id);
         command.Parameters.AddWithValue("@quotaBytes", quotaBytes ?? plan.QuotaBytes);
         command.Parameters.AddWithValue("@publicWebPresence", plan.PublicWebPresence);
+        command.Parameters.AddWithValue("@publicEmail", publicEmail ?? plan.PublicEmail);
+        command.Parameters.AddWithValue("@emailAliases", emailAliases ?? plan.EmailAliases);
         command.Parameters.AddWithValue("@source", normalizedSource);
         command.Parameters.AddWithValue("@reference", normalizedReference);
         command.Parameters.AddWithValue("@hostHint", (object?)normalizedHint ?? DBNull.Value);
@@ -299,6 +309,16 @@ public class PlanGrantStore
         return await ReadOneAsync(command);
     }
 
+    /// <summary>The latest grant a paid subscription gave any of its members; null when it gave none</summary>
+    public async Task<PlanGrant?> LatestOfSubscriptionAsync(long subscriptionId)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = Select + " WHERE subscription_id = @subscriptionId ORDER BY id DESC LIMIT 1;";
+        command.Parameters.AddWithValue("@subscriptionId", subscriptionId);
+        return await ReadOneAsync(command);
+    }
+
     /// <summary>
     /// How many grants are of this plan, whatever its case
     /// </summary>
@@ -328,6 +348,28 @@ public class PlanGrantStore
     public Task<PlanGrant?> MarkPendingAsync(long id, string error, long nextAttemptAt, long now) =>
         UpdateAsync(id, "status = 'pending', last_error = @error, next_attempt_at = @next, attempts = attempts + 1",
             now, ("@error", error), ("@next", nextAttemptAt));
+
+    /// <summary>
+    /// Gives grants made before email was kept on them their plan's email values as they are now. Only those without:
+    /// run again it changes nothing. A grant whose plan is not among these stays without. Returns how many it filled.
+    /// </summary>
+    public async Task<int> FillEmailAsync(IEnumerable<Plan> plans)
+    {
+        await using var connection = await OpenAsync();
+        var filled = 0;
+        foreach (var plan in plans)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "UPDATE plan_grants SET public_email = @publicEmail, email_aliases = @emailAliases " +
+                "WHERE plan_id = @planId COLLATE NOCASE AND public_email IS NULL;";
+            command.Parameters.AddWithValue("@planId", plan.Id);
+            command.Parameters.AddWithValue("@publicEmail", plan.PublicEmail);
+            command.Parameters.AddWithValue("@emailAliases", plan.EmailAliases);
+            filled += await command.ExecuteNonQueryAsync();
+        }
+        return filled;
+    }
 
     /// <summary>
     /// Makes a pending or failed grant due now, without counting an attempt; null for an applied grant or none
@@ -429,7 +471,7 @@ public class PlanGrantStore
         """
         SELECT id, identity, plan_id, quota_bytes, public_web_presence, source, reference, status, host, host_hint,
                attempts, last_error, next_attempt_at, created_at, updated_at, applied_at, subscription_id, reapplied_at,
-               note, made_by
+               note, made_by, public_email, email_aliases
         FROM plan_grants
         """;
 
@@ -500,7 +542,9 @@ public class PlanGrantStore
             reader.GetInt64OrNull(16),
             reader.GetInt64OrNull(17),
             reader.GetStringOrNull(18),
-            reader.GetStringOrNull(19));
+            reader.GetStringOrNull(19),
+            Flag(20),
+            (int?)reader.GetInt64OrNull(21));
     }
 
     private async Task<SqliteConnection> OpenAsync()
@@ -559,7 +603,9 @@ public class PlanGrantStore
                     subscription_id INTEGER NULL,
                     reapplied_at INTEGER NULL,
                     note TEXT NULL,
-                    made_by TEXT NULL
+                    made_by TEXT NULL,
+                    public_email INTEGER NULL,
+                    email_aliases INTEGER NULL
                 );
                 CREATE INDEX IF NOT EXISTS ix_plan_grants_identity ON plan_grants(identity);
                 CREATE INDEX IF NOT EXISTS ix_plan_grants_due ON plan_grants(status, next_attempt_at);
@@ -579,6 +625,9 @@ public class PlanGrantStore
             await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "note", "TEXT NULL");
             await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "made_by", "TEXT NULL");
             await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "subscription_id", "INTEGER NULL");
+            // and the plan's email values, filled in from its plan (FillEmailAsync)
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "public_email", "INTEGER NULL");
+            await Sqlite.AddColumnIfMissingAsync(connection, "plan_grants", "email_aliases", "INTEGER NULL");
             await SubscriptionStore.EnsureTablesAsync(connection);
             await MovePurchasesToSubscriptionsAsync(connection);
 

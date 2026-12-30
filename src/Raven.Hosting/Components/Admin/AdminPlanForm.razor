@@ -65,11 +65,11 @@
                 <label class="field">
                     Email aliases
                     <input class="input" name="emailAliases" type="number" min="0" value="@Value("emailAliases", (Plan?.EmailAliases ?? 0).ToString())">
-                    <span class="field-hint">Shown on its card only: email is on hold.</span>
+                    <span class="field-hint">The identity's host is given it with the plan.</span>
                 </label>
                 <div class="flex flex-col gap-3 md:pt-6">
                     <label class="check"><input type="checkbox" name="publicWebPresence" value="true" checked="@Checked("publicWebPresence", Plan?.PublicWebPresence ?? true)"> A public home page</label>
-                    <label class="check"><input type="checkbox" name="publicEmail" value="true" checked="@Checked("publicEmail", Plan?.PublicEmail ?? false)"> A public email address <span class="font-normal text-muted">(card only)</span></label>
+                    <label class="check"><input type="checkbox" name="publicEmail" value="true" checked="@Checked("publicEmail", Plan?.PublicEmail ?? false)"> A public email address</label>
                     <label class="check"><input type="checkbox" name="forSale" value="true" checked="@Checked("forSale", Plan?.ForSale ?? false)"> For sale on the site <span class="font-normal text-muted">(needs a price)</span></label>
                     <label class="check"><input type="checkbox" name="recommended" value="true" checked="@Checked("recommended", Plan?.Recommended ?? false)"> Recommended to visitors</label>
                 </div>

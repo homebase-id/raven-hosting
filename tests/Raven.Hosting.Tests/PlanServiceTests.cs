@@ -22,6 +22,7 @@ public class PlanServiceTests
     private FakeIdentityHosts _hosts = null!;
     private ManualTime _time = null!;
     private PlanService _plans = null!;
+    private AddOnStore _addOns = null!;
 
     [SetUp]
     public async Task SetUp()
@@ -35,7 +36,8 @@ public class PlanServiceTests
         }
         _hosts = new FakeIdentityHosts();
         _time = new ManualTime();
-        _plans = new PlanService(_store, _planStore, new AddOnStore(_path), new PlanHosts([One, Two, Three], FakeIdentityHosts.PlanKey),
+        _addOns = new AddOnStore(_path);
+        _plans = new PlanService(_store, _planStore, _addOns, new PlanHosts([One, Two, Three], FakeIdentityHosts.PlanKey),
             new SingleHandlerFactory(_hosts), _time, NullLogger<PlanService>.Instance);
     }
 
@@ -190,6 +192,8 @@ public class PlanServiceTests
         var put = _hosts.LastPut();
         Assert.That(put.TryGetProperty("quotaBytes", out _), Is.False);
         Assert.That(put.TryGetProperty("publicWebPresence", out _), Is.False);
+        Assert.That(put.TryGetProperty("emailEnabled", out _), Is.False);
+        Assert.That(put.TryGetProperty("emailAliasLimit", out _), Is.False);
         Assert.That(_hosts.On(One, Frodo), Is.EqualTo(new FakeIdentityHosts.Identity("veterans", 5368709120, false)),
             "the host keeps the identity's own");
     }
@@ -385,6 +389,120 @@ public class PlanServiceTests
     }
 
     //
+    // Email and aliases
+    //
+
+    [Test]
+    public async Task AGrantSendsItsPlansEmailAndKeepsItWhenThePlanChanges()
+    {
+        await OfferEmailAsync("veterans", 3);
+        _hosts.Serve(Two, Frodo);
+
+        var grant = await _plans.GrantAsync(Frodo, "veterans", null, null, null);
+        await _planStore.UpdateAsync("veterans", new PlanChange(PublicEmail: false, EmailAliases: 9));
+
+        var put = _hosts.LastPut();
+        Assert.That(put.GetProperty("emailEnabled").GetBoolean(), Is.True);
+        Assert.That(put.GetProperty("emailAliasLimit").GetInt32(), Is.EqualTo(3));
+        grant = (await _store.GetAsync(grant.Id))!;
+        Assert.That((grant.PublicEmail, grant.EmailAliases), Is.EqualTo(((bool?)true, (int?)3)));
+        Assert.That(await _plans.ReconcileAsync(), Is.Empty, "the identity has what its grant gave");
+    }
+
+    [TestCase(false, 3, "email off", TestName = "ReconcileSetsBackDriftedEmail")]
+    [TestCase(true, 5, "email alias limit 5", TestName = "ReconcileSetsBackADriftedAliasLimit")]
+    public async Task ReconcileSetsBackTheEmailThePlanGave(bool emailEnabled, int emailAliasLimit, string drift)
+    {
+        await OfferEmailAsync("veterans", 3);
+        _hosts.Serve(Two, Frodo);
+        var grant = await _plans.GrantAsync(Frodo, "veterans", null, null, null);
+        _hosts.Serve(Two, Frodo, "veterans", 1099511627776, true, emailEnabled, emailAliasLimit); // changed by hand on the host
+
+        var now = (await _plans.LookUpAsync(Frodo, Two)).Identity!;
+        Assert.That(PlanService.Drift(grant, Entitlement.Of(grant, []), now), Is.EqualTo(drift));
+        Assert.That(await _plans.ReconcileAsync(), Is.EqualTo(new[] { Frodo }));
+        Assert.That(_hosts.On(Two, Frodo), Is.EqualTo(new FakeIdentityHosts.Identity("veterans", 1099511627776, true, true, 3)));
+    }
+
+    [Test]
+    public async Task AHostThatDoesNotAnswerTheEmailValuesIsNotSeenAsDifferent()
+    {
+        await OfferEmailAsync("veterans", 3);
+        _hosts.BeforeEmail.Add(Two);
+        _hosts.Serve(Two, Frodo);
+        await _plans.GrantAsync(Frodo, "veterans", null, null, null);
+        _hosts.Requests.Clear();
+
+        Assert.That(await _plans.ReconcileAsync(), Is.Empty);
+        Assert.That(_hosts.Requests.Count(r => r.Method == "PUT"), Is.Zero);
+
+        _hosts.BeforeEmail.Clear(); // odin-core #2427 is released there
+        Assert.That(await _plans.ReconcileAsync(), Is.EqualTo(new[] { Frodo }));
+        Assert.That(_hosts.On(Two, Frodo), Is.EqualTo(new FakeIdentityHosts.Identity("veterans", 1099511627776, true, true, 3)));
+    }
+
+    [Test]
+    public async Task EmailAddOnsAreSetOnTheHostAndKeptByTheReconcileUntilTheyEnd()
+    {
+        _hosts.Serve(Two, Frodo);
+        await _plans.GrantAsync(Frodo, "veterans", null, null, null);
+        var ends = _time.Ms + 1000;
+        await _addOns.AddAsync(Frodo, AddOnKind.PublicEmail, 1, null, ends, null, _time.Ms);
+        await _addOns.AddAsync(Frodo, AddOnKind.EmailAliases, 2, null, ends, null, _time.Ms);
+
+        await _plans.ReapplyAsync(Frodo);
+        var withThem = _hosts.On(Two, Frodo)!;
+        Assert.That((withThem.EmailEnabled, withThem.EmailAliasLimit), Is.EqualTo((true, 2)));
+        Assert.That(await _plans.ReconcileAsync(), Is.Empty);
+
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await _plans.ExpireAddOnsAsync();
+        var without = _hosts.On(Two, Frodo)!;
+        Assert.That((without.EmailEnabled, without.EmailAliasLimit), Is.EqualTo((false, 0)));
+    }
+
+    [Test]
+    public async Task GrantsWithoutTheEmailValuesGetThemFromTheirPlanOnce()
+    {
+        const string Sam = "sam.dotyou.cloud";
+        const string Pippin = "pippin.dotyou.cloud";
+        var veterans = await _plans.GrantAsync(Frodo, "veterans", null, null, null);
+        var free = await _plans.GrantAsync(Sam, "free", null, null, null);
+        var gone = await _plans.GrantAsync(Pippin, "veterans", null, null, null);
+        await ExecuteAsync("UPDATE plan_grants SET public_email = NULL, email_aliases = NULL;" +
+                           "UPDATE plan_grants SET plan_id = 'VETERANS' WHERE id = @id;", veterans.Id);
+        await ExecuteAsync("UPDATE plan_grants SET plan_id = 'retired' WHERE id = @id;", gone.Id);
+        await OfferEmailAsync("veterans", 3);
+
+        async Task<(bool?, int?)> EmailOfAsync(PlanGrant grant)
+        {
+            var now = (await _store.GetAsync(grant.Id))!;
+            return (now.PublicEmail, now.EmailAliases);
+        }
+
+        Assert.That(await _store.FillEmailAsync(await _planStore.ListAsync()), Is.EqualTo(2));
+        await _planStore.UpdateAsync("veterans", new PlanChange(PublicEmail: false, EmailAliases: 9));
+        Assert.That(await _store.FillEmailAsync(await _planStore.ListAsync()), Is.Zero, "once");
+
+        Assert.That(await EmailOfAsync(veterans), Is.EqualTo(((bool?)true, (int?)3)));
+        Assert.That(await EmailOfAsync(free), Is.EqualTo(((bool?)false, (int?)0)));
+        Assert.That(await EmailOfAsync(gone), Is.EqualTo(((bool?)null, (int?)null)), "its plan is not here");
+    }
+
+    [TestCase(true, 3, false, 0, true, 3, Description = "The host keeps what the plan gave at sign-up")]
+    [TestCase(false, 0, true, 2, true, 2, Description = "A host never told of email gets the plan's")]
+    public async Task AGrantForWhatAnIdentityHasTakesNoEmailAway(bool onHost, int aliasesOnHost, bool planEmail,
+        int planAliases, bool email, int aliases)
+    {
+        await _planStore.UpdateAsync("free", new PlanChange(PublicEmail: planEmail, EmailAliases: planAliases));
+        _hosts.Serve(One, Frodo, emailEnabled: onHost, emailAliasLimit: aliasesOnHost);
+
+        await _plans.GrantPresentAsync(Frodo, "note", "test");
+
+        Assert.That((_hosts.On(One, Frodo)!.EmailEnabled, _hosts.On(One, Frodo)!.EmailAliasLimit), Is.EqualTo((email, aliases)));
+    }
+
+    //
     // Hosts config
     //
 
@@ -399,13 +517,20 @@ public class PlanServiceTests
 
     //
 
+    private Task<Plan?> OfferEmailAsync(string planId, int aliases) =>
+        _planStore.UpdateAsync(planId, new PlanChange(PublicEmail: true, EmailAliases: aliases));
+
     // Makes the grant look like one made before plans were kept here, without what the plan gave
-    private async Task ForgetWhatThePlanGaveAsync(long grantId)
+    private Task ForgetWhatThePlanGaveAsync(long grantId) => ExecuteAsync(
+        "UPDATE plan_grants SET quota_bytes = NULL, public_web_presence = NULL, public_email = NULL, " +
+        "email_aliases = NULL WHERE id = @id;", grantId);
+
+    private async Task ExecuteAsync(string sql, long grantId)
     {
         await using var connection = new SqliteConnection($"Data Source={_path}");
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE plan_grants SET quota_bytes = NULL, public_web_presence = NULL WHERE id = @id;";
+        command.CommandText = sql;
         command.Parameters.AddWithValue("@id", grantId);
         await command.ExecuteNonQueryAsync();
     }

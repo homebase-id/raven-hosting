@@ -13,21 +13,19 @@ public static class AddOnKind
     /// <summary>A public home page on (1) or off (0), whatever the plan says; off is also a safety tool</summary>
     public const string PublicWebPresence = "public-web-presence";
 
-    /// <summary>A public email address (1); recorded only, as email is not offered yet</summary>
+    /// <summary>A public email address on (1) or off (0), whatever the plan says</summary>
     public const string PublicEmail = "public-email";
 
-    /// <summary>Email aliases more than the plan's; recorded only, as email is not offered yet</summary>
+    /// <summary>Email aliases more than the plan's</summary>
     public const string EmailAliases = "email-aliases";
 
     public static readonly string[] All = [Storage, PublicWebPresence, PublicEmail, EmailAliases];
-
-    /// <summary>Whether the identity hosts are given it; the email ones are only recorded until email exists</summary>
-    public static bool IsSentToHosts(string kind) => kind is Storage or PublicWebPresence;
 }
 
 /// <summary>
-/// Something an identity has on top of its plan, given by an admin: more storage, a public home page on or off, and
-/// later email. It belongs to the identity, so it outlives plan changes and a paid term running out.
+/// Something an identity has on top of its plan, given by an admin: more storage, a public home page on or off,
+/// a public email address, more email aliases. It belongs to the identity, so it outlives plan changes and a paid term
+/// running out.
 /// </summary>
 /// <param name="Amount">Bytes for storage, aliases for email aliases; 1 on and 0 off for the others</param>
 /// <param name="EndsAt">When it stops (unix ms); null when it lasts until removed</param>
@@ -51,7 +49,7 @@ public record AddOn(
     {
         AddOnKind.Storage => $"+{StorageSize.Format(Amount)} storage",
         AddOnKind.PublicWebPresence => Amount == 1 ? "Public home page on" : "Public home page off",
-        AddOnKind.PublicEmail => "Public email address",
+        AddOnKind.PublicEmail => Amount == 1 ? "Public email address" : "Public email address off",
         AddOnKind.EmailAliases => $"+{Amount} email alias{(Amount == 1 ? "" : "es")}",
         _ => Kind,
     };
@@ -62,22 +60,30 @@ public record AddOn(
 /// </summary>
 /// <param name="QuotaBytes">The plan's quota and every storage add-on; null when the plan's is not known</param>
 /// <param name="PublicWebPresence">The latest public home page add-on's, or else the plan's</param>
-public record Entitlement(long? QuotaBytes, bool? PublicWebPresence, long ExtraBytes)
+/// <param name="EmailEnabled">The latest public email add-on's, or else the plan's; null when neither is known</param>
+/// <param name="EmailAliasLimit">The plan's aliases and every alias add-on; null when the plan's are not known</param>
+public record Entitlement(long? QuotaBytes, bool? PublicWebPresence, bool? EmailEnabled, int? EmailAliasLimit, long ExtraBytes)
 {
     public static Entitlement Of(PlanGrant grant, IEnumerable<AddOn> addOns)
     {
         var active = addOns.Where(a => a.IsActive).ToList();
         var extra = active.Where(a => a.Kind == AddOnKind.Storage).Sum(a => a.Amount);
+        var extraAliases = active.Where(a => a.Kind == AddOnKind.EmailAliases).Sum(a => a.Amount);
         var page = PublicPage(active);
+        var email = Latest(active, AddOnKind.PublicEmail);
         return new Entitlement(
             grant.QuotaBytes is { } quota ? quota + extra : null,
             page != null ? page.Amount == 1 : grant.PublicWebPresence,
+            email != null ? email.Amount == 1 : grant.PublicEmail,
+            grant.EmailAliases is { } aliases ? (int)Math.Min(aliases + extraAliases, int.MaxValue) : null,
             extra);
     }
 
     /// <summary>The public home page add-on in effect, on or off: the latest; null when there is none</summary>
-    public static AddOn? PublicPage(IEnumerable<AddOn> addOns) =>
-        addOns.Where(a => a.IsActive && a.Kind == AddOnKind.PublicWebPresence).MaxBy(a => a.Id);
+    public static AddOn? PublicPage(IEnumerable<AddOn> addOns) => Latest(addOns, AddOnKind.PublicWebPresence);
+
+    private static AddOn? Latest(IEnumerable<AddOn> addOns, string kind) =>
+        addOns.Where(a => a.IsActive && a.Kind == kind).MaxBy(a => a.Id);
 }
 
 /// <summary>

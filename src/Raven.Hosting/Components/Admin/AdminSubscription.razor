@@ -834,10 +834,8 @@
                                Hint="Off takes it away whatever the plan says: a safety tool.">
                         <select class="input" name="on" aria-label="On or off"><option value="true">On</option><option value="false">Off</option></select>
                     </AddOnForm>
-                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.PublicEmail" Title="Public email address"
-                               Hint="Recorded only: email is not offered yet." />
-                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.EmailAliases" Title="More email aliases"
-                               Hint="Recorded only: email is not offered yet.">
+                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.PublicEmail" Title="Public email address" />
+                    <AddOnForm Admin="Admin" Identity="@Identity" Kind="@AddOnKind.EmailAliases" Title="More email aliases">
                         <input class="input" name="amount" type="number" min="1" required placeholder="3" aria-label="Aliases">
                     </AddOnForm>
                 </div>
@@ -862,10 +860,6 @@
         <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-sm @(addOn.IsActive ? "" : "opacity-60")">
             <span>
                 <span class="font-semibold">@addOn.Description</span>
-                @if (!AddOnKind.IsSentToHosts(addOn.Kind))
-                {
-                    <StatusTag Text="recorded only" Tone="plain" />
-                }
                 <span class="block text-xs text-muted">
                     Added @AdminForm.Day(addOn.AddedAt)@(addOn.AddedBy != null ? $" by {addOn.AddedBy}" : "")@(addOn.Note != null ? $": {addOn.Note}" : "")
                     @if (addOn.IsActive && addOn.EndsAt != null)

@@ -161,7 +161,7 @@ public class SubscriptionService(
                 logger.LogInformation("{owner} bought {planId} for {term} (subscription {id}, {paidBy})", owner, plan.Id,
                     BillingTerm.Name(price.Months), created.Id, paidBy);
                 await AddSeatAsync(created, owner, ShareForNewSeat(await ViewOfAsync(created)), host,
-                    $"Bought {plan.Name}, {price.Text}");
+                    $"Bought {plan.Name}, {price.Text}", justBought: true);
                 return (created, null);
             }
 
@@ -208,13 +208,13 @@ public class SubscriptionService(
                 {
                     await GrantAsync(changed, member,
                         $"Plan changed to {plan.Name}" + (carry.ExtraMs > 0 ? $"; {Describe(carry.ExtraMs)} carried over from {oldName}" : ""),
-                        member.Identity == owner ? host : null);
+                        member.Identity == owner ? host : null, justBought: true);
                 }
             }
             if (addsOwner)
             {
                 await AddSeatAsync(changed, owner, ShareForNewSeat(await ViewOfAsync(changed)), host,
-                    $"Bought {plan.Name}, {price.Text}");
+                    $"Bought {plan.Name}, {price.Text}", justBought: true);
             }
             return (changed, oldName);
         }
@@ -793,11 +793,11 @@ public class SubscriptionService(
 
     // A seat taken at once by someone signed in (the owner): they leave whatever plan they were on
     private async Task<SubscriptionMember> AddSeatAsync(Subscription subscription, string identity, long share,
-        string? host, string note)
+        string? host, string note, bool justBought = false)
     {
         await LeaveOthersAsync(identity, subscription.Id);
         var member = await store.AddMemberAsync(subscription.Id, identity, share, active: true, Now);
-        await GrantAsync(subscription, member, note, host);
+        await GrantAsync(subscription, member, note, host, justBought);
         return member;
     }
 
@@ -889,12 +889,19 @@ public class SubscriptionService(
         await store.MarkPaidAsync(invoice.Id, paidBy, reference, Now);
     }
 
-    // What the member gets, set on its host: the plan, with its share as its quota
-    private async Task GrantAsync(Subscription subscription, SubscriptionMember member, string note, string? host) =>
+    // What the member gets, set on its host: the plan, with its share as its quota, and email as it was when the plan
+    // was bought, which the subscription's grants before this one have
+    private async Task GrantAsync(Subscription subscription, SubscriptionMember member, string note, string? host,
+        bool justBought = false)
+    {
+        var before = justBought ? null : await grants.LatestOfSubscriptionAsync(subscription.Id);
+        var bought = string.Equals(before?.PlanId, subscription.PlanId, StringComparison.OrdinalIgnoreCase) ? before : null;
         await plans.GrantAsync(member.Identity, subscription.PlanId,
             member.Identity == subscription.Owner ? PlanGrantSource.Purchase : PlanGrantSource.Group,
             $"sub-{subscription.Id}-member-{member.Id}-{Guid.NewGuid():N}", host, note,
-            quotaBytes: member.QuotaBytes, subscriptionId: subscription.Id);
+            quotaBytes: member.QuotaBytes, subscriptionId: subscription.Id,
+            publicEmail: bought?.PublicEmail, emailAliases: bought?.EmailAliases);
+    }
 
     // Back to the free plan, unless the identity's plan is no longer this subscription's (an admin changed it)
     private async Task<bool> ToFreeAsync(SubscriptionMember member, string note)

@@ -40,8 +40,9 @@ public class PlanHosts
 /// hosts (the hint and the last host seen first), sets the plan there with the grant's reference, and keeps a grant
 /// pending, with backoff, until its host has it. The host API (odin-core #1994, on the provisioning domain):
 /// <c>GET /api/plans/v1/identities/{identity}</c> answers what the identity has now (<see cref="IdentityOnHost"/>), and
-/// <c>PUT .../{identity}/plan {planId, quotaBytes, publicWebPresence, reference}</c> sets them; values left out stay as
-/// they are. Both are 404 for an identity the host does not serve.
+/// <c>PUT .../{identity}/plan {planId, quotaBytes, publicWebPresence, emailEnabled, emailAliasLimit, reference}</c> sets
+/// them; values left out stay as they are, and a host from before odin-core #2427 ignores the email ones. Both
+/// are 404 for an identity the host does not serve.
 /// </summary>
 public class PlanService(
     PlanGrantStore store,
@@ -77,8 +78,11 @@ public class PlanService(
     /// <param name="madeBy">The admin who made it, on the admin pages</param>
     /// <param name="quotaBytes">The quota to give, when not the plan's: a member's share of a group plan</param>
     /// <param name="subscriptionId">The paid subscription it comes from (<see cref="SubscriptionService"/>)</param>
+    /// <param name="publicEmail">Whether to give email, when not as the plan says now</param>
+    /// <param name="emailAliases">The email aliases to give, when not the plan's now</param>
     public async Task<PlanGrant> GrantAsync(string? identity, string? planId, string? source, string? reference,
-        string? host, string? note = null, string? madeBy = null, long? quotaBytes = null, long? subscriptionId = null)
+        string? host, string? note = null, string? madeBy = null, long? quotaBytes = null, long? subscriptionId = null,
+        bool? publicEmail = null, int? emailAliases = null)
     {
         if (string.IsNullOrWhiteSpace(planId))
         {
@@ -88,13 +92,14 @@ public class PlanService(
                    throw new InvalidPlanGrantRequestException($"There is no plan '{planId.Trim()}'");
 
         var (grant, created) = await store.CreateAsync(identity, plan, source, reference, host, Now, note, madeBy,
-            quotaBytes, subscriptionId);
+            quotaBytes, subscriptionId, publicEmail, emailAliases);
         return created || grant.Status == PlanGrantStatus.Pending ? await ApplyAsync(grant) : grant;
     }
 
     /// <summary>
     /// Starts an identity with no grant here on one for the plan and quota its host says it has, so what it is given
-    /// on top is set there and kept. Null when its host cannot say, or that plan is not one here.
+    /// on top is set there and kept. Of email it gets the more of what its host and the plan say: a host that was never
+    /// told answers none. Null when its host cannot say, or that plan is not one here.
     /// </summary>
     public async Task<PlanGrant?> GrantPresentAsync(string identity, string note, string madeBy)
     {
@@ -111,7 +116,9 @@ public class PlanService(
             return null;
         }
         return await GrantAsync(identity, plan.Id, PlanGrantSource.Admin, null, located.Host, note, madeBy,
-            located.Identity.QuotaBytes);
+            located.Identity.QuotaBytes,
+            publicEmail: plan.PublicEmail || located.Identity.EmailEnabled == true,
+            emailAliases: Math.Max(plan.EmailAliases, located.Identity.EmailAliasLimit ?? 0));
     }
 
     /// <summary>
@@ -261,9 +268,10 @@ public class PlanService(
 
     /// <summary>
     /// Re-sets the plan each identity's latest applied grant gave it, where its host says it has another plan Id,
-    /// quota or public web presence: changed by hand, or lost. Only what both sides have is compared: a grant from
-    /// before plans were kept here by its plan Id alone, and a host that does not say its quota or public web
-    /// presence (from before odin-core #1994) not on those. Returns the identities it corrected.
+    /// quota, public web presence, email or alias limit: changed by hand, or lost. Only what both sides have is
+    /// compared: a grant that does not know what its plan gave not on that, and a host that does not say its quota or
+    /// public web presence (from before odin-core #1994), or its email and alias limit (from before odin-core #2427),
+    /// not on those. Returns the identities it corrected.
     /// </summary>
     public async Task<List<string>> ReconcileAsync()
     {
@@ -386,16 +394,26 @@ public class PlanService(
         {
             drift.Add($"plan {identity.PlanId ?? "none"}");
         }
-        if (entitlement.QuotaBytes != null && identity.QuotaBytes != null && entitlement.QuotaBytes != identity.QuotaBytes)
+        if (Differs(entitlement.QuotaBytes, identity.QuotaBytes))
         {
-            drift.Add($"quota {StorageSize.Format(identity.QuotaBytes.Value)}");
+            drift.Add($"quota {StorageSize.Format(identity.QuotaBytes!.Value)}");
         }
-        if (entitlement.PublicWebPresence != null && identity.PublicWebPresence != null &&
-            entitlement.PublicWebPresence != identity.PublicWebPresence)
+        if (Differs(entitlement.PublicWebPresence, identity.PublicWebPresence))
         {
             drift.Add($"public page {(identity.PublicWebPresence == true ? "on" : "off")}");
         }
+        if (Differs(entitlement.EmailEnabled, identity.EmailEnabled))
+        {
+            drift.Add($"email {(identity.EmailEnabled == true ? "on" : "off")}");
+        }
+        if (Differs(entitlement.EmailAliasLimit, identity.EmailAliasLimit))
+        {
+            drift.Add($"email alias limit {identity.EmailAliasLimit}");
+        }
         return drift.Count == 0 ? null : string.Join(", ", drift);
+
+        static bool Differs<T>(T? ours, T? hosts) where T : struct =>
+            ours is { } a && hosts is { } b && !a.Equals(b);
     }
 
     private async Task<(HttpStatusCode? Status, IdentityOnHost? Identity, string? Error)> GetPlanAsync(string host,
@@ -428,7 +446,8 @@ public class PlanService(
             // The plan with the identity's add-ons on top
             var entitlement = Entitlement.Of(grant, await addOns.ListAsync(grant.Identity));
             request.Content = JsonContent.Create(
-                new HostSetPlan(grant.PlanId, entitlement.QuotaBytes, entitlement.PublicWebPresence, grant.Reference));
+                new HostSetPlan(grant.PlanId, entitlement.QuotaBytes, entitlement.PublicWebPresence,
+                    entitlement.EmailEnabled, entitlement.EmailAliasLimit, grant.Reference));
             using var response = await Client().SendAsync(request);
             return (response.StatusCode, response.IsSuccessStatusCode ? null : await DescribeAsync(response));
         }
@@ -447,11 +466,13 @@ public class PlanService(
         UpstreamError.Describe(response.StatusCode, await response.Content.ReadAsStringAsync());
 
 
-    // A grant from before plans were kept here leaves out the quota and public web presence: the host keeps its own
+    // What a grant does not know its plan gave is left out: the host keeps its own
     private record HostSetPlan(
         string PlanId,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? QuotaBytes,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PublicWebPresence,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? EmailEnabled,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? EmailAliasLimit,
         string Reference);
 }
 
@@ -524,13 +545,17 @@ public class PlanGrantWorker(PlanService plans, SubscriptionService subscription
 /// <param name="QuotaBytes">The quota in effect: the identity's own, or its host's default</param>
 /// <param name="UsedBytes">What it stores, up to a minute old</param>
 /// <param name="IsOverQuota">At or over its quota, or marked out of quota: new photos and files are refused</param>
+/// <param name="EmailEnabled">Whether it may have email; null from a host from before odin-core #2427</param>
+/// <param name="EmailAliasLimit">How many email aliases it may have; null like EmailEnabled</param>
 public record IdentityOnHost(
     string? Domain,
     string? PlanId,
     long? QuotaBytes,
     bool? PublicWebPresence,
     long? UsedBytes = null,
-    bool? IsOverQuota = null)
+    bool? IsOverQuota = null,
+    bool? EmailEnabled = null,
+    int? EmailAliasLimit = null)
 {
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? More { get; init; }

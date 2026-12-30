@@ -431,6 +431,13 @@ grants.MapPost("/{id:long}/retry", async (long id, PlanService plans, PlanGrantS
     : await grantStore.GetAsync(id) is null ? Results.NotFound()
     : Results.Conflict("The grant is already applied"));
 
+// Before the grant worker starts, so it never sends a grant without them
+var filled = await grantStore.FillEmailAsync(await planStore.ListAsync());
+if (filled > 0)
+{
+    app.Logger.LogInformation("Gave {count} grant(s) their plan's email values", filled);
+}
+
 app.Run();
 
 // A code's plan must be one of the plans here; returns its Id as the plan has it. Empty or malformed Ids are left
@@ -474,6 +481,8 @@ public record UseResponse(bool Used, UsedInvitationCode? Code);
 /// </summary>
 /// <param name="QuotaBytes">The plan's quota; null when the code's plan is not here, and the host uses its default</param>
 /// <param name="PublicWebPresence">The plan's public web presence; null like QuotaBytes</param>
+/// <param name="EmailEnabled">The plan's public email; null like QuotaBytes</param>
+/// <param name="EmailAliasLimit">The plan's email aliases; null like QuotaBytes</param>
 public record UsedInvitationCode(
     string Code,
     string? Owner,
@@ -484,11 +493,13 @@ public record UsedInvitationCode(
     int UsesLeft,
     bool Disabled,
     long? QuotaBytes,
-    bool? PublicWebPresence)
+    bool? PublicWebPresence,
+    bool? EmailEnabled,
+    int? EmailAliasLimit)
 {
     public static UsedInvitationCode From(InvitationCode code, Plan? plan) => new(code.Code, code.Owner, code.Source,
         code.EnablePublicWebPresence, code.PlanId, code.MaxUses, code.UsesLeft, code.Disabled, plan?.QuotaBytes,
-        plan?.PublicWebPresence);
+        plan?.PublicWebPresence, plan?.PublicEmail, plan?.EmailAliases);
 }
 
 public partial class Program;

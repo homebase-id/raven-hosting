@@ -7,13 +7,14 @@ namespace Raven.Hosting;
 
 /// <summary>
 /// A hosting plan: what an identity on it gets. The identity hosts have no plans of their own (odin-core #1994):
-/// whoever gives an identity a plan sends its quota and public web presence with it, and the host stores them.
+/// whoever gives an identity a plan sends what it gives with it (quota, public web presence, email and aliases), and the
+/// host stores them.
 /// </summary>
 /// <param name="Id">The plan Id, e.g. "veterans"; unique whatever its case, and never changed</param>
 /// <param name="QuotaBytes">Bytes an identity on it may store; more than 0, there is no unlimited</param>
 /// <param name="PublicWebPresence">Whether an identity on it has a public home page</param>
-/// <param name="PublicEmail">Whether it offers a public email address; advertised only, the hosts are not told</param>
-/// <param name="EmailAliases">How many email aliases it offers, 0 or more; advertised only, like PublicEmail</param>
+/// <param name="PublicEmail">Whether an identity on it may have a public email address</param>
+/// <param name="EmailAliases">How many email aliases an identity on it may have, 0 or more</param>
 /// <param name="ForSale">Whether owners can buy it on the upgrade page; a plan for sale has at least one price</param>
 /// <param name="Prices">What it costs, one price per billing term, shortest term first; none for a plan not sold</param>
 /// <param name="SortOrder">Plans are listed by this, then by Id</param>

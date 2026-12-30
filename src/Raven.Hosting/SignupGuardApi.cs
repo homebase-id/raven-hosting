@@ -27,7 +27,7 @@ public record GuardValidateResponse(bool Valid);
 /// <param name="Plan">The plan they start on, for the host to store on the new identity; null when their code says</param>
 public record GuardUseResponse(bool Used, GuardStartPlan? Plan = null);
 
-public record GuardStartPlan(string PlanId, long QuotaBytes, bool PublicWebPresence);
+public record GuardStartPlan(string PlanId, long QuotaBytes, bool PublicWebPresence, bool EmailEnabled, int EmailAliasLimit);
 
 public record GuardCodeRequest(string? Server);
 
@@ -85,7 +85,8 @@ internal static class SignupGuardApi
                 // The host stopped waiting and refused the sign-up, and may have given it back before the plan was there
                 await grants.UndoSignupAsync(identity, null);
             }
-            return new GuardUseResponse(true, new GuardStartPlan(plan.Id, plan.QuotaBytes, plan.PublicWebPresence));
+            return new GuardUseResponse(true, new GuardStartPlan(plan.Id, plan.QuotaBytes, plan.PublicWebPresence,
+                plan.PublicEmail, plan.EmailAliases));
         });
 
         guardApi.MapPost("/invitation-code", async (GuardCodeRequest request, SignupGuardService guard) =>

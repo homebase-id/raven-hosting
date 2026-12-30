@@ -199,11 +199,12 @@ public class SignupGuardTests
         using var admin = _server.ClientWithKey(InvitationCodeServer.CreateKey);
         async Task<List<PlanGrant>> PlansOfAsync(string identity) =>
             (await admin.GetFromJsonAsync<List<PlanGrant>>($"/api/v1/plans/grants/?identity={identity}"))!;
-        (await admin.PatchAsJsonAsync("/api/v1/plans/free", new { quotaBytes = 5L << 30, publicWebPresence = false })).EnsureSuccessStatusCode();
+        (await admin.PatchAsJsonAsync("/api/v1/plans/free",
+            new { quotaBytes = 5L << 30, publicWebPresence = false, publicEmail = true, emailAliases = 2 })).EnsureSuccessStatusCode();
         var use = new { domain = "sam.example", server = Eu, withoutCode = true };
 
         Assert.That(await PostAsync<GuardUseResponse>("/use", use),
-            Is.EqualTo(new GuardUseResponse(true, new GuardStartPlan("free", 5L << 30, false))));
+            Is.EqualTo(new GuardUseResponse(true, new GuardStartPlan("free", 5L << 30, false, true, 2))));
         var plan = (await PlansOfAsync("sam.example")).Single();
         Assert.That((plan.PlanId, plan.QuotaBytes, plan.Source), Is.EqualTo(("free", (long?)5L << 30, PlanGrantSource.Signup)));
 

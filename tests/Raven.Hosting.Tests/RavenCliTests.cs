@@ -330,7 +330,7 @@ public class RavenCliTests
 
         Assert.That((await RunAsync("use", code.Code)).Json<UseResponse>(), Is.EqualTo(new UseResponse(true,
             UsedInvitationCode.From(code with { UsesLeft = 0 }, null) with
-                { QuotaBytes = 64424509440, PublicWebPresence = true })));
+                { QuotaBytes = 64424509440, PublicWebPresence = true, EmailEnabled = false, EmailAliasLimit = 0 })));
         Assert.That((await RunAsync("validate", code.Code)).Json<ValidateResponse>().Valid, Is.False);
 
         Assert.That((await RunAsync("undo", code.Code)).Status, Is.EqualTo(204));
