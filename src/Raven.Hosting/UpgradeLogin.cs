@@ -220,8 +220,7 @@ public class YouAuthLogin(
         }
     }
 
-    public const string Expired =
-        "This sign-in link has expired or was already used, or was started in another browser. Please start again.";
+    private const string Expired = "This sign-in link has expired or was already used. Please start again.";
 
     // Anyone can send this text: it must not look like a line of its own, or like an alert of the sign-up guard
     private static string? ForLog(string? text)

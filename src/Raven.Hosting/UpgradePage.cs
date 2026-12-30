@@ -54,12 +54,12 @@ public class UpgradeSession(IDataProtectionProvider dataProtection, YouAuthLogin
         try
         {
             var data = JsonSerializer.Deserialize<Data>(_protector.Unprotect(cookie, out var expires));
-            if (data != null && (data.SignedInAt ?? 0) <= store.SignedOutAt(data.Identity))
+            if (data == null || (data.SignedInAt ?? 0) <= store.SignedOutAt(data.Identity))
             {
                 return null;
             }
             // Renewed while in use: it runs from the last visit, not from signing in
-            if (data != null && expires - DateTimeOffset.UtcNow < Lifetime - RenewAfter && !context.Response.HasStarted)
+            if (expires - DateTimeOffset.UtcNow < Lifetime - RenewAfter && !context.Response.HasStarted)
             {
                 Write(context, data);
             }
@@ -307,10 +307,10 @@ public static class UpgradePage
             }
             else
             {
-                context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
+                context.Response.Cookies.Delete(NextPlanCookie, SignInTripCookieOptions());
             }
             var (url, state) = await login.BeginAsync(requested, hint);
-            context.Response.Cookies.Append(BegunCookie + state, "1", NextPlanCookieOptions());
+            context.Response.Cookies.Append(BegunCookie + state, "1", SignInTripCookieOptions());
             return Results.Redirect(url);
         });
 
@@ -328,9 +328,10 @@ public static class UpgradePage
             // Only in the browser it was begun in: a link to here must not sign someone in as whoever made it
             if (context.Request.Cookies[BegunCookie + state] == null)
             {
-                return Message(StatusCodes.Status400BadRequest, "Not signed in", YouAuthLogin.Expired);
+                return Message(StatusCodes.Status400BadRequest, "Not signed in",
+                    "This sign-in link has expired or was already used, or was started in another browser. Please start again.");
             }
-            context.Response.Cookies.Delete(BegunCookie + state, NextPlanCookieOptions());
+            context.Response.Cookies.Delete(BegunCookie + state, SignInTripCookieOptions());
 
             var result = await login.CompleteAsync(state, publicKey, salt, error, errorDescription);
             if (result.Identity == null)
@@ -341,7 +342,7 @@ public static class UpgradePage
             session.Write(context, new UpgradeSession.Data(result.Identity, result.HostHint,
                 await profiles.NameAsync(result.Identity), time.GetUtcNow().ToUnixTimeMilliseconds()));
             var next = context.Request.Cookies[NextPlanCookie];
-            context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
+            context.Response.Cookies.Delete(NextPlanCookie, SignInTripCookieOptions());
             var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;
 
             // Someone not verified, who could have a public page, is told so first; not on the way to something else: a
@@ -928,9 +929,10 @@ public static class UpgradePage
         context.Response.Cookies.Delete(VerifyForCookie, CookieFor(AccountPages.Root, VerificationService.CheckLifetime));
 
     private static void KeepNext(HttpContext context, string next) =>
-        context.Response.Cookies.Append(NextPlanCookie, next, NextPlanCookieOptions());
+        context.Response.Cookies.Append(NextPlanCookie, next, SignInTripCookieOptions());
 
-    private static CookieOptions NextPlanCookieOptions() => CookieFor(Root, YouAuthLogin.StateLifetime);
+    // For what is kept across the trip to the identity and back
+    private static CookieOptions SignInTripCookieOptions() => CookieFor(Root, YouAuthLogin.StateLifetime);
 
     private static CookieOptions CookieFor(string path, TimeSpan lifetime) => new()
     {
