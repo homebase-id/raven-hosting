@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Raven.Hosting.Components;
 
 namespace Raven.Hosting;
@@ -14,7 +15,8 @@ namespace Raven.Hosting;
 /// Who is signed in to the upgrade page: an identity whose owner proved it with YouAuth, the host it was last seen
 /// on, and the name on its public profile card when it signed in. In a data-protected, time-limited cookie for the whole site, so the landing page knows them too.
 /// </summary>
-public class UpgradeSession(IDataProtectionProvider dataProtection, YouAuthLoginStore store, TimeProvider time)
+public class UpgradeSession(IDataProtectionProvider dataProtection, YouAuthLoginStore store, TimeProvider time,
+    ILogger<UpgradeSession> logger)
 {
     public const string CookieName = "raven_upgrade";
 
@@ -71,20 +73,36 @@ public class UpgradeSession(IDataProtectionProvider dataProtection, YouAuthLogin
         }
     }
 
-    public void Write(HttpContext context, Data data) =>
-        context.Response.Cookies.Append(CookieName, _protector.Protect(JsonSerializer.Serialize(data), Lifetime), Options());
+    public void Write(HttpContext context, Data data)
+    {
+        // Such an answer can be late: they may have signed out, and in again, since it was asked for
+        if (!UpgradePage.WantsPlanNow(context))
+        {
+            context.Response.Cookies.Append(CookieName, _protector.Protect(JsonSerializer.Serialize(data), Lifetime), Options());
+        }
+    }
 
     /// <summary>
     /// Signs them out in every browser: a copy of the cookie is refused from now on, and so is one written by an answer
-    /// that was still on its way
+    /// that was still on its way. False when that could not be kept: then only this browser is signed out
     /// </summary>
-    public async Task SignOutAsync(HttpContext context)
+    public async Task<bool> SignOutAsync(HttpContext context)
     {
-        if (Read(context) is { } data)
+        var kept = true;
+        try
         {
-            await store.SignOutAsync(data.Identity, time.GetUtcNow().ToUnixTimeMilliseconds());
+            if (Read(context) is { } data)
+            {
+                await store.SignOutAsync(data.Identity, time.GetUtcNow().ToUnixTimeMilliseconds());
+            }
+        }
+        catch (SqliteException e)
+        {
+            logger.LogError(e, "Could not keep that someone signed out: only the browser they did it in is");
+            kept = false;
         }
         context.Response.Cookies.Delete(CookieName, Options());
+        return kept;
     }
 
     private static CookieOptions Options() => new()
@@ -290,6 +308,20 @@ public static class UpgradePage
                     : SitePages.Pricing);
             }
 
+            // Signing in is started here, by them: a link elsewhere says whom to sign in, and must not do it by itself
+            if (!IsFromThisSite(context))
+            {
+                return Show<SignInPage>(new
+                {
+                    Plan = nextPath != null ? null : chosen,
+                    Months = months,
+                    Next = nextPath != null ? next : null,
+                    Identity = requested,
+                    Host = hint,
+                    SignedInAs = signedIn?.Identity == requested ? null : signedIn?.Identity,
+                });
+            }
+
             // Sent there only if it answers as a Homebase identity, rather than to an error page of someone else's
             if (await ping.ProblemAsync(requested, context.RequestAborted) is { } problem)
             {
@@ -325,6 +357,9 @@ public static class UpgradePage
                 return Results.NotFound();
             }
 
+            // From before the identity is asked, which takes a while: signing out meanwhile ends this one too
+            var signedInAt = time.GetUtcNow().ToUnixTimeMilliseconds();
+
             // Only in the browser it was begun in: a link to here must not sign someone in as whoever made it
             if (context.Request.Cookies[BegunCookie + state] == null)
             {
@@ -340,7 +375,7 @@ public static class UpgradePage
             }
 
             session.Write(context, new UpgradeSession.Data(result.Identity, result.HostHint,
-                await profiles.NameAsync(result.Identity), time.GetUtcNow().ToUnixTimeMilliseconds()));
+                await profiles.NameAsync(result.Identity), signedInAt));
             var next = context.Request.Cookies[NextPlanCookie];
             context.Response.Cookies.Delete(NextPlanCookie, SignInTripCookieOptions());
             var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;
@@ -801,8 +836,18 @@ public static class UpgradePage
                 return Results.NotFound();
             }
 
-            await session.SignOutAsync(context);
-            return Results.Redirect("/");
+            // The page may be from before someone else signed in here, in another tab
+            var shown = form["identity"].ToString();
+            if (shown != "" && session.Read(context) is { } signedIn && signedIn.Identity != shown)
+            {
+                return Message(StatusCodes.Status409Conflict, "Not signed out",
+                    $"You are signed in as {signedIn.Identity} now, no longer as {shown}. Sign out from here to end that, or sign in as {shown} first.");
+            }
+
+            return await session.SignOutAsync(context)
+                ? Results.Redirect("/")
+                : Message(StatusCodes.Status500InternalServerError, "Signed out in this browser only",
+                    "You may still be signed in in other browsers. To end that too, sign in and out again in a few minutes.");
         });
     }
 
@@ -819,6 +864,11 @@ public static class UpgradePage
     /// what the host says, which can take a while to ask, and answer this with it
     /// </summary>
     public const string PlanNowHeader = "X-Plan-Now";
+
+    // The browser says where a request came from; a link in an email or another app is from nowhere ("none"). One too old
+    // to say is let through
+    private static bool IsFromThisSite(HttpContext context) =>
+        context.Request.Headers["Sec-Fetch-Site"].ToString() is "" or "same-origin";
 
     internal static bool WantsPlanNow(HttpContext context) => context.Request.Headers.ContainsKey(PlanNowHeader);
 

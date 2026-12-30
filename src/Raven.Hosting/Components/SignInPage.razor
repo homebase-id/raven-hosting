@@ -1,6 +1,14 @@
 @* Who to sign in: their identity, then YouAuth on it (/upgrade?id=), back to the plan they chose, if they chose one *@
 <SitePage Title="Sign in" ShowSignIn="false">
     <form method="get" action="@UpgradePage.Root" class="card sign-in">
+        @if (Host != null)
+        {
+            <input type="hidden" name="host" value="@Host">
+        }
+        @if (SignedInAs != null)
+        {
+            <p>You are signed in as <strong>@SignedInAs</strong>. This signs you in as someone else instead.</p>
+        }
         @if (Next != null)
         {
             <input type="hidden" name="next" value="@Next">
@@ -46,6 +54,12 @@
     [Parameter] public int? Months { get; set; }
     [Parameter] public string? Identity { get; set; }
     [Parameter] public string? Problem { get; set; }
+
+    /// <summary>The host the link here gave for the identity; null when it gave none we know</summary>
+    [Parameter] public string? Host { get; set; }
+
+    /// <summary>Who is signed in already, when it is someone else</summary>
+    [Parameter] public string? SignedInAs { get; set; }
 
     /// <summary>Where to go after signing in, as /sign-in?next= takes it: admin, account, verify or join/&lt;token&gt;</summary>
     [Parameter] public string? Next { get; set; }
