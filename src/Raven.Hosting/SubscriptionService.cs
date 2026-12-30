@@ -54,6 +54,7 @@ public class SubscriptionService(
     PlanStore planStore,
     PaymentStore payments,
     VerificationStore verifications,
+    AddOnStore addOns,
     MollieOptions mollie,
     ChatNews news,
     TimeProvider time,
@@ -903,7 +904,8 @@ public class SubscriptionService(
             publicEmail: bought?.PublicEmail, emailAliases: bought?.EmailAliases);
     }
 
-    // Back to the free plan, unless the identity's plan is no longer this subscription's (an admin changed it)
+    // Back to the free plan, or Registered when verified, unless the identity's plan is no longer this subscription's (an
+    // admin changed it)
     private async Task<bool> ToFreeAsync(SubscriptionMember member, string note)
     {
         var current = await grants.CurrentForAsync(member.Identity);
@@ -911,9 +913,19 @@ public class SubscriptionService(
         {
             return false;
         }
-        await plans.GrantAsync(member.Identity, SitePages.FreePlanId, PlanGrantSource.Expiry,
-            $"expiry-sub-{member.SubscriptionId}-member-{member.Id}", current.Host, note);
-        logger.LogInformation("{identity} moved to the free plan: {note}", member.Identity, note);
+        var isVerified = await verifications.ForAsync(member.Identity, mollie.TestMode) is { RevokedAt: null };
+        var free = await planStore.GetAsync(SitePages.FreePlanId);
+        var registered = isVerified ? await planStore.RegisteredAsync() : null;
+        var planId = registered?.Id ?? SitePages.FreePlanId;
+        var all = await addOns.ListAsync(member.Identity);
+        // Never less than the free plan gives, nor what an admin took away
+        await plans.GrantAsync(member.Identity, planId, PlanGrantSource.Expiry,
+            $"expiry-sub-{member.SubscriptionId}-member-{member.Id}", current.Host, note,
+            quotaBytes: registered == null ? null : Math.Max(registered.QuotaBytes, free?.QuotaBytes ?? 0),
+            publicEmail: registered != null && Entitlement.IsTakenAway(all, AddOnKind.PublicEmail) ? false : null,
+            emailAliases: registered == null ? null : Math.Max(registered.EmailAliases, free?.EmailAliases ?? 0),
+            publicWebPresence: registered != null && Entitlement.IsTakenAway(all, AddOnKind.PublicWebPresence) ? false : null);
+        logger.LogInformation("{identity} moved to {planId}: {note}", member.Identity, planId, note);
         return true;
     }
 

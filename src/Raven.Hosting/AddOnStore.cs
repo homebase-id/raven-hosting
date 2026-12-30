@@ -19,7 +19,14 @@ public static class AddOnKind
     /// <summary>Email aliases more than the plan's</summary>
     public const string EmailAliases = "email-aliases";
 
-    public static readonly string[] All = [Storage, PublicWebPresence, PublicEmail, EmailAliases];
+    /// <summary>Bytes the identity has at least, whatever the plan says: from verifying, not by hand</summary>
+    public const string MinimumStorage = "minimum-storage";
+
+    /// <summary>Email aliases it has at least, whatever the plan says: from verifying, not by hand</summary>
+    public const string MinimumEmailAliases = "minimum-email-aliases";
+
+    public static readonly string[] All =
+        [Storage, PublicWebPresence, PublicEmail, EmailAliases, MinimumStorage, MinimumEmailAliases];
 }
 
 /// <summary>
@@ -50,37 +57,61 @@ public record AddOn(
         AddOnKind.Storage => $"+{StorageSize.Format(Amount)} storage",
         AddOnKind.PublicWebPresence => Amount == 1 ? "Public home page on" : "Public home page off",
         AddOnKind.PublicEmail => Amount == 1 ? "Public email address" : "Public email address off",
-        AddOnKind.EmailAliases => $"+{Amount} email alias{(Amount == 1 ? "" : "es")}",
+        AddOnKind.EmailAliases => $"+{Aliases}",
+        AddOnKind.MinimumStorage => $"At least {StorageSize.Format(Amount)} storage",
+        AddOnKind.MinimumEmailAliases => $"At least {Aliases}",
         _ => Kind,
     };
+
+    private string Aliases => $"{Amount} email alias{(Amount == 1 ? "" : "es")}";
 }
 
 /// <summary>
 /// What an identity gets, its plan and add-ons together: what the host is given
 /// </summary>
-/// <param name="QuotaBytes">The plan's quota and every storage add-on; null when the plan's is not known</param>
+/// <param name="QuotaBytes">The plan's quota, or the minimum storage when that is more (not on a group plan), and every
+/// storage add-on; null
+/// when the plan's is not known</param>
 /// <param name="PublicWebPresence">The latest public home page add-on's, or else the plan's</param>
 /// <param name="EmailEnabled">The latest public email add-on's, or else the plan's; null when neither is known</param>
-/// <param name="EmailAliasLimit">The plan's aliases and every alias add-on; null when the plan's are not known</param>
+/// <param name="EmailAliasLimit">The plan's aliases, or the minimum when that is more, and every alias add-on; null when
+/// the plan's are not known</param>
 public record Entitlement(long? QuotaBytes, bool? PublicWebPresence, bool? EmailEnabled, int? EmailAliasLimit, long ExtraBytes)
 {
+    /// <summary>The quota without the storage add-ons: the plan's, or the minimum when that is more</summary>
+    public long? BaseBytes => QuotaBytes - ExtraBytes;
+
     public static Entitlement Of(PlanGrant grant, IEnumerable<AddOn> addOns)
     {
         var active = addOns.Where(a => a.IsActive).ToList();
-        var extra = active.Where(a => a.Kind == AddOnKind.Storage).Sum(a => a.Amount);
-        var extraAliases = active.Where(a => a.Kind == AddOnKind.EmailAliases).Sum(a => a.Amount);
+        var extra = Sum(AddOnKind.Storage);
+        var extraAliases = Sum(AddOnKind.EmailAliases);
         var page = PublicPage(active);
-        var email = Latest(active, AddOnKind.PublicEmail);
+        var email = PublicEmail(active);
+        // A share of a group plan stays as its owner divided it
+        var minimum = grant.IsGroupShare ? 0 : Most(AddOnKind.MinimumStorage);
         return new Entitlement(
-            grant.QuotaBytes is { } quota ? quota + extra : null,
+            grant.QuotaBytes is { } quota ? Math.Max(quota, minimum) + extra : null,
             page != null ? page.Amount == 1 : grant.PublicWebPresence,
             email != null ? email.Amount == 1 : grant.PublicEmail,
-            grant.EmailAliases is { } aliases ? (int)Math.Min(aliases + extraAliases, int.MaxValue) : null,
+            grant.EmailAliases is { } aliases
+                ? (int)Math.Min(Math.Max(aliases, Most(AddOnKind.MinimumEmailAliases)) + extraAliases, int.MaxValue)
+                : null,
             extra);
+
+        long Sum(string kind) => active.Where(a => a.Kind == kind).Sum(a => a.Amount);
+        long Most(string kind) => active.Where(a => a.Kind == kind).Select(a => a.Amount).DefaultIfEmpty().Max();
     }
 
     /// <summary>The public home page add-on in effect, on or off: the latest; null when there is none</summary>
     public static AddOn? PublicPage(IEnumerable<AddOn> addOns) => Latest(addOns, AddOnKind.PublicWebPresence);
+
+    /// <summary>The public email add-on in effect, on or off: the latest; null when there is none</summary>
+    public static AddOn? PublicEmail(IEnumerable<AddOn> addOns) => Latest(addOns, AddOnKind.PublicEmail);
+
+    /// <summary>Whether an admin took away what verifying gave of this kind, with nothing in its place</summary>
+    public static bool IsTakenAway(IReadOnlyCollection<AddOn> all, string kind) =>
+        all.Any(a => a.Kind == kind && a.AddedBy == VerificationService.AddedBy) && Latest(all, kind) == null;
 
     private static AddOn? Latest(IEnumerable<AddOn> addOns, string kind) =>
         addOns.Where(a => a.IsActive && a.Kind == kind).MaxBy(a => a.Id);
@@ -145,11 +176,14 @@ public class AddOnStore
         {
             throw new InvalidAddOnRequestException($"Unknown add-on '{kind}'");
         }
-        if (kind is AddOnKind.Storage or AddOnKind.EmailAliases ? amount <= 0 : amount is not (0 or 1))
+        if (kind is AddOnKind.PublicWebPresence or AddOnKind.PublicEmail ? amount is not (0 or 1) : amount <= 0)
         {
-            throw new InvalidAddOnRequestException(kind == AddOnKind.Storage
-                ? "Storage must be more than 0"
-                : kind == AddOnKind.EmailAliases ? "Aliases must be 1 or more" : "Choose on or off");
+            throw new InvalidAddOnRequestException(kind switch
+            {
+                AddOnKind.Storage or AddOnKind.MinimumStorage => "Storage must be more than 0",
+                AddOnKind.EmailAliases or AddOnKind.MinimumEmailAliases => "Aliases must be 1 or more",
+                _ => "Choose on or off",
+            });
         }
         if (endsAt != null && endsAt <= now)
         {

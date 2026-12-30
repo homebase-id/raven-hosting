@@ -52,7 +52,8 @@ public record PlanGrant(
     string? Note = null,
     string? MadeBy = null,
     [property: JsonIgnore] bool? PublicEmail = null,
-    [property: JsonIgnore] int? EmailAliases = null)
+    [property: JsonIgnore] int? EmailAliases = null,
+    [property: JsonIgnore] bool IsGroupShare = false)
 {
     /// <summary>When the host was last given it; null until it was</summary>
     public long? LastAppliedAt => ReappliedAt ?? AppliedAt;
@@ -124,10 +125,14 @@ public class PlanGrantStore
     /// <param name="subscriptionId">The paid subscription it comes from, if any</param>
     /// <param name="publicEmail">Whether it gives email, when not as the plan says now</param>
     /// <param name="emailAliases">The email aliases to give, when not the plan's now</param>
+    /// <param name="publicWebPresence">Whether it gives a public page, when not as the plan says now</param>
+    /// <param name="after">Only when this is still the identity's latest grant (0: it has none), so what was read before
+    /// cannot replace a plan it got since; otherwise its latest is returned</param>
     /// <returns>The grant, and whether this call made it</returns>
     public async Task<(PlanGrant Grant, bool Created)> CreateAsync(string? identity, Plan plan, string? source,
         string? reference, string? hostHint, long now, string? note = null, string? madeBy = null,
-        long? quotaBytes = null, long? subscriptionId = null, bool? publicEmail = null, int? emailAliases = null)
+        long? quotaBytes = null, long? subscriptionId = null, bool? publicEmail = null, int? emailAliases = null,
+        bool? publicWebPresence = null, long? after = null)
     {
         var normalizedIdentity = DomainNames.Normalize(identity) ??
                                  throw new InvalidPlanGrantRequestException("Invalid identity");
@@ -156,8 +161,9 @@ public class PlanGrantStore
             INSERT INTO plan_grants (identity, plan_id, quota_bytes, public_web_presence, source, reference, status,
                                      host_hint, attempts, next_attempt_at, created_at, updated_at, subscription_id,
                                      note, made_by, public_email, email_aliases)
-            VALUES (@identity, @planId, @quotaBytes, @publicWebPresence, @source, @reference, 'pending', @hostHint, 0,
-                    @now, @now, @now, @subscriptionId, @note, @madeBy, @publicEmail, @emailAliases)
+            SELECT @identity, @planId, @quotaBytes, @publicWebPresence, @source, @reference, 'pending', @hostHint, 0,
+                   @now, @now, @now, @subscriptionId, @note, @madeBy, @publicEmail, @emailAliases
+            WHERE @after IS NULL OR @after = (SELECT COALESCE(MAX(id), 0) FROM plan_grants WHERE identity = @identity)
             ON CONFLICT (reference) DO NOTHING;
             SELECT changes();
             """;
@@ -176,7 +182,8 @@ public class PlanGrantStore
         command.Parameters.AddWithValue("@identity", normalizedIdentity);
         command.Parameters.AddWithValue("@planId", plan.Id);
         command.Parameters.AddWithValue("@quotaBytes", quotaBytes ?? plan.QuotaBytes);
-        command.Parameters.AddWithValue("@publicWebPresence", plan.PublicWebPresence);
+        command.Parameters.AddWithValue("@publicWebPresence", publicWebPresence ?? plan.PublicWebPresence);
+        command.Parameters.AddWithValue("@after", (object?)after ?? DBNull.Value);
         command.Parameters.AddWithValue("@publicEmail", publicEmail ?? plan.PublicEmail);
         command.Parameters.AddWithValue("@emailAliases", emailAliases ?? plan.EmailAliases);
         command.Parameters.AddWithValue("@source", normalizedSource);
@@ -192,7 +199,10 @@ public class PlanGrantStore
             await supersede.ExecuteNonQueryAsync();
         }
 
-        var grant = (await GetByReferenceAsync(connection, normalizedReference))!;
+        if (await GetByReferenceAsync(connection, normalizedReference) is not { } grant)
+        {
+            return ((await CurrentForAsync(normalizedIdentity))!, false);
+        }
         if (!created && (grant.Identity != normalizedIdentity || !string.Equals(grant.PlanId, plan.Id, StringComparison.OrdinalIgnoreCase)))
         {
             throw new PlanGrantConflictException(
@@ -307,6 +317,17 @@ public class PlanGrantStore
         command.CommandText = Select + " WHERE identity = @identity ORDER BY id DESC LIMIT 1;";
         command.Parameters.AddWithValue("@identity", identity);
         return await ReadOneAsync(command);
+    }
+
+    /// <summary>Notes the storage an old grant gave, which it does not say</summary>
+    public async Task SetQuotaAsync(long id, long quotaBytes)
+    {
+        await using var connection = await OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE plan_grants SET quota_bytes = @quotaBytes WHERE id = @id AND quota_bytes IS NULL;";
+        command.Parameters.AddWithValue("@id", id);
+        command.Parameters.AddWithValue("@quotaBytes", quotaBytes);
+        await command.ExecuteNonQueryAsync();
     }
 
     /// <summary>The latest grant a paid subscription gave any of its members; null when it gave none</summary>
@@ -471,7 +492,8 @@ public class PlanGrantStore
         """
         SELECT id, identity, plan_id, quota_bytes, public_web_presence, source, reference, status, host, host_hint,
                attempts, last_error, next_attempt_at, created_at, updated_at, applied_at, subscription_id, reapplied_at,
-               note, made_by, public_email, email_aliases
+               note, made_by, public_email, email_aliases,
+               (SELECT seats > 1 FROM subscriptions WHERE subscriptions.id = plan_grants.subscription_id)
         FROM plan_grants
         """;
 
@@ -544,7 +566,8 @@ public class PlanGrantStore
             reader.GetStringOrNull(18),
             reader.GetStringOrNull(19),
             Flag(20),
-            (int?)reader.GetInt64OrNull(21));
+            (int?)reader.GetInt64OrNull(21),
+            Flag(22) == true);
     }
 
     private async Task<SqliteConnection> OpenAsync()

@@ -448,7 +448,21 @@ cards enabled for USD. Who may buy (`/api/v1/purchases`) still applies.
 
 ## Verified identities
 
-An owner whose plan gives no public home page can have one by verifying with a card, which keeps spammers out
+What verifying does, in short:
+
+| When | What happens |
+|---|---|
+| Someone verifies | Email and a public web page turn on. They get the bigger storage and the higher number of email aliases of their plan and Registered. |
+| They were on Free | They move to Registered. |
+| They were on any other plan | They stay on it. |
+| They are on a family plan | They keep just their share of its storage. Email, the web page and the aliases turn on as for anyone. |
+| Their paid plan ends | They go to Registered, not Free. |
+| An admin revokes or resets them | They lose what verifying gave them. If verifying had put them on Registered, they go back to Free. |
+| An admin turned off their email or web page | It stays off, even if they verify. |
+
+The details:
+
+An owner can have a public home page and email by verifying with a card, which keeps spammers out
 (`VerificationService`, `/account/verify`). Only with Mollie on, and only for those who may buy (`/api/v1/purchases`).
 
 - **The check** is a $0 first payment by card, in either of Mollie's card forms, on a Mollie customer of its own. Paid
@@ -457,14 +471,24 @@ An owner whose plan gives no public home page can have one by verifying with a c
   sent as it changes (`POST /account/verify/keep`), as Mollie's own button sends nothing of the page's. A check is given up
   on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
   card fingerprint.
-- **A plan at $0** (free with a card), or the $0 term of one, is only given once they are verified, or have a public page
+- **Registered** (the plan with the Id `registered`, while it is for one person at $0) is what verifying gives; it is not
+  bought, and has no confirm page: **Register for free** on the plans, and choosing it, are the same card check, and leave
+  even a paid plan as it is. (It could be bought at $0 before: revoking ends such a subscription.)
+- **Another plan at $0**, or the $0 term of one, is only given once they are verified, or have a public page
   of their own (`VerifyState.SharedPage`: one from someone else's group plan does not count): they are sent to verify first, then back to the plan. A cookie on `/account` keeps the plan for the two hours a check may
   take; **Not now**, or coming to verify for a public page, forgets it.
   Such a plan renews by itself, with no saved card, unless their verification was revoked. The last page tells them to pick a theme.
 - **Buying a plan** with a card verifies the buyer too; the card limit does not apply. The test checkout, plans an
   admin gives, and the other people on a group plan do not count.
-- **Verified**, the identity gets the public home page [add-on](#admin-pages) (`added_by` `verification`), which outlives
-  its plan. It does not override an admin's "off". The page shows once the owner picks a theme in their Homebase.
+- **Verified**, the identity gets [add-ons](#admin-pages) (`added_by` `verification`), which outlive its plan: the public
+  home page, email, and at least Registered's storage (`minimum-storage`) and aliases (`minimum-email-aliases`). So it has the
+  more of what its plan and Registered give (but on a group plan only its share of the storage, the buyer too), and never less than before. From `free` it moves to Registered; on any other
+  plan it stays, and goes to Registered instead of `free` when a paid one runs out, with the more of the two. They do not override an admin's "off"
+  (the hourly check gives nothing new to someone whose page is off), nor a move to `free` an admin made since, and keep Registered's values from when they verified. Someone verified before verifying gave all this gets it within the
+  hour (`GiveDueAsync`). Revoking and resetting take all this back, and Registered too when verifying gave it: not one an
+  invitation code or an admin gave. The hourly check finishes a revoke that stopped half way. The page shows once the owner picks a theme in their Homebase.
+- **Someone who has a public page already** is offered it too, when their host says they have no email, or they have less
+  storage than Registered gives. The admin page of every plan nobody pays for says what verifying does to it.
 - **The offer** is a banner on `/`, `/upgrade` and `/account`, and a page of its own after signing in, unless
   they came to buy, join or administer, or said **Not now** in the last 30 days.
 - **Coming to verify** (the banner's button, or the public page button in the Homebase app, which adds `&next=verify`

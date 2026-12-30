@@ -316,7 +316,7 @@ public static class UpgradePage
         // Step 2, confirm
         page.MapGet("/confirm", async (HttpContext context, string? plan, int? months, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess,
-            SubscriptionService subscriptions, VerificationService verifications) =>
+            SubscriptionService subscriptions, VerificationService verifications, MollieOptions mollie) =>
         {
             if (!options.Enabled)
             {
@@ -344,13 +344,17 @@ public static class UpgradePage
             {
                 return located.Error;
             }
+            if (mollie.Enabled && chosen.IsRegistered)
+            {
+                return await RegisterAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
+            }
             if (PlanFit.Of(chosen, located.Now) is { CanChoose: false } fit)
             {
                 return TooSmall(chosen, fit);
             }
             // With a paid term too, the checkout asks once they choose the $0 one
-            if (chosen.Prices.All(p => p.AmountCents == 0) &&
-                await verifications.MustVerifyForAsync(chosen.Prices[0], signedIn.Identity, located.Now))
+            if (chosen.CostsNothing &&
+                await verifications.MustVerifyForAsync(chosen, chosen.Prices[0], signedIn.Identity, located.Now))
             {
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
             }
@@ -394,6 +398,10 @@ public static class UpgradePage
             if (chosen == null)
             {
                 return NotForSale();
+            }
+            if (mollie.Enabled && chosen.IsRegistered)
+            {
+                return Results.Redirect(ConfirmUrl(chosen.Id, months));
             }
             var price = TermOf(chosen, months);
             if (price == null)
@@ -472,6 +480,10 @@ public static class UpgradePage
             {
                 return NotForSale();
             }
+            if (payments.Enabled && plan.IsRegistered)
+            {
+                return Results.Redirect(ConfirmUrl(plan.Id, months));
+            }
             var price = TermOf(plan, months);
             if (price == null)
             {
@@ -486,7 +498,7 @@ public static class UpgradePage
                 return TooSmall(plan, fit);
             }
             signedIn = located.SignedIn ?? signedIn;
-            if (await verifications.MustVerifyForAsync(price, signedIn.Identity, located.Now))
+            if (await verifications.MustVerifyForAsync(plan, price, signedIn.Identity, located.Now))
             {
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, plan, price.Months);
             }
@@ -781,9 +793,15 @@ public static class UpgradePage
         }
 
         // Storage add-ons stay whatever plan they choose: plans are compared with the rest of their quota
-        var extra = (await context.RequestServices.GetRequiredService<AddOnStore>().ListAsync(signedIn.Identity))
-            .Where(a => a.IsActive && a.Kind == AddOnKind.Storage).Sum(a => a.Amount);
-        return new Located(signedIn, located.Identity is { } now ? now with { ExtraBytes = extra } : null, null);
+        var active = (await context.RequestServices.GetRequiredService<AddOnStore>().ListAsync(signedIn.Identity))
+            .Where(a => a.IsActive).ToList();
+        return new Located(signedIn, located.Identity is { } now
+            ? now with
+            {
+                ExtraBytes = active.Where(a => a.Kind == AddOnKind.Storage).Sum(a => a.Amount),
+                MinimumBytes = active.Where(a => a.Kind == AddOnKind.MinimumStorage).Select(a => a.Amount).DefaultIfEmpty().Max(),
+            }
+            : null, null);
     }
 
     private const string ProblemDeclined = "declined";
@@ -818,6 +836,19 @@ public static class UpgradePage
     internal static RazorComponentResult Show<TPage>(IReadOnlyDictionary<string, object?> parameters,
         int status = StatusCodes.Status200OK)
         where TPage : IComponent => new RazorComponentResult<TPage>(parameters) { StatusCode = status };
+
+    // Registered is not bought: it is what verifying gives, on top of the plan they have. So there is nothing to confirm or
+    // pay, nor can it be too small. Verified already, they get what it gives more of now
+    private static async Task<IResult> RegisterAsync(HttpContext context, VerificationService verifications, string identity,
+        IdentityOnHost? now, Plan registered, int? months)
+    {
+        if (await verifications.MustVerifyForAsync(registered, registered.Prices[0], identity, now))
+        {
+            return await VerifyFirstAsync(context, verifications, identity, now, registered, months);
+        }
+        await verifications.RegisterAsync(identity);
+        return Results.Redirect(VerifyPages.Root);
+    }
 
     // A plan, or a term of one, at $0: the card check first, then back to confirming it (VerifyPages). Someone blocked from
     // verifying is told it is the plan they cannot have
@@ -918,16 +949,18 @@ public record PlanFit(string? Note, bool CanChoose, bool IsMore = false)
         {
             return new PlanFit(null, true);
         }
-        if (now.UsedBytes is { } used && used >= plan.QuotaBytes + now.ExtraBytes)
+        // A group plan's is for everyone on it, a minimum for one
+        var gives = plan.IsGroup ? plan.QuotaBytes : Math.Max(plan.QuotaBytes, now.MinimumBytes);
+        if (now.UsedBytes is { } used && used >= gives + now.ExtraBytes)
         {
             return new PlanFit($"You store {StorageSize.Format(used)}", false);
         }
         return (plan.IsGroup && group is { IsManager: true } ? group.View.Subscription.PoolBytes : now.PlanQuotaBytes) switch
         {
             null => new PlanFit(null, true),
-            var quota when plan.QuotaBytes > quota =>
-                new PlanFit($"{StorageSize.Format(plan.QuotaBytes - quota.Value)} more than now", true, IsMore: true),
-            var quota when plan.QuotaBytes == quota => new PlanFit("The same space as now", true),
+            var quota when gives > quota =>
+                new PlanFit($"{StorageSize.Format(gives - quota.Value)} more than now", true, IsMore: true),
+            var quota when gives == quota => new PlanFit("The same space as now", true),
             var quota => new PlanFit($"Less than you have now ({StorageSize.Format(quota.Value)})", true),
         };
     }

@@ -18,7 +18,7 @@
     <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
         @if (OfferVerify)
         {
-            <VerifyOffer Identity="@Identity" />
+            <VerifyOffer Identity="@Identity" Now="Now" EmailOff="EmailOff" />
         }
         @if (Now != null)
         {
@@ -236,6 +236,9 @@
 </SitePage>
 
 @code {
+    /// <summary>Whether an admin turned their email off, so verifying does not give it</summary>
+    [Parameter] public bool EmailOff { get; set; }
+
     [Parameter] public string Identity { get; set; } = "";
 
     /// <summary>What they have now, as their host says; null when it cannot say just now</summary>
