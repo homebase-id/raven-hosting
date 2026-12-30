@@ -251,6 +251,18 @@ public class PlanApiTests
     }
 
     [Test]
+    public async Task ARegisteredThatCostsSomethingCanBePutInOrder()
+    {
+        const string Registered = Root + "/registered";
+        Assert.That((await _admin.PatchAsJsonAsync(Registered, new { forSale = false })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await _admin.PutAsJsonAsync(Registered + "/prices/12", new { amountCents = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That((await _admin.PatchAsJsonAsync(Registered, new { forSale = true })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+        Assert.That((await _admin.PatchAsJsonAsync(Registered, new { forSale = false })).StatusCode,
+            Is.EqualTo(HttpStatusCode.BadRequest), "in order now, so it stays so");
+    }
+
+    [Test]
     public async Task DeletingAPlanDeletesItsPrices()
     {
         await _admin.PutAsJsonAsync(Root + "/tiny-test/prices/1", new { amountCents = 100 });

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Raven.Hosting.Tests;
 
@@ -7,7 +8,6 @@ namespace Raven.Hosting.Tests;
 public class RegisteredPlanTests
 {
     private const string Url = "/api/v1/plans/registered";
-    private const string Why = "what people get when they verify";
 
     private InvitationCodeServer _server = null!;
     private HttpClient _api = null!;
@@ -17,7 +17,8 @@ public class RegisteredPlanTests
     {
         _server = new InvitationCodeServer(seedPlans: false);
         _api = _server.ClientWithKey(InvitationCodeServer.CreateKey);
-        await CreateAsync();
+        await _server.Services.GetRequiredService<PlanStore>().CreateAsync(
+            new PlanRequest("registered", "Registered", 10737418240, true, ForSale: true, Prices: [new(12, 0)]));
     }
 
     [TearDown]
@@ -26,10 +27,6 @@ public class RegisteredPlanTests
         _api.Dispose();
         _server.Dispose();
     }
-
-    private async Task CreateAsync() => (await _api.PostAsJsonAsync("/api/v1/plans/",
-        new PlanRequest("registered", "Registered", 10737418240, true, ForSale: true, Prices: [new(12, 0)])))
-        .EnsureSuccessStatusCode();
 
     private async Task<Plan> NowAsync() => (await _api.GetFromJsonAsync<Plan>(Url))!;
 
@@ -53,7 +50,7 @@ public class RegisteredPlanTests
         var response = await change(_api);
 
         Assert.That(response.StatusCode, Is.EqualTo(status));
-        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain(Why));
+        Assert.That(await response.Content.ReadAsStringAsync(), Does.Contain("what people get when they verify"));
         Assert.That(await NowAsync(), Is.EqualTo(before));
     }
 
@@ -67,19 +64,5 @@ public class RegisteredPlanTests
 
         var now = await NowAsync();
         Assert.That((now.Name, now.QuotaBytes, now.EmailAliases, now.IsRegistered), Is.EqualTo(("Verified", 5368709120, 3, true)));
-    }
-
-    [Test]
-    public async Task OneThatCostsSomethingCanBePutInOrder()
-    {
-        using var server = new InvitationCodeServer();
-        using var api = server.ClientWithKey(InvitationCodeServer.CreateKey);
-        Assert.That((await api.GetFromJsonAsync<Plan>(Url))!.IsRegistered, Is.False, "it is sold for $10 there");
-
-        Assert.That((await api.PatchAsJsonAsync(Url, new { forSale = false })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That((await api.PutAsJsonAsync(Url + "/prices/12", new { amountCents = 0 })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That((await api.PatchAsJsonAsync(Url, new { forSale = true })).StatusCode, Is.EqualTo(HttpStatusCode.OK));
-
-        Assert.That((await api.PatchAsJsonAsync(Url, new { forSale = false })).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
     }
 }

@@ -597,7 +597,6 @@ public class PlanStore
         return new PlanPrice(months, amountCents);
     }
 
-    // Verifying gives nothing of a Registered that costs anything or is for a group, and nobody can choose one not for sale.
     // One that is not in order yet can be changed freely, to put it in order
     private static void CheckStaysRegistered(Plan plan, Plan changed)
     {
