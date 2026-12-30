@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
@@ -13,15 +14,32 @@ namespace Raven.Hosting;
 /// Who is signed in to the upgrade page: an identity whose owner proved it with YouAuth, the host it was last seen
 /// on, and the name on its public profile card when it signed in. In a data-protected, time-limited cookie for the whole site, so the landing page knows them too.
 /// </summary>
-public class UpgradeSession(IDataProtectionProvider dataProtection)
+public class UpgradeSession(IDataProtectionProvider dataProtection, TimeProvider time)
 {
     public const string CookieName = "raven_upgrade";
-    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);
+
+    /// <summary>How long someone stays signed in after their last visit</summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
+
+    /// <summary>How long the admin pages open after signing in, however often they are used</summary>
+    public static readonly TimeSpan AdminLifetime = TimeSpan.FromDays(7);
+
+    // A visit renews the cookie once it is this old, rather than on every request
+    private static readonly TimeSpan RenewAfter = TimeSpan.FromDays(1);
 
     private readonly ITimeLimitedDataProtector _protector =
         dataProtection.CreateProtector("upgrade-session").ToTimeLimitedDataProtector();
 
-    public record Data(string Identity, string? Host, string? Name = null);
+    /// <param name="SignedInAt">When the owner last proved it is them, in unix ms; renewing the cookie leaves it</param>
+    public record Data(string Identity, string? Host, string? Name = null, long? SignedInAt = null);
+
+    // Signed in too long ago for the admin pages, which want it done again
+    private bool IsTooOldForAdmin(Data data) =>
+        data.SignedInAt is not { } at || time.GetUtcNow() - DateTimeOffset.FromUnixTimeMilliseconds(at) >= AdminLifetime;
+
+    /// <summary>Whether they have to sign in, again too, before going on to the page after (<see cref="UpgradePage.NextPath"/>)</summary>
+    public bool MustSignInFor(string? next, [NotNullWhen(false)] Data? data) =>
+        data == null || next == UpgradePage.NextAdmin && IsTooOldForAdmin(data);
 
     /// <summary>The signed-in identity; null when there is no cookie, or it expired or was tampered with</summary>
     public Data? Read(HttpContext context)
@@ -35,8 +53,8 @@ public class UpgradeSession(IDataProtectionProvider dataProtection)
         try
         {
             var data = JsonSerializer.Deserialize<Data>(_protector.Unprotect(cookie, out var expires));
-            // Renewed while in use: an hour from the last visit, not from signing in
-            if (data != null && expires - DateTimeOffset.UtcNow < Lifetime / 2 && !context.Response.HasStarted)
+            // Renewed while in use: it runs from the last visit, not from signing in
+            if (data != null && expires - DateTimeOffset.UtcNow < Lifetime - RenewAfter && !context.Response.HasStarted)
             {
                 Write(context, data);
             }
@@ -217,7 +235,7 @@ public static class UpgradePage
 
             var nextPath = NextPath(next);
             var signedIn = session.Read(context);
-            if (signedIn != null && (requested == null || requested == signedIn.Identity))
+            if (!session.MustSignInFor(next, signedIn) && (requested == null || requested == signedIn.Identity))
             {
                 if (nextPath != null)
                 {
@@ -279,7 +297,7 @@ public static class UpgradePage
             [FromQuery(Name = "public_key")] string? publicKey, [FromQuery] string? salt, [FromQuery] string? error,
             [FromQuery(Name = "error_description")] string? errorDescription, UpgradeOptions options,
             UpgradeSession session, YouAuthLogin login, PublicProfiles profiles,
-            VerificationService verifications) =>
+            VerificationService verifications, TimeProvider time) =>
         {
             if (!options.Enabled)
             {
@@ -293,7 +311,7 @@ public static class UpgradePage
             }
 
             session.Write(context, new UpgradeSession.Data(result.Identity, result.HostHint,
-                await profiles.NameAsync(result.Identity)));
+                await profiles.NameAsync(result.Identity), time.GetUtcNow().ToUnixTimeMilliseconds()));
             var next = context.Request.Cookies[NextPlanCookie];
             context.Response.Cookies.Delete(NextPlanCookie, NextPlanCookieOptions());
             var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;

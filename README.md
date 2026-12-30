@@ -522,7 +522,7 @@ Where an owner gets a bigger plan. Their owner console sends them to
 2. **Callback** (`/upgrade/youauth-callback`): the state is taken once; the service derives the exchange secret,
    trades its digest at `https://<identity>/api/owner/v1/youauth/token`, and opens the token (AES-GCM; an
    identity answering `aes-cbc` is refused as a downgrade). A token that opens is the proof the owner of that
-   identity is here. The session is a data-protected cookie for the whole site, for an hour from the last visit (renewed while in use). It also keeps the
+   identity is here. The session is a data-protected cookie for the whole site, for 30 days from the last visit (renewed while in use). The admin pages want a sign-in from the last 7 days, however often they are used. The cookie also keeps the
    display name on the identity's public profile card (`GET https://<identity>/pub/profile`, odin-core), fetched once
    here and best effort: none when the card has no name of its own, there is no card, or it cannot be reached. The
    header shows the owner as their public photo (`https://<identity>/pub/image`, loaded by the browser; the identity
@@ -612,7 +612,7 @@ The overview shows how each group stands and the subscriptions that need a look.
 says **Mollie test mode** (no money moves) or **Mollie live**. **Checkout** (who may buy) is a
 beta switch, not a tab: while it is closed, a strip under the menu says so and links to it.
 
-- **Who:** admins sign in with their own Homebase identity, the same YouAuth sign-in as the upgrade page (one hour).
+- **Who:** admins sign in with their own Homebase identity, the same YouAuth sign-in as the upgrade page (from the last 7 days).
   Who is an admin is a list in the database, managed with the create key: `raven.sh admins add <identity>`, `admins
   remove`, `admins` (`/api/v1/admins`: `GET /`, `PUT /<identity>`, `DELETE /<identity>`). There are none at first.
   Someone not signed in is sent to sign in and back (`/sign-in?next=admin`); someone signed in who is not an admin

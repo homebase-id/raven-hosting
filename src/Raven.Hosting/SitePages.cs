@@ -48,7 +48,8 @@ public static class SitePages
         // Once a page of its own, and still linked to
         app.MapGet("/pricing", (HttpContext context) => Results.Redirect($"/{context.Request.QueryString}#plans"));
 
-        // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on
+        // Whom to sign in; the form goes to the upgrade page, which starts YouAuth. Someone signed in goes on,
+        // unless the admin pages want it done again
         app.MapGet(SignIn, async (HttpContext context, string? plan, int? months, string? next, UpgradeOptions options,
             UpgradeSession session, PlanStore planStore) =>
         {
@@ -59,13 +60,20 @@ public static class SitePages
 
             var chosen = await planStore.GetAsync(plan) is { } p && UpgradePage.IsForSale(p) ? p : null;
             var nextPath = UpgradePage.NextPath(next);
-            if (session.Read(context) != null)
+            var signedIn = session.Read(context);
+            if (!session.MustSignInFor(next, signedIn))
             {
                 return Results.Redirect(nextPath
                     ?? (chosen == null ? UpgradePage.Root : UpgradePage.ConfirmUrl(chosen.Id, months)));
             }
 
-            return UpgradePage.Show<SignInPage>(new { Plan = nextPath != null ? null : chosen, Months = months, Next = nextPath != null ? next : null });
+            return UpgradePage.Show<SignInPage>(new
+            {
+                Plan = nextPath != null ? null : chosen,
+                Months = months,
+                Next = nextPath != null ? next : null,
+                Identity = signedIn?.Identity,
+            });
         });
 
         app.MapGet("/terms-and-conditions", (UpgradeOptions options) =>
