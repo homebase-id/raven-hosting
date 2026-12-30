@@ -114,7 +114,8 @@ public class UpgradeSession(IDataProtectionProvider dataProtection, YouAuthLogin
         }
     }
 
-    private bool HasSignedOutSince(Data data) => (data.SignedInAt ?? 0) <= store.SignedOutAt(data.Identity);
+    /// <summary>Whether they have signed out since this sign-in began: it is refused then</summary>
+    public bool HasSignedOutSince(Data data) => (data.SignedInAt ?? 0) <= store.SignedOutAt(data.Identity);
 
     /// <summary>
     /// Signs them out in every browser: a copy of the cookie is refused from now on, and so is one written by an answer
@@ -413,8 +414,15 @@ public static class UpgradePage
                 return Message(StatusCodes.Status400BadRequest, "Not signed in", result.Error!);
             }
 
-            session.Write(context, new UpgradeSession.Data(result.Identity, result.HostHint,
-                await profiles.NameAsync(result.Identity), result.BegunAt));
+            var signedIn = new UpgradeSession.Data(result.Identity, result.HostHint,
+                await profiles.NameAsync(result.Identity), result.BegunAt);
+            if (session.HasSignedOutSince(signedIn))
+            {
+                // Not written: it would be refused, and replace whoever is signed in here by now
+                return Message(StatusCodes.Status400BadRequest, "Not signed in",
+                    "You signed out while this sign-in was on its way. Please start again.");
+            }
+            session.Write(context, signedIn);
             var next = context.Request.Cookies[NextPlanCookie];
             context.Response.Cookies.Delete(NextPlanCookie, SignInTripCookieOptions());
             var target = NextPath(next) ?? NextPlanUrl(next) ?? Root;
