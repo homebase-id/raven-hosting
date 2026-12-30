@@ -173,8 +173,8 @@ public class VerifyingGivesTests
         Assert.That((await Get<AddOnStore>().ListAsync(Sam)).Count(a => a.Kind == AddOnKind.PublicEmail), Is.EqualTo(1));
     }
 
-    [TestCase(true, false, 50, VerifyState.Offered, TestName = "A page but no email: offered")]
-    [TestCase(true, true, 20, VerifyState.Offered, TestName = "A page and email, but less storage: offered")]
+    [TestCase(true, false, 50, VerifyState.OfferedMore, TestName = "A page but no email: offered")]
+    [TestCase(true, true, 20, VerifyState.OfferedMore, TestName = "A page and email, but less storage: offered")]
     [TestCase(true, true, 50, VerifyState.HasPage, TestName = "Nothing to add: not offered")]
     [TestCase(true, null, 50, VerifyState.HasPage, TestName = "A host that does not say: not offered")]
     [TestCase(false, null, 50, VerifyState.Offered, TestName = "No page: offered")]
@@ -190,7 +190,7 @@ public class VerifyingGivesTests
     {
         var now = new IdentityOnHost(Sam, "invited-50", 50 * Gb, true, EmailEnabled: true, EmailAliasLimit: 1);
 
-        Assert.That(await Verifications.StateAsync(Sam, now), Is.EqualTo(VerifyState.Offered));
+        Assert.That(await Verifications.StateAsync(Sam, now), Is.EqualTo(VerifyState.OfferedMore));
     }
 
     [Test]
@@ -237,7 +237,7 @@ public class VerifyingGivesTests
     {
         await OnPlanAsync("free");
         await VerifyAsync();
-        await Get<PlanService>().GrantAsync(Sam, "free", PlanGrantSource.Admin, null, Host);
+        await Get<PlanService>().GrantAsync(Sam, "free", PlanGrantSource.Code, null, Host);
 
         await Verifications.GiveDueAsync();
 
@@ -245,20 +245,86 @@ public class VerifyingGivesTests
     }
 
     [Test]
+    public async Task SomeoneAnAdminPutOnFreeStaysThere()
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        await Get<PlanService>().GrantAsync(Sam, "free", PlanGrantSource.Admin, null, Host, madeBy: "admin");
+
+        await Verifications.GiveDueAsync();
+
+        Assert.That(Has.PlanId, Is.EqualTo("free"));
+    }
+
+    [Test]
+    public async Task SomeoneRevokedStaysOffRegistered()
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        await Verifications.GiveDueAsync();
+
+        Assert.That((Has.PlanId, Has.EmailEnabled), Is.EqualTo(("free", false)));
+    }
+
+    [Test]
+    public async Task APageOfTheirOwnIsEnoughForAnotherPlanAtNothing()
+    {
+        var plans = Get<PlanStore>();
+        var other = await plans.CreateAsync(new PlanRequest("other", "Other", 50 * Gb, true, ForSale: true, Prices: [new(1, 0)]));
+        var registered = (await plans.RegisteredAsync())!;
+        var now = new IdentityOnHost(Sam, "invited-50", 50 * Gb, true, EmailEnabled: false);
+
+        Assert.That(await Verifications.MustVerifyForAsync(other, other.Prices[0], Sam, now), Is.False);
+        Assert.That(await Verifications.MustVerifyForAsync(registered, registered.Prices[0], Sam, now), Is.True);
+    }
+
+    [Test]
+    public async Task SomeoneLeavingAGroupIsOfferedItWhateverTheyHaveNow()
+    {
+        await OnPlanAsync("free");
+        await Get<AddOnStore>().AddAsync(Sam, AddOnKind.PublicWebPresence, 1, null, null, "admin", Now);
+        var now = new IdentityOnHost(Sam, "family", 50 * Gb, true, EmailEnabled: true, EmailAliasLimit: 5);
+        await JoinFamilyAsync();
+        Assert.That(await Verifications.StateAsync(Sam, now), Is.EqualTo(VerifyState.HasPage));
+
+        await Get<SubscriptionService>().LeaveAsync(Sam);
+
+        Assert.That(await Verifications.StateAsync(Sam, now), Is.EqualTo(VerifyState.OfferedMore));
+    }
+
+    private async Task ForgetGrantedStorageAsync()
+    {
+        await using var connection = new SqliteConnection($"Data Source={_inner.DatabasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE plan_grants SET quota_bytes = NULL;";
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [Test]
     public async Task AnOldGrantThatDoesNotSayItsStorageGetsTheMinimumToo()
     {
         await OnPlanAsync("invited-20");
-        await using (var connection = new SqliteConnection($"Data Source={_inner.DatabasePath}"))
-        {
-            await connection.OpenAsync();
-            await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE plan_grants SET quota_bytes = NULL;";
-            await command.ExecuteNonQueryAsync();
-        }
+        await ForgetGrantedStorageAsync();
 
         await VerifyAsync();
 
         Assert.That(Has, Is.EqualTo(Expected("invited-20", 30, 3)));
+    }
+
+    [Test]
+    public async Task RevokingGivesBackTheStorageAnOldGrantDidNotSay()
+    {
+        await OnPlanAsync("free");
+        await ForgetGrantedStorageAsync();
+        _inner.IdentityHosts.Serve(Host, Sam, quotaBytes: 60 * Gb);
+        await VerifyAsync();
+
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        Assert.That((Has.PlanId, Has.QuotaBytes), Is.EqualTo(("free", 60 * Gb)));
     }
 
     //
@@ -360,18 +426,23 @@ public class VerifyingGivesTests
     {
         await OnPlanAsync("free");
         await VerifyAsync();
-        var family = await Get<PlanStore>().CreateAsync(new PlanRequest("family", "Family", 100 * Gb, true, ForSale: true,
-            Prices: [new(1, 900)], Seats: 5));
-        var subscriptions = Get<SubscriptionService>();
-        _inner.IdentityHosts.Serve(Host, "owner.example");
-        var bought = await subscriptions.BuyAsync("owner.example", family, family.Prices[0], Host, InvoicePaidBy.TestCheckout, "test-1");
-        await Get<SubscriptionStore>().AddMemberAsync(bought.Id, Sam, 10 * Gb, active: true, Now);
-        await subscriptions.LeaveAsync(Sam);
+        await JoinFamilyAsync();
+        await Get<SubscriptionService>().LeaveAsync(Sam);
 
         using var browser = SignedIn();
         browser.DefaultRequestHeaders.Add(UpgradePage.PlanNowHeader, "1");
         var page = await browser.GetStringAsync("/upgrade");
 
         Assert.That(page, Does.Contain("You are off owner.example").And.Not.Contain("Before you go to the free plan"));
+    }
+
+    private async Task JoinFamilyAsync()
+    {
+        var family = await Get<PlanStore>().CreateAsync(new PlanRequest("family", "Family", 100 * Gb, true, ForSale: true,
+            Prices: [new(1, 900)], Seats: 5));
+        _inner.IdentityHosts.Serve(Host, "owner.example");
+        var bought = await Get<SubscriptionService>().BuyAsync("owner.example", family, family.Prices[0], Host,
+            InvoicePaidBy.TestCheckout, "test-1");
+        await Get<SubscriptionStore>().AddMemberAsync(bought.Id, Sam, 10 * Gb, active: true, Now);
     }
 }

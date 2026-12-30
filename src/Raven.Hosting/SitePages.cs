@@ -185,12 +185,12 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
         var owned = await subscriptions.OwnedByAsync(Identity!);
         var group = await GroupPlace.OfAsync(subscriptions, Identity!, owned);
         var pays = owned is { Subscription.PriceCents: > 0 };
-        var needsCard = verify is VerifyState.Offered or VerifyState.SharedPage;
+        var needsCard = verify is VerifyState.Offered or VerifyState.OfferedMore or VerifyState.SharedPage;
         return this with
         {
             Now = located.Now,
             CurrentPlan = current,
-            OfferVerify = verify == VerifyState.Offered,
+            OfferVerify = verify is VerifyState.Offered or VerifyState.OfferedMore,
             Verified = await verifications.VerifiedAsync(Identity!, located.Now),
             // Someone who can take it: not while buying is closed to them, or once their verification was revoked. Nor someone
             // who pays for a plan, which it would replace, or has a share of someone else's

@@ -354,7 +354,7 @@ public static class UpgradePage
             }
             // With a paid term too, the checkout asks once they choose the $0 one
             if (chosen.CostsNothing &&
-                await verifications.MustVerifyForAsync(chosen.Prices[0], signedIn.Identity, located.Now))
+                await verifications.MustVerifyForAsync(chosen, chosen.Prices[0], signedIn.Identity, located.Now))
             {
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
             }
@@ -498,7 +498,7 @@ public static class UpgradePage
                 return TooSmall(plan, fit);
             }
             signedIn = located.SignedIn ?? signedIn;
-            if (await verifications.MustVerifyForAsync(price, signedIn.Identity, located.Now))
+            if (await verifications.MustVerifyForAsync(plan, price, signedIn.Identity, located.Now))
             {
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, plan, price.Months);
             }
@@ -836,7 +836,7 @@ public static class UpgradePage
     private static async Task<IResult> RegisterAsync(HttpContext context, VerificationService verifications, string identity,
         IdentityOnHost? now, Plan registered, int? months)
     {
-        if (await verifications.MustVerifyForAsync(registered.Prices[0], identity, now))
+        if (await verifications.MustVerifyForAsync(registered, registered.Prices[0], identity, now))
         {
             return await VerifyFirstAsync(context, verifications, identity, now, registered, months);
         }
