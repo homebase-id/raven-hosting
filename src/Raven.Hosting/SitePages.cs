@@ -207,7 +207,8 @@ public record PlansView(Plan? Free, List<Plan> Plans, string? Identity = null, b
     private RegisterReason? WhyRegister(IdentityOnHost? now, Plan? current, GroupPlace? group, bool needsCard)
     {
         var leaving = group != null;
-        if (now == null || leaving && Free == null)
+        // Verified, they go to Registered by themselves when they leave
+        if (now == null || leaving && (Free == null || !needsCard))
         {
             return null;
         }

@@ -458,7 +458,8 @@ An owner can have a public home page and email by verifying with a card, which k
   on after two hours. An identity gets 10 tries a day, and a card verifies at most 3 identities, told apart by Mollie's
   card fingerprint.
 - **Registered** (the plan with the Id `registered`, while it is for one person at $0) is what verifying gives; it is not
-  bought. **Register for free** on the plans, and choosing it, are the same card check.
+  bought, and has no confirm page: **Register for free** on the plans, and choosing it, are the same card check, and leave
+  even a paid plan as it is. (It could be bought at $0 before: revoking ends such a subscription.)
 - **Another plan at $0**, or the $0 term of one, is only given once they are verified, or have a public page
   of their own (`VerifyState.SharedPage`: one from someone else's group plan does not count): they are sent to verify first, then back to the plan. A cookie on `/account` keeps the plan for the two hours a check may
   take; **Not now**, or coming to verify for a public page, forgets it.
@@ -468,7 +469,7 @@ An owner can have a public home page and email by verifying with a card, which k
 - **Verified**, the identity gets [add-ons](#admin-pages) (`added_by` `verification`), which outlive its plan: the public
   home page, email, and at least Registered's storage (`minimum-storage`) and aliases (`minimum-email-aliases`). So it has the
   more of what its plan and Registered give, and never less than before. From `free` it moves to Registered; on any other
-  plan it stays, and goes to Registered instead of `free` when a paid one runs out. They do not override an admin's "off",
+  plan it stays, and goes to Registered instead of `free` when a paid one runs out, with the more of the two. They do not override an admin's "off",
   and keep Registered's values from when they verified. Someone verified before verifying gave all this gets it within the
   hour (`GiveDueAsync`). The page shows once the owner picks a theme in their Homebase.
 - **Someone who has a public page already** is offered it too, when their host says they have no email, or they have less

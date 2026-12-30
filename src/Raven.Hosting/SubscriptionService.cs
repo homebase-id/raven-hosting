@@ -913,9 +913,14 @@ public class SubscriptionService(
             return false;
         }
         var isVerified = await verifications.ForAsync(member.Identity, mollie.TestMode) is { RevokedAt: null };
-        var planId = (isVerified ? await planStore.RegisteredAsync() : null)?.Id ?? SitePages.FreePlanId;
+        var free = await planStore.GetAsync(SitePages.FreePlanId);
+        var registered = isVerified ? await planStore.RegisteredAsync() : null;
+        var planId = registered?.Id ?? SitePages.FreePlanId;
+        // Never less than the free plan gives
         await plans.GrantAsync(member.Identity, planId, PlanGrantSource.Expiry,
-            $"expiry-sub-{member.SubscriptionId}-member-{member.Id}", current.Host, note);
+            $"expiry-sub-{member.SubscriptionId}-member-{member.Id}", current.Host, note,
+            quotaBytes: registered == null ? null : Math.Max(registered.QuotaBytes, free?.QuotaBytes ?? 0),
+            emailAliases: registered == null ? null : Math.Max(registered.EmailAliases, free?.EmailAliases ?? 0));
         logger.LogInformation("{identity} moved to {planId}: {note}", member.Identity, planId, note);
         return true;
     }

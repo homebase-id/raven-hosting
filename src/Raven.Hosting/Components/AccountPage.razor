@@ -18,7 +18,7 @@
     <div data-plan-now="@(PlanNowPending ? "pending" : "ready")">
         @if (OfferVerify)
         {
-            <VerifyOffer Identity="@Identity" HasPage="Now?.PublicWebPresence == true" />
+            <VerifyOffer Identity="@Identity" Now="Now" />
         }
         @if (Now != null)
         {

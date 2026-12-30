@@ -1,6 +1,12 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Raven.Hosting.Components.Admin;
 
 namespace Raven.Hosting.Tests;
 
@@ -180,24 +186,192 @@ public class VerifyingGivesTests
     }
 
     [Test]
-    public async Task ChoosingRegisteredGivesItWithoutReplacingThePlan()
+    public async Task FewerAliasesIsSomethingToAddToo()
+    {
+        var now = new IdentityOnHost(Sam, "invited-50", 50 * Gb, true, EmailEnabled: true, EmailAliasLimit: 1);
+
+        Assert.That(await Verifications.StateAsync(Sam, now), Is.EqualTo(VerifyState.Offered));
+    }
+
+    [Test]
+    public async Task RevokingLeavesTheStorageTheyHadOnFree()
+    {
+        _inner.IdentityHosts.Serve(Host, Sam, quotaBytes: 60 * Gb);
+        await VerifyAsync();
+
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        Assert.That((Has.PlanId, Has.QuotaBytes, Has.EmailEnabled), Is.EqualTo(("free", 60 * Gb, false)));
+    }
+
+    [Test]
+    public async Task RevokingEndsRegisteredBoughtAtNothing()
+    {
+        await OnPlanAsync("free");
+        var registered = (await Get<PlanStore>().RegisteredAsync())!;
+        await Get<SubscriptionService>().BuyAsync(Sam, registered, registered.Prices[0], Host, InvoicePaidBy.Free, "test-1");
+        await VerifyAsync();
+
+        await Verifications.RevokeAsync(Sam, "admin");
+
+        Assert.That((Has.PlanId, Has.QuotaBytes, Has.EmailEnabled), Is.EqualTo(("free", 5 * Gb, false)));
+        Assert.That(await Get<SubscriptionService>().OwnedByAsync(Sam), Is.Null);
+    }
+
+    [Test]
+    public async Task APaidPlanThatEndsGivesNoLessThanFree()
+    {
+        await Get<PlanStore>().UpdateAsync("free", new PlanChange(QuotaBytes: 60 * Gb));
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        var paid = (await Get<PlanStore>().GetAsync("paid"))!;
+        var bought = await Get<SubscriptionService>().BuyAsync(Sam, paid, paid.Prices[0], Host, InvoicePaidBy.TestCheckout, "test-1");
+
+        await Get<SubscriptionService>().EndNowAsync(bought.Id, "admin");
+
+        Assert.That(Has, Is.EqualTo(Expected("registered", 60, 3)));
+    }
+
+    [Test]
+    public async Task AMoveOffFreeThatDidNotGetThroughIsTriedAgain()
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        await Get<PlanService>().GrantAsync(Sam, "free", PlanGrantSource.Admin, null, Host);
+
+        await Verifications.GiveDueAsync();
+
+        Assert.That(Has, Is.EqualTo(Expected("registered", 30, 3)));
+    }
+
+    [Test]
+    public async Task AnOldGrantThatDoesNotSayItsStorageGetsTheMinimumToo()
+    {
+        await OnPlanAsync("invited-20");
+        await using (var connection = new SqliteConnection($"Data Source={_inner.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE plan_grants SET quota_bytes = NULL;";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await VerifyAsync();
+
+        Assert.That(Has, Is.EqualTo(Expected("invited-20", 30, 3)));
+    }
+
+    //
+    // Choosing Registered on the plans
+    //
+
+    private HttpClient SignedIn()
+    {
+        var context = new DefaultHttpContext { RequestServices = _server.Services };
+        Get<UpgradeSession>().Write(context, new UpgradeSession.Data(Sam, Host));
+        var browser = _server.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+            BaseAddress = new Uri($"https://{InvitationCodeServer.PublicDomain}"),
+        });
+        browser.DefaultRequestHeaders.Add("Cookie", context.Response.Headers.SetCookie.ToString().Split(';')[0]);
+        return browser;
+    }
+
+    private async Task<string?> ChooseRegisteredAsync()
+    {
+        using var browser = SignedIn();
+        return (await browser.GetAsync("/upgrade/confirm?plan=registered")).Headers.Location?.ToString();
+    }
+
+    [Test]
+    public async Task ChoosingItNeedsTheCardCheckAndIsNeverTooSmall()
+    {
+        await Get<PlanStore>().UpdateAsync("registered", new PlanChange(QuotaBytes: 1 * Gb));
+        await OnPlanAsync("invited-50");
+        var before = Has;
+
+        Assert.That(await ChooseRegisteredAsync(), Is.EqualTo(VerifyPages.Root));
+        Assert.That(Has, Is.EqualTo(before));
+    }
+
+    [Test]
+    public async Task ChoosingItVerifiedGivesWhatItGivesMoreOfNow()
     {
         await OnPlanAsync("invited-50");
         await VerifyAsync();
         await Get<PlanStore>().UpdateAsync("registered", new PlanChange(QuotaBytes: 80 * Gb));
 
-        await Verifications.RegisterAsync(Sam);
+        Assert.That(await ChooseRegisteredAsync(), Is.EqualTo(VerifyPages.Root));
 
         Assert.That((Has.PlanId, Has.QuotaBytes), Is.EqualTo(("invited-50", 80 * Gb)));
-        Assert.That(await Get<SubscriptionService>().OwnedByAsync(Sam), Is.Null);
     }
 
     [Test]
-    public async Task RegisteringNeedsTheCardCheck()
+    public async Task ChoosingItLeavesAPaidPlanAsItIs()
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        var paid = (await Get<PlanStore>().GetAsync("paid"))!;
+        var bought = await Get<SubscriptionService>().BuyAsync(Sam, paid, paid.Prices[0], Host, InvoicePaidBy.TestCheckout, "test-1");
+
+        Assert.That(await ChooseRegisteredAsync(), Is.EqualTo(VerifyPages.Root));
+
+        Assert.That((Has.PlanId, Has.QuotaBytes), Is.EqualTo(("paid", 100 * Gb)));
+        Assert.That((await Get<SubscriptionService>().OwnedByAsync(Sam))!.Subscription.PlanId, Is.EqualTo(bought.PlanId));
+    }
+
+    [Test]
+    public async Task ChoosingItDoesNotGiveBackWhatAnAdminTookAway()
     {
         await OnPlanAsync("invited-20");
-        await Verifications.RegisterAsync(Sam);
+        await VerifyAsync();
+        var email = (await Get<AddOnStore>().ListAsync(Sam)).Single(a => a.Kind == AddOnKind.PublicEmail);
+        await Get<AddOnStore>().RemoveAsync(Sam, email.Id, "admin", Now);
+        await Get<PlanService>().ReapplyAsync(Sam);
 
-        Assert.That((Has.PlanId, Has.QuotaBytes, Has.EmailEnabled), Is.EqualTo(("invited-20", 20 * Gb, false)));
+        await ChooseRegisteredAsync();
+
+        Assert.That(Has.EmailEnabled, Is.False);
+    }
+
+    //
+    // What the pages say
+    //
+
+    [TestCase("free", "They move to Registered.", "so 30 GB")]
+    [TestCase("invited-50", "They stay on this plan.", "so 50 GB")]
+    [TestCase("registered", "This is what people get when they verify.", "they keep those")]
+    public async Task AFreePlansPageSaysWhatVerifyingDoes(string plan, params string[] says)
+    {
+        await using var renderer = new HtmlRenderer(_server.Services, _server.Services.GetRequiredService<ILoggerFactory>());
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { ["Plan"] = await Get<PlanStore>().GetAsync(plan) });
+
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            (await renderer.RenderComponentAsync<VerifyingNote>(parameters)).ToHtmlString());
+
+        TestContext.Out.WriteLine(html);
+        Assert.That(says.Where(text => !html.Contains(text)), Is.Empty);
+    }
+
+    [Test]
+    public async Task SomeoneVerifiedLeavingAGroupIsNotAskedToRegister()
+    {
+        await OnPlanAsync("free");
+        await VerifyAsync();
+        var family = await Get<PlanStore>().CreateAsync(new PlanRequest("family", "Family", 100 * Gb, true, ForSale: true,
+            Prices: [new(1, 900)], Seats: 5));
+        var subscriptions = Get<SubscriptionService>();
+        _inner.IdentityHosts.Serve(Host, "owner.example");
+        var bought = await subscriptions.BuyAsync("owner.example", family, family.Prices[0], Host, InvoicePaidBy.TestCheckout, "test-1");
+        await Get<SubscriptionStore>().AddMemberAsync(bought.Id, Sam, 10 * Gb, active: true, Now);
+        await subscriptions.LeaveAsync(Sam);
+
+        using var browser = SignedIn();
+        browser.DefaultRequestHeaders.Add(UpgradePage.PlanNowHeader, "1");
+        var page = await browser.GetStringAsync("/upgrade");
+
+        Assert.That(page, Does.Contain("You are off owner.example").And.Not.Contain("Before you go to the free plan"));
     }
 }

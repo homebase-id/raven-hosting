@@ -3,10 +3,10 @@
 <section class="card offer" aria-labelledby="offer-heading">
     <div class="offer-words">
         <p class="offer-kicker">Free with your Homebase</p>
-        @if (HasPage)
+        @if (Now?.PublicWebPresence == true)
         {
             <h2 id="offer-heading">Get more for free.</h2>
-            <p>Verify <strong>@Identity</strong>, and get email at your own name. You keep your plan and all your storage.</p>
+            <p>Verify <strong>@Identity</strong>, and get @(Now.EmailEnabled == true ? "more storage or email aliases" : "email at your own name"). You keep everything you have.</p>
             <div class="actions">
                 <a class="button" href="@VerifyPages.Offer">Verify for free</a>
                 <HomebaseLink Path="mail" Text="About Homebase Mail" />
@@ -23,13 +23,13 @@
         }
         <p class="offer-note">Takes a minute. We verify you with a card, but you won't be charged.</p>
     </div>
-    <OfferWindow Identity="@Identity" Mail="HasPage" />
+    <OfferWindow Identity="@Identity" Mail="Now?.PublicWebPresence == true" />
 </section>
 
 @code {
     /// <summary>Who is signed in: the address the page and blog would be at</summary>
     [Parameter, EditorRequired] public string Identity { get; set; } = "";
 
-    /// <summary>Whether they have a public page already, so verifying gives them the rest</summary>
-    [Parameter] public bool HasPage { get; set; }
+    /// <summary>What they have, as their host says: with a public page already, verifying gives them the rest</summary>
+    [Parameter] public IdentityOnHost? Now { get; set; }
 }

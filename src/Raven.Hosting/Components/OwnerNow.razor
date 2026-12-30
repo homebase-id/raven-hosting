@@ -5,7 +5,7 @@
 }
 else if (View is { OfferVerify: true, Identity: { } owner })
 {
-    <VerifyOffer Identity="@owner" HasPage="View.Now?.PublicWebPresence == true" />
+    <VerifyOffer Identity="@owner" Now="View.Now" />
 }
 @if (View.Now is { } now)
 {

@@ -316,7 +316,7 @@ public static class UpgradePage
         // Step 2, confirm
         page.MapGet("/confirm", async (HttpContext context, string? plan, int? months, UpgradeOptions options,
             UpgradeSession session, PlanService plans, PlanStore planStore, PurchaseAccessStore purchaseAccess,
-            SubscriptionService subscriptions, VerificationService verifications) =>
+            SubscriptionService subscriptions, VerificationService verifications, MollieOptions mollie) =>
         {
             if (!options.Enabled)
             {
@@ -344,6 +344,10 @@ public static class UpgradePage
             {
                 return located.Error;
             }
+            if (mollie.Enabled && chosen.IsRegistered)
+            {
+                return await RegisterAsync(context, verifications, signedIn.Identity, located.Now, chosen, months);
+            }
             if (PlanFit.Of(chosen, located.Now) is { CanChoose: false } fit)
             {
                 return TooSmall(chosen, fit);
@@ -356,12 +360,6 @@ public static class UpgradePage
             }
 
             var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
-            // Verifying gave them all it gives, on the plan they are on
-            if (IsRegistering(chosen, owned) && located.Now?.PlanQuotaBytes >= chosen.QuotaBytes &&
-                await verifications.ForAsync(signedIn.Identity) is { RevokedAt: null })
-            {
-                return Results.Redirect(VerifyPages.Root);
-            }
             return Show<ConfirmPage>(new
             {
                 Plan = chosen,
@@ -400,6 +398,10 @@ public static class UpgradePage
             if (chosen == null)
             {
                 return NotForSale();
+            }
+            if (mollie.Enabled && chosen.IsRegistered)
+            {
+                return Results.Redirect(ConfirmUrl(chosen.Id, months));
             }
             var price = TermOf(chosen, months);
             if (price == null)
@@ -478,6 +480,10 @@ public static class UpgradePage
             {
                 return NotForSale();
             }
+            if (payments.Enabled && plan.IsRegistered)
+            {
+                return Results.Redirect(ConfirmUrl(plan.Id, months));
+            }
             var price = TermOf(plan, months);
             if (price == null)
             {
@@ -495,12 +501,6 @@ public static class UpgradePage
             if (await verifications.MustVerifyForAsync(price, signedIn.Identity, located.Now))
             {
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, plan, price.Months);
-            }
-
-            if (payments.Enabled && plan.IsRegistered && IsRegistering(plan, await subscriptions.OwnedByAsync(signedIn.Identity)))
-            {
-                await verifications.RegisterAsync(signedIn.Identity);
-                return Results.Redirect(VerifyPages.Root);
             }
 
             // A paid plan needs an email to reach its owner at; the checkout asks for it first
@@ -831,10 +831,18 @@ public static class UpgradePage
         int status = StatusCodes.Status200OK)
         where TPage : IComponent => new RazorComponentResult<TPage>(parameters) { StatusCode = status };
 
-    // Registered is not bought: it is what verifying gives, on top of the plan they have. Someone who pays for a plan gives
-    // that up for it, as for any other
-    private static bool IsRegistering(Plan plan, SubscriptionView? owned) =>
-        plan.IsRegistered && owned is not { Subscription.PriceCents: > 0 };
+    // Registered is not bought: it is what verifying gives, on top of the plan they have. So there is nothing to confirm or
+    // pay, nor can it be too small. Verified already, they get what it gives more of now
+    private static async Task<IResult> RegisterAsync(HttpContext context, VerificationService verifications, string identity,
+        IdentityOnHost? now, Plan registered, int? months)
+    {
+        if (await verifications.MustVerifyForAsync(registered.Prices[0], identity, now))
+        {
+            return await VerifyFirstAsync(context, verifications, identity, now, registered, months);
+        }
+        await verifications.RegisterAsync(identity);
+        return Results.Redirect(VerifyPages.Root);
+    }
 
     // A plan, or a term of one, at $0: the card check first, then back to confirming it (VerifyPages). Someone blocked from
     // verifying is told it is the plan they cannot have
