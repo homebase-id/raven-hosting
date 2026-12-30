@@ -1,20 +1,35 @@
-@* The offer of a public profile and blog for verifying with a card, on the pages someone signed in lands on. The
+@* The offer of a public profile, a blog and email for verifying with a card, on the pages someone signed in lands on. The
    picture beside the words is only a picture: their address, in a browser, with a page to come *@
 <section class="card offer" aria-labelledby="offer-heading">
     <div class="offer-words">
         <p class="offer-kicker">Free with your Homebase</p>
-        <h2 id="offer-heading">Your words, out in the world.</h2>
-        <p>Claim your public profile page and your own blog, at <strong>@Identity</strong>. Post a quick thought, a photo or a full article. People can follow along, and there are no ads and no algorithm.</p>
-        <div class="actions">
-            <a class="button" href="@VerifyPages.Offer">Claim my page and blog</a>
-            <HomebaseLink Path="blog" Text="See what your blog can do" />
-        </div>
+        @if (HasPage)
+        {
+            <h2 id="offer-heading">Get more for free.</h2>
+            <p>Verify <strong>@Identity</strong>, and get email at your own name. You keep your plan and all your storage.</p>
+            <div class="actions">
+                <a class="button" href="@VerifyPages.Offer">Verify for free</a>
+                <HomebaseLink Path="mail" Text="About Homebase Mail" />
+            </div>
+        }
+        else
+        {
+            <h2 id="offer-heading">Your words, out in the world.</h2>
+            <p>Claim your public profile page and your own blog, at <strong>@Identity</strong>, and email at your own name. Post a quick thought, a photo or a full article. People can follow along, and there are no ads and no algorithm.</p>
+            <div class="actions">
+                <a class="button" href="@VerifyPages.Offer">Claim my page and blog</a>
+                <HomebaseLink Path="blog" Text="See what your blog can do" />
+            </div>
+        }
         <p class="offer-note">Takes a minute. We verify you with a card, but you won't be charged.</p>
     </div>
-    <OfferWindow Identity="@Identity" />
+    <OfferWindow Identity="@Identity" Mail="HasPage" />
 </section>
 
 @code {
     /// <summary>Who is signed in: the address the page and blog would be at</summary>
     [Parameter, EditorRequired] public string Identity { get; set; } = "";
+
+    /// <summary>Whether they have a public page already, so verifying gives them the rest</summary>
+    [Parameter] public bool HasPage { get; set; }
 }

@@ -515,7 +515,7 @@ public class PlanGrantWorker(PlanService plans, SubscriptionService subscription
                     var moved = await subscriptions.RunAsync();
                     // Invoices due are charged to saved cards
                     await payments.ChargeDueAsync();
-                    await verifications.GivePagesAsync();
+                    await verifications.GiveDueAsync();
                     await verifications.ForgetCardsAsync();
                     if (moved.Count > 0)
                     {

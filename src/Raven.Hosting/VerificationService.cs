@@ -10,7 +10,7 @@ public enum VerifyState
     /// <summary>An admin revoked their verification, or turned their public page off</summary>
     Blocked,
 
-    /// <summary>They have a public page already, from their plan</summary>
+    /// <summary>They have a public page already, from their plan, and verifying would add nothing</summary>
     HasPage,
 
     /// <summary>They have a public page, but only as long as they share someone else's group plan: nobody checked a card of
@@ -43,8 +43,10 @@ public class TooManyTriesException : Exception;
 
 /// <summary>
 /// Verifying owners by a card (README, "Verified identities"): a working card is enough to trust an identity with a
-/// public page, as a way to keep spammers out. It is shown by a $0 card payment, which charges nothing, or by buying a
-/// plan. Verified, the identity gets a public home page as an add-on, which stays whatever plan it is on.
+/// public page and email, as a way to keep spammers out. It is shown by a $0 card payment, which charges nothing, or by
+/// buying a plan. Verified, the identity gets a public home page, email, and at least the storage and aliases of the
+/// Registered plan, as add-ons, which stay whatever plan it is on: nothing it has that is more is taken away. From the free
+/// plan it moves to Registered.
 /// </summary>
 public class VerificationService(
     MollieOptions options,
@@ -52,6 +54,7 @@ public class VerificationService(
     VerificationStore store,
     AddOnStore addOns,
     PlanService plans,
+    PlanStore planStore,
     PlanGrantStore grants,
     PurchaseAccessStore access,
     SubscriptionStore subscriptions,
@@ -64,7 +67,7 @@ public class VerificationService(
     /// <summary>How many identities one card can verify with $0 checks</summary>
     public const int IdentitiesPerCard = 3;
 
-    /// <summary>Who gave the public page add-on, on the identity's admin page</summary>
+    /// <summary>Who gave the add-ons of verifying, on the identity's admin page</summary>
     public const string AddedBy = "verification";
 
     // Stops trying out stolen cards here
@@ -117,11 +120,17 @@ public class VerificationService(
         return now?.PublicWebPresence switch
         {
             null => VerifyState.Unknown,
-            true => verification == null && addOn == null && await SharesPlanAsync(identity) ? VerifyState.SharedPage : VerifyState.HasPage,
+            true when verification == null && addOn == null && await SharesPlanAsync(identity) => VerifyState.SharedPage,
+            true => verification == null && await AddsToAsync(now) ? VerifyState.Offered : VerifyState.HasPage,
             // Verified, but an admin took the page away
             false => verification != null ? VerifyState.Blocked : VerifyState.Offered,
         };
     }
+
+    // Whether verifying gives someone with a public page anything more. A host that does not say whether they have email is
+    // not taken to say no
+    private async Task<bool> AddsToAsync(IdentityOnHost now) =>
+        now.EmailEnabled == false || await planStore.RegisteredAsync() is { } registered && registered.QuotaBytes > now.PlanQuotaBytes;
 
     // Whether the plan they are on, or are leaving, is one someone else pays for
     private async Task<bool> SharesPlanAsync(string identity)
@@ -137,7 +146,7 @@ public class VerificationService(
         return false;
     }
 
-    /// <summary>Whether they can get a public page by verifying</summary>
+    /// <summary>Whether they can get a public page, email or more storage by verifying</summary>
     public async Task<bool> IsOfferedAsync(string identity, IdentityOnHost? now) =>
         await StateAsync(identity, now) == VerifyState.Offered;
 
@@ -345,7 +354,7 @@ public class VerificationService(
         }
         if (outcome == CardCheckOutcome.Verified)
         {
-            await SetOnHostAsync(check.Identity);
+            await SetRegisteredOnHostAsync(check.Identity);
         }
         return outcome;
     }
@@ -389,10 +398,11 @@ public class VerificationService(
     }
 
     /// <summary>
-    /// The worker, hourly: verified identities yet to get their page, because an admin's temporary "off" was in the way,
-    /// or yet to have it set on their host, because it could not be reached and they have no grant, which would retry
+    /// The worker, hourly: verified identities yet to get something verifying gives, because an admin's temporary "off" was
+    /// in the way or they verified before it gave that, or yet to have it set on their host, because it could not be
+    /// reached and they have no grant, which would retry
     /// </summary>
-    public async Task GivePagesAsync()
+    public async Task GiveDueAsync()
     {
         if (!options.Enabled)
         {
@@ -402,12 +412,11 @@ public class VerificationService(
         foreach (var verification in await store.ActiveAsync(options.TestMode))
         {
             var identity = verification.Identity;
-            var given = (await addOns.ListAsync(identity)).Where(IsOurs).ToList();
             // Given once, then taken away by an admin: left so
-            var isDue = given.Count == 0 && await GivePageAsync(identity, verification.Method);
-            if (isDue || given.Any(a => a.IsActive) && await grants.CurrentForAsync(identity) == null)
+            if (await GiveAsync(identity, verification.Method, onlyNew: true) ||
+                (await addOns.ListAsync(identity)).Any(a => a.IsActive && IsOurs(a)) && await grants.CurrentForAsync(identity) == null)
             {
-                await SetOnHostAsync(identity);
+                await SetRegisteredOnHostAsync(identity);
             }
         }
     }
@@ -461,7 +470,7 @@ public class VerificationService(
             {
                 _lock.Release();
             }
-            await SetOnHostAsync(identity);
+            await SetRegisteredOnHostAsync(identity);
         }
         catch (Exception e)
         {
@@ -486,7 +495,7 @@ public class VerificationService(
     // Admins
     //
 
-    /// <summary>Takes the verification back, and the public page it gave (the plan may still give one); false when there is none</summary>
+    /// <summary>Takes the verification back, and what it gave (the plan may still give it); false when there is none</summary>
     public async Task<bool> RevokeAsync(string identity, string by)
     {
         if (await ForAsync(identity) is not { RevokedAt: null } verification)
@@ -494,8 +503,8 @@ public class VerificationService(
             return false;
         }
         await store.SetRevokedAsync(verification.Id, Now, by);
-        await RemovePagesAsync(identity, by);
-        await SetOnHostAsync(identity);
+        await TakeBackAsync(identity, by);
+        await SetFreeOnHostAsync(identity);
         return true;
     }
 
@@ -507,13 +516,13 @@ public class VerificationService(
             return false;
         }
         await store.SetRevokedAsync(verification.Id, null, null);
-        await GivePageAsync(identity, verification.Method);
-        await SetOnHostAsync(identity);
+        await GiveAsync(identity, verification.Method);
+        await SetRegisteredOnHostAsync(identity);
         return true;
     }
 
     /// <summary>
-    /// Forgets that the identity was verified, and takes away the public page it gave (the plan may still give one), so
+    /// Forgets that the identity was verified, and takes away what it gave (the plan may still give it), so
     /// its owner is offered it again. False when there is nothing to forget, or its payment was charged back: that is
     /// kept, to be seen.
     /// </summary>
@@ -526,15 +535,45 @@ public class VerificationService(
             {
                 return false;
             }
-            await RemovePagesAsync(identity, by);
+            await TakeBackAsync(identity, by);
             await store.DeleteAsync(verification.Id, identity);
         }
         finally
         {
             _lock.Release();
         }
-        await SetOnHostAsync(identity);
+        await SetFreeOnHostAsync(identity);
         return true;
+    }
+
+    //
+    // The Registered plan
+    //
+
+    /// <summary>
+    /// Someone verified chose the Registered plan, which may give more now than when they verified: the difference, on the
+    /// plan they are on. Nothing for someone not verified.
+    /// </summary>
+    public async Task RegisterAsync(string identity)
+    {
+        if (await ForAsync(identity) is not { RevokedAt: null } verification)
+        {
+            return;
+        }
+        bool given;
+        await _lock.WaitAsync();
+        try
+        {
+            given = await GiveAsync(identity, verification.Method);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+        if (given)
+        {
+            await SetRegisteredOnHostAsync(identity);
+        }
     }
 
     //
@@ -633,31 +672,49 @@ public class VerificationService(
         return fingerprint;
     }
 
-    // Under the lock; false when they were verified before, revoked or not. The page first, so one who is verified has it
+    // Under the lock; false when they were verified before, revoked or not. What it gives first, so one who is verified has it
     private async Task<bool> VerifyAsync(string identity, string method, string mollieId, string? fingerprint)
     {
         if (await ForAsync(identity) != null)
         {
             return false;
         }
-        await GivePageAsync(identity, method);
+        await GiveAsync(identity, method);
         await store.AddAsync(identity, method, mollieId, fingerprint, options.TestMode, Now);
         logger.LogInformation("{identity} is verified by {method} ({mollieId})", identity, method, mollieId);
         return true;
     }
 
-    // Unless they have it for good already, or an admin turned it off; whether it was given
-    private async Task<bool> GivePageAsync(string identity, string method)
+    // A public page, email, and at least the storage and aliases of the Registered plan; whether anything was given. What
+    // they have for good already, or an admin turned off, is left; with onlyNew, so is what they were given before
+    private async Task<bool> GiveAsync(string identity, string method, bool onlyNew = false)
     {
-        if (await PageAddOnAsync(identity) is { } addOn && (addOn.Amount == 0 || addOn.EndsAt == null))
+        var all = await addOns.ListAsync(identity);
+        var registered = await planStore.RegisteredAsync();
+        var isGiven = await GiveOnAsync(AddOnKind.PublicWebPresence, Entitlement.PublicPage(all));
+        isGiven |= await GiveOnAsync(AddOnKind.PublicEmail, Entitlement.PublicEmail(all));
+        isGiven |= await GiveAtLeastAsync(AddOnKind.MinimumStorage, registered?.QuotaBytes ?? 0);
+        isGiven |= await GiveAtLeastAsync(AddOnKind.MinimumEmailAliases, registered?.EmailAliases ?? 0);
+        return isGiven;
+
+        async Task<bool> GiveOnAsync(string kind, AddOn? now) =>
+            now is not ({ Amount: 0 } or { EndsAt: null }) && await AddAsync(kind, 1);
+
+        async Task<bool> GiveAtLeastAsync(string kind, long amount) =>
+            amount > 0 && !all.Any(a => a.IsActive && a.Kind == kind && a.Amount >= amount) && await AddAsync(kind, amount);
+
+        async Task<bool> AddAsync(string kind, long amount)
         {
-            return false;
+            if (onlyNew && all.Any(a => a.Kind == kind && IsOurs(a)))
+            {
+                return false;
+            }
+            await addOns.AddAsync(identity, kind, amount, $"Verified by {method}", null, AddedBy, Now);
+            return true;
         }
-        await addOns.AddAsync(identity, AddOnKind.PublicWebPresence, 1, $"Verified by {method}", null, AddedBy, Now);
-        return true;
     }
 
-    private async Task RemovePagesAsync(string identity, string by)
+    private async Task TakeBackAsync(string identity, string by)
     {
         foreach (var addOn in (await addOns.ListAsync(identity)).Where(a => a.IsActive && IsOurs(a)))
         {
@@ -665,18 +722,50 @@ public class VerificationService(
         }
     }
 
-    private static bool IsOurs(AddOn addOn) => addOn is { Kind: AddOnKind.PublicWebPresence, AddedBy: AddedBy };
+    private static bool IsOurs(AddOn addOn) => addOn.AddedBy == AddedBy;
 
     private async Task<AddOn?> PageAddOnAsync(string identity) =>
         Entitlement.PublicPage(await addOns.ListAsync(identity));
 
     // Tells the host. One that cannot be reached is set right by the grant's own retries, or the daily reconcile;
-    // an identity with no grant, by GivePagesAsync
+    // an identity with no grant, by GiveDueAsync
     private async Task SetOnHostAsync(string identity)
     {
         if (await plans.ReapplyAsync(identity) == null)
         {
             await plans.GrantPresentAsync(identity, "Kept its plan, to add to it", AddedBy);
         }
+    }
+
+    // The same for someone just verified, who moves from the free plan to Registered, keeping what they had more of
+    private async Task SetRegisteredOnHostAsync(string identity)
+    {
+        var current = await grants.CurrentForAsync(identity) ??
+                      await plans.GrantPresentAsync(identity, "Kept its plan, to add to it", AddedBy);
+        if (current != null && UpgradePage.SamePlan(current.PlanId, SitePages.FreePlanId) &&
+            await planStore.RegisteredAsync() is { } registered &&
+            // An old grant does not say how much storage it gave: its host does
+            (current.QuotaBytes ?? (await plans.LookUpAsync(identity, current.Host)).Identity?.QuotaBytes) is { } quota)
+        {
+            await plans.GrantAsync(identity, registered.Id, PlanGrantSource.Admin, null, current.Host, "Verified", AddedBy,
+                Math.Max(registered.QuotaBytes, quota),
+                publicEmail: registered.PublicEmail || current.PublicEmail == true,
+                emailAliases: Math.Max(registered.EmailAliases, current.EmailAliases ?? 0));
+            return;
+        }
+        await plans.ReapplyAsync(identity);
+    }
+
+    // The same for someone no longer verified, who goes from Registered back to the free plan, unless it is a subscription's
+    private async Task SetFreeOnHostAsync(string identity)
+    {
+        if (await grants.CurrentForAsync(identity) is { SubscriptionId: null } current &&
+            UpgradePage.SamePlan(current.PlanId, SitePages.RegisteredPlanId) &&
+            await planStore.GetAsync(SitePages.FreePlanId) is { } free)
+        {
+            await plans.GrantAsync(identity, free.Id, PlanGrantSource.Admin, null, current.Host, "No longer verified", AddedBy);
+            return;
+        }
+        await SetOnHostAsync(identity);
     }
 }

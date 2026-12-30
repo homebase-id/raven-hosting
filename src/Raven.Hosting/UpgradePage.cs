@@ -356,6 +356,12 @@ public static class UpgradePage
             }
 
             var owned = await subscriptions.OwnedByAsync(signedIn.Identity);
+            // Verifying gave them all it gives, on the plan they are on
+            if (IsRegistering(chosen, owned) && located.Now?.PlanQuotaBytes >= chosen.QuotaBytes &&
+                await verifications.ForAsync(signedIn.Identity) is { RevokedAt: null })
+            {
+                return Results.Redirect(VerifyPages.Root);
+            }
             return Show<ConfirmPage>(new
             {
                 Plan = chosen,
@@ -489,6 +495,12 @@ public static class UpgradePage
             if (await verifications.MustVerifyForAsync(price, signedIn.Identity, located.Now))
             {
                 return await VerifyFirstAsync(context, verifications, signedIn.Identity, located.Now, plan, price.Months);
+            }
+
+            if (payments.Enabled && IsRegistering(plan, await subscriptions.OwnedByAsync(signedIn.Identity)))
+            {
+                await verifications.RegisterAsync(signedIn.Identity);
+                return Results.Redirect(VerifyPages.Root);
             }
 
             // A paid plan needs an email to reach its owner at; the checkout asks for it first
@@ -818,6 +830,11 @@ public static class UpgradePage
     internal static RazorComponentResult Show<TPage>(IReadOnlyDictionary<string, object?> parameters,
         int status = StatusCodes.Status200OK)
         where TPage : IComponent => new RazorComponentResult<TPage>(parameters) { StatusCode = status };
+
+    // Registered is not bought: it is what verifying gives, on top of the plan they have. Someone who pays for a plan gives
+    // that up for it, as for any other
+    private static bool IsRegistering(Plan plan, SubscriptionView? owned) =>
+        plan.IsRegistered && owned is not { Subscription.PriceCents: > 0 };
 
     // A plan, or a term of one, at $0: the card check first, then back to confirming it (VerifyPages). Someone blocked from
     // verifying is told it is the plan they cannot have

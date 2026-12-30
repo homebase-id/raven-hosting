@@ -53,6 +53,12 @@ public record Plan(
     /// <summary>Whether it is the one people without a code start on, and go back to when a paid plan runs out</summary>
     public bool IsTheFreePlan => UpgradePage.SamePlan(Id, SitePages.FreePlanId);
 
+    /// <summary>Whether it is what verifying gives; not while it costs anything</summary>
+    public bool IsRegistered => IsFreeWithCard && UpgradePage.SamePlan(Id, SitePages.RegisteredPlanId);
+
+    /// <summary>Whether nobody pays for it: at $0, or with no price, as one only codes and admins give</summary>
+    public bool CostsNothing => Prices.All(p => p.AmountCents == 0);
+
     /// <summary>"3 email aliases", or "Email aliases" when it has none</summary>
     public string AliasesText => EmailAliases switch
     {
@@ -357,6 +363,10 @@ public class PlanStore
     }
 
     //
+
+    /// <summary>What verifying gives; null when there is no such plan, or it costs something</summary>
+    public async Task<Plan?> RegisteredAsync() =>
+        await GetAsync(SitePages.RegisteredPlanId) is { IsRegistered: true } plan ? plan : null;
 
     /// <summary>
     /// The plan with this Id, in any case; null when there is none, or the Id cannot be one

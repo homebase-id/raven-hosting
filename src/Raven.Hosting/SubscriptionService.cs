@@ -903,7 +903,7 @@ public class SubscriptionService(
             publicEmail: bought?.PublicEmail, emailAliases: bought?.EmailAliases);
     }
 
-    // Back to the free plan, unless the identity's plan is no longer this subscription's (an admin changed it)
+    // Back to the free plan, or to Registered for someone verified, unless the identity's plan is no longer this subscription's (an admin changed it)
     private async Task<bool> ToFreeAsync(SubscriptionMember member, string note)
     {
         var current = await grants.CurrentForAsync(member.Identity);
@@ -911,9 +911,11 @@ public class SubscriptionService(
         {
             return false;
         }
-        await plans.GrantAsync(member.Identity, SitePages.FreePlanId, PlanGrantSource.Expiry,
+        var isVerified = await verifications.ForAsync(member.Identity, mollie.TestMode) is { RevokedAt: null };
+        var planId = isVerified && await planStore.RegisteredAsync() is { } registered ? registered.Id : SitePages.FreePlanId;
+        await plans.GrantAsync(member.Identity, planId, PlanGrantSource.Expiry,
             $"expiry-sub-{member.SubscriptionId}-member-{member.Id}", current.Host, note);
-        logger.LogInformation("{identity} moved to the free plan: {note}", member.Identity, note);
+        logger.LogInformation("{identity} moved to {planId}: {note}", member.Identity, planId, note);
         return true;
     }
 

@@ -8,6 +8,10 @@
         {
             <FreePlanNote />
         }
+        @if (Plan is { CostsNothing: true })
+        {
+            <VerifyingNote Plan="Plan" />
+        }
         <form method="post" action="@(Plan == null ? $"{AdminPages.Root}/plans/new" : AdminPages.PlanUrl(Plan.Id))" class="panel">
             <Csrf Admin="Admin" />
             <h2 class="panel-title">@(Plan == null ? "The plan" : "What it gives and how it is listed")</h2>

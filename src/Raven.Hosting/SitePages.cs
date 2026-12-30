@@ -19,6 +19,9 @@ public static class SitePages
     /// <summary>The plan a new identity starts on, shown first on the landing page as the free one</summary>
     public const string FreePlanId = "free";
 
+    /// <summary>The plan of someone verified, free with a card: verifying gives at least what it gives</summary>
+    public const string RegisteredPlanId = "registered";
+
     /// <summary>
     /// Where "Create a free identity" goes before the browser picks the visitor's region (wwwroot/assets/signup.js):
     /// each region's cluster has its own sign-up host. Never the bare createme.ravenhosting.cloud, the old single one
